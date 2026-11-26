@@ -75,7 +75,13 @@ your funds in the few minutes we hold them._ The mitigations are policy, not cry
 discarded afterwards. Real, and weaker than a proof.
 
 Putting the orchestrator in a TEE is the single highest-value improvement available to
-this project.
+this project, and [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) says how: ship the
+orchestrator as a container, deploy it to an Intel TDX confidential VM with keys derived
+inside the enclave, and publish an on-chain attestation of the measurement using the
+Solana Foundation's confidential-compute verifier. Roughly a day of work, and it turns
+this section from "trust us" into "check the measurement".
+
+Until that ships, **this paragraph is the truth** and nothing in a pitch may contradict it.
 
 ### Custody
 
