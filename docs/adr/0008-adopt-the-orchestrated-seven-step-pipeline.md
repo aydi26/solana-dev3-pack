@@ -82,9 +82,9 @@ forces it.
 |   2 | **INTENT**       | user → orchestrator | `{ destination, amount }` over TLS; orchestrator generates the fresh wallet pair and returns its Solana pubkey | **no**             |
 |   3 | **REDISTRIBUTE** | user                | confidential rollup transfer, pool → fresh wallet, inside TDX                                                  | **no**             |
 |   4 | **UNSHIELD**     | orchestrator        | fresh wallet withdraws to the Solana base layer, gasless                                                       | yes                |
-|   5 | **BRIDGE**       | orchestrator        | fresh wallet burns via CCTP V2, `cctp-forward` names the fresh wallet's **own** HyperCore account              | yes                |
-|   6 | **POLL**         | orchestrator        | `waitForCredit` on the fresh HyperCore account                                                                 | —                  |
-|   7 | **FORWARD**      | orchestrator        | `usdSend` from the fresh account → the real destination                                                        | HyperCore-internal |
+|   5 | **BRIDGE**       | orchestrator        | fresh wallet burns via CCTP V2; `cctp-forward` names the **relay** (see below)                                 | yes                |
+|   6 | **POLL**         | orchestrator        | `waitForCredit` on the relay's HyperCore account                                                               | —                  |
+|   7 | **FORWARD**      | orchestrator        | `usdSend` from the relay → the user's own account                                                              | HyperCore-internal |
 
 The user signs **two** things: the deposit and the redistribute. Everything after step 3
 is the orchestrator's job, exactly as in the original.
@@ -103,11 +103,12 @@ the EIP-712 `usdSend`. On Solana those are two different curves, so the orchestr
 generates two keys per flow:
 
 - a **Solana keypair** — receives the redistribute, performs UNSHIELD and the CCTP burn;
-- an **EVM keypair** — owns the HyperCore account that receives the bridge, and signs the
-  `usdSend` in step 7.
+- an **EVM key** — owns the HyperCore account that receives the bridge, and signs the
+  `usdSend` in step 7. **Drawn from the pre-activated relay pool, not generated**, for
+  the reason in "the relay pool" below.
 
-Both are generated per flow, held only by the orchestrator, and discarded after. Neither
-is ever shown to the user.
+Both are held only by the orchestrator and neither is ever shown to the user. The Solana
+half is generated per flow and discarded; the EVM half is rotated.
 
 ### What we chose not to port
 
