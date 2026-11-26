@@ -13,6 +13,7 @@ a.m. on day two.
 | [0006](0006-preflight-is-mandatory.md)                     | PREFLIGHT is a type-level requirement, not a convention           | Accepted           |
 | [0007](0007-two-hop-destination-via-hypercore-transfer.md) | Reach the final destination with a HyperCore-internal transfer    | Superseded by 0008 |
 | [0008](0008-adopt-the-orchestrated-seven-step-pipeline.md) | **Adopt the orchestrated seven-step pipeline**                    | Accepted           |
+| [0009](0009-run-the-orchestrator-in-a-tee.md)              | Run the orchestrator in a TEE, and attest it on Solana            | **Proposed**       |
 
 **Start with [0004](0004-fresh-recipient-wallet-strategy.md).** It is the decision the
 whole product hinges on, and the one most likely to be accidentally undone by a

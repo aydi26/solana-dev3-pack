@@ -1,4 +1,4 @@
-# @silentrail/orchestrator
+﻿# @silentrail/orchestrator
 
 **Steps 2 and 4–7 of the pipeline.** The component that makes this a product rather than
 a sequence of manual transactions.
@@ -50,6 +50,19 @@ depositor→destination mapping. **This orchestrator is a plainly trusted server
 a real step down from the design we are porting, and
 [the privacy model](../../docs/02-privacy-model.md) says so in those words. Do not paper
 over it in a pitch; say it and say what would fix it.
+
+[ADR-0009](../../docs/adr/0009-run-the-orchestrator-in-a-tee.md) is what fixes it — and it
+changes how you should build this service even before it ships:
+
+**Keep key loading behind one interface.** Today keys come from env vars; under ADR-0009
+the fresh keypair is derived inside the enclave and the relay key arrives as a sealed
+secret. If there is exactly one function that returns the keys, that migration is an
+afternoon. If key loading is scattered, it is a rewrite.
+
+**Do not derive the relay key from the enclave measurement** when you get there. TEE
+derivation binds keys to the image ID, so a code change would orphan the pre-activated,
+funded relay account. The fresh keypair wants derivation; the relay key wants a sealed
+secret. See **OQ-7**.
 
 ## API
 
