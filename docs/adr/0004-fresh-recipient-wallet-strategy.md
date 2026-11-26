@@ -59,6 +59,57 @@ Leg 4 is the key insight: **on Solana, the fee payer need not be a signer of the
 instruction.** Wallet B can authorise a burn of its own USDC while a completely separate
 account pays for the transaction. No SOL ever reaches B.
 
+### Sponsoring the gas IS the service
+
+This is not a workaround for an awkward constraint. **Providing the gas is a core part
+of what SilentRail offers**, and it should be described that way in the product and the
+pitch.
+
+A fresh, unfunded wallet is the only kind of wallet that gives you real privacy — and it
+is also, without help, completely unusable. Every other approach to funding it
+reintroduces a link: the user's own wallet (the link we are removing), an exchange
+withdrawal (KYC and manual work), a faucet (devnet only). The gas sponsor is what makes
+a genuinely fresh wallet _work_. Remove it and the product is a thought experiment.
+
+So the service is two things, not one:
+
+1. a confidential hop between two wallets, and
+2. **the gas that lets the destination wallet exist at all.**
+
+### Fee payer, not funding — the distinction matters
+
+There are two ways to "provide the gas", and only one is correct.
+
+|     | Mechanism                                       | On-chain footprint                                                                                                     |
+| --- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| ❌  | Sponsor sends SOL to B, B pays its own fee      | **Two** transactions: `sponsor → B`, then B's transaction. Leaves SOL dust in B. Requires guessing the fee in advance. |
+| ✅  | Sponsor is the **fee payer** on B's transaction | **One** transaction, co-signed by B (as burn authority) and the sponsor (as fee payer). No SOL ever touches B.         |
+
+Both publicly link the sponsor to B, which is fine — see below. But the fee-payer form is
+strictly better: half the transactions, no dust, no fee estimation, and nothing for a
+future `assertWalletBUnfunded` check to trip over.
+
+Concretely: build the transaction with `feePayer = sponsor.publicKey`, have wallet B sign
+as the instruction's authority, have the sponsor sign as fee payer, submit. This is the
+standard Solana relayer pattern.
+
+One operational consequence: **the sponsor must be online to co-sign.** For the hackathon
+it is a local keypair, which is trivial. For a real deployment it is a signing service,
+and that service sees every wallet B — the same trust position MagicBlock already holds
+for legs 1–3.
+
+### Open: who pays the sponsor?
+
+Sponsoring gas costs SOL, and **we cannot bill wallet B in SOL — it has none.** That is
+the whole point. So the sponsor's cost has to come out of the USDC in flight, which is
+exactly what MagicBlock does with its flat 0.2 USDC relay fee.
+
+For leg 4 we currently subsidise it: the sponsor spends SOL and recovers nothing. Fine
+for a demo with a local keypair; not a product. The fix is to deduct a gas allowance from
+the USDC during the HOP or UNSHIELD, before wallet B ever needs it — but that is a day-3+
+concern and is **not** on the hackathon critical path. Recorded here so nobody rediscovers
+it as a surprise.
+
 ### Enforcement, not convention
 
 A rule this easy to break needs mechanical defences:

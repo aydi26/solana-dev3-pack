@@ -26,6 +26,7 @@
 import type { Keypair } from "@solana/web3.js";
 import {
   MAGICBLOCK_FEES,
+  MIN_FLOW_AMOUNT,
   USDC_MINT,
   baseUnitsToUsdc,
   type Network,
@@ -150,6 +151,21 @@ export function checkGuardrails(config: SilentRailConfig, amount: bigint): void 
       `Gasless mode requires at least ${baseUnitsToUsdc(MAGICBLOCK_FEES.GASLESS_MIN_AMOUNT)} USDC, ` +
         `got ${baseUnitsToUsdc(amount)}.`,
       "shield",
+    );
+  }
+
+  // The fee stack across four legs floors out around 1.84 USDC. Below MIN_FLOW_AMOUNT
+  // the transfer technically works but delivers so little that the user assumes a bug.
+  // `buildBridgePlan` already refuses a transfer that would credit zero; this catches
+  // the merely pointless ones earlier, with a message that explains the arithmetic.
+  if (amount < MIN_FLOW_AMOUNT) {
+    throw new GuardrailError(
+      `${baseUnitsToUsdc(amount)} USDC is below the ${baseUnitsToUsdc(MIN_FLOW_AMOUNT)} USDC ` +
+        "minimum for this flow. Fees across the four legs total roughly 1.84 USDC " +
+        "(3 × 0.2 gasless relay, ~0.237 CCTP, 1.0 Hyperliquid activation for a new account), " +
+        "so a smaller transfer delivers almost nothing.",
+      "shield",
+      { hint: "Send at least 5 USDC, or lower MIN_FLOW_AMOUNT if you are deliberately testing." },
     );
   }
 }

@@ -21,21 +21,32 @@ The cheapest unknown, OQ-4, was already retired during preparation — it was on
 
 Goal by end of day: **we know whether the architecture works.**
 
-| #   | Task                                                  | Why                                                         | Blocks             |
-| --- | ----------------------------------------------------- | ----------------------------------------------------------- | ------------------ |
-| 1   | **Spike OQ-4** — capture Circle's fee response        | One GET. Reconciles `IrisFeeEntry` with reality.            | fee math           |
-| 2   | **Spike OQ-3** — verify the testnet forwarder         | Two minutes; prevents an unrecoverable loss                 | any testnet bridge |
-| 3   | **Spike OQ-1** — MagicBlock devnet round trip         | Legs 1–3 are 75% of the product                             | everything         |
-| 4   | **Spike OQ-2** — `depositForBurnWithHook` from Solana | The highest-risk unknown. If it fails we pivot to Arbitrum. | leg 4              |
-| 5   | Activate the demo Hyperliquid account                 | Needed by the runbook; trivial but easy to forget           | the demo           |
-| 6   | Paid RPC endpoint configured                          | Public endpoints will rate-limit the demo                   | the demo           |
+| #   | Task                                                    | Why                                                                       | Blocks             |
+| --- | ------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------ |
+| 1   | **Spike OQ-4** — capture Circle's fee response          | One GET. Reconciles `IrisFeeEntry` with reality.                          | fee math           |
+| 2   | **Spike OQ-3** — verify the testnet forwarder           | Two minutes; prevents an unrecoverable loss                               | any testnet bridge |
+| 3   | **Spike OQ-1** — MagicBlock devnet round trip           | Legs 1–3 are 75% of the product                                           | everything         |
+| 4   | **Spike OQ-2** — `depositForBurnWithHook` from Solana   | The highest-risk unknown. If it fails we pivot to Arbitrum.               | leg 4              |
+| 5   | **Spike OQ-5** — HyperCore `usdSend` to a fresh address | Gates ADR-0007. Cheap, and it could collapse the two demo paths into one. | leg 4 design       |
+| 6   | Activate the demo Hyperliquid account                   | Needed by the runbook; trivial but easy to forget                         | the demo           |
+| 7   | Paid RPC endpoint configured                            | Public endpoints will rate-limit the demo                                 | the demo           |
 
-**Decision point, end of day 1:** if OQ-2 is ❌, switch to the Arbitrum route
-(Solana → Arbitrum plain CCTP, then Arbitrum → HyperCore with `CctpExtension`). Better
-documented, one more hop, same privacy property — the hop happens before the bridge
-either way. Make that call on day 1, not day 3.
+**Two decision points, both at the end of day 1. Neither can wait until day 3.**
 
-Run spikes 1 and 2 **in parallel** if there are two of you. They do not interact.
+**If OQ-2 is ❌** — switch to the Arbitrum route (Solana → Arbitrum plain CCTP, then
+Arbitrum → HyperCore with `CctpExtension`). Better documented, one more hop, same privacy
+property, and per the OQ-4 measurement marginally _cheaper_ per transfer. The hop happens
+before the bridge either way.
+
+**If OQ-5 is ✅** — adopt [ADR-0007](adr/0007-two-hop-destination-via-hypercore-transfer.md):
+bridge to a relay account we pre-activate, then `usdSend` to the user's destination. Three
+benefits at once: the silent-failure class leaves the CCTP leg, the user's destination
+stops being published on Solana, and the runbook's two demo paths become one. Costs a
+custody hop, which means amending the self-custody claim in the README and the privacy
+model — do that in the same PR.
+
+Spikes 2, 3 and 5 are independent and cheap; 1 and 4 can run in parallel with them if
+there are two of you.
 
 ---
 

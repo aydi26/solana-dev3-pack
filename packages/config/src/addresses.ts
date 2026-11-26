@@ -184,6 +184,26 @@ export const HYPERCORE_ACTIVATION_FEE = 1_000_000n;
  */
 export const HYPERCORE_TESTNET_MAX = 1_000_000_000n;
 
+/**
+ * Minimum amount worth sending through the whole flow, in USDC base units.
+ *
+ * Not a protocol limit — a product one. Below this the fee stack eats most of
+ * the transfer and the user gets a bad surprise:
+ *
+ *   3 × 0.2  gasless relay (shield, hop, unshield)   = 0.600
+ *   ~0.237   CCTP protocol + forwarding              = 0.237
+ *   1.0      Hyperliquid activation (new accounts)   = 1.000
+ *   -------------------------------------------------------
+ *                                                     ~1.837 USDC floor
+ *
+ * 5 USDC leaves a visible, sensible remainder after all of it. `buildBridgePlan`
+ * already refuses a transfer that would credit zero; this stops the merely
+ * pointless ones earlier, with a clearer message.
+ *
+ * @confidence product decision, not a vendor constant
+ */
+export const MIN_FLOW_AMOUNT = 5_000_000n;
+
 // ---------------------------------------------------------------------------
 // MagicBlock Private Payments
 // ---------------------------------------------------------------------------
