@@ -1,4 +1,4 @@
-﻿# @silentrail/orchestrator
+# @lethe/orchestrator
 
 **Steps 2 and 4–7 of the pipeline.** The component that makes this a product rather than
 a sequence of manual transactions.
@@ -95,7 +95,7 @@ wallet's private balance actually arrived, then drives the rest.
 ### `GET /v1/flows/:flowId` — status
 
 Returns the current step, signatures so far, and the funds location — the same
-`FundsLocation` union `@silentrail/core` already defines. The UI polls this.
+`FundsLocation` union `@lethe/core` already defines. The UI polls this.
 
 ## Non-negotiable requirements
 
@@ -148,10 +148,10 @@ keypair cannot produce — see **OQ-5**.
 Everything the orchestrator needs for steps 4–7 already exists:
 
 ```ts
-import { MagicBlockClient } from "@silentrail/magicblock"; // 4 UNSHIELD
-import { buildBridgePlan, quoteFees } from "@silentrail/cctp"; // 5 BRIDGE
-import { waitForCredit } from "@silentrail/hyperliquid"; // 6 POLL
-import { preflightRecipient } from "@silentrail/hyperliquid"; // PREFLIGHT
+import { MagicBlockClient } from "@lethe/magicblock"; // 4 UNSHIELD
+import { buildBridgePlan, quoteFees } from "@lethe/cctp"; // 5 BRIDGE
+import { waitForCredit } from "@lethe/hyperliquid"; // 6 POLL
+import { preflightRecipient } from "@lethe/hyperliquid"; // PREFLIGHT
 ```
 
 Missing pieces: `buildDepositForBurnWithHookInstruction` (**OQ-2**) and a `usdSend`

@@ -1,4 +1,4 @@
-﻿# @silentrail/cli
+# @lethe/cli
 
 The primary entry point. Drives the demo, the debugging, and the spikes.
 
@@ -44,19 +44,19 @@ Tells you whether the account exists, whether it is sanctioned, and whether it s
 owes Hyperliquid's one-time 1 USDC activation fee.
 
 On devnet it reports that it checked **mainnet** — correct, not a bug. See
-[`@silentrail/hyperliquid`](../../packages/hyperliquid/README.md).
+[`@lethe/hyperliquid`](../../packages/hyperliquid/README.md).
 
 ### `quote`
 
 Live Circle fee breakdown. Also the fastest way to compare Circle's actual response
-shape against what `@silentrail/cctp` expects — `--json` prints `raw`. That check retired OQ-4; re-run it before a demo because fees are dynamic.
+shape against what `@lethe/cctp` expects — `--json` prints `raw`. That check retired OQ-4; re-run it before a demo because fees are dynamic.
 
 ### `plan`
 
 Full dry run: preflight, quote, bridge plan, and the decoded hook data. Signs nothing.
 
 **Run this before every demo, and paste its output into any PR that touches
-`@silentrail/cctp`.** It shows exactly what would go on chain, including the assertion
+`@lethe/cctp`.** It shows exactly what would go on chain, including the assertion
 that `mintRecipient` is the forwarder and not the user.
 
 ### `run`
@@ -69,7 +69,7 @@ The only command that moves money.
 - Reports every leg live.
 - On failure, prints **where the funds are** and the wallet B keypair path.
 
-Generated wallet B keypairs are written to `.silentrail/wallets/` (gitignored). **If a
+Generated wallet B keypairs are written to `.lethe/wallets/` (gitignored). **If a
 run fails after the HOP, that file is the only way to reach the funds.** Do not delete
 it.
 
@@ -82,7 +82,7 @@ Failed
 
   funds are at           b-private
   amount                 5.000000 USDC
-  wallet B keypair       .silentrail/wallets/wallet-b-7Kq2mN4x.json
+  wallet B keypair       .lethe/wallets/wallet-b-7Kq2mN4x.json
 
   ! KEEP THAT KEYPAIR FILE. It is the only way to reach the funds.
 
@@ -90,7 +90,7 @@ Failed
 ```
 
 `funds are at` is the field that matters. The mapping is documented in
-[`@silentrail/core`](../../packages/core/README.md).
+[`@lethe/core`](../../packages/core/README.md).
 
 ## Not implemented
 

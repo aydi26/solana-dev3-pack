@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig, usdcToBaseUnits, type SilentRailConfig } from "@silentrail/config";
+import { loadConfig, usdcToBaseUnits, type LetheConfig } from "@lethe/config";
 import { checkGuardrails } from "./flow.js";
 import { GuardrailError } from "./errors.js";
 
-function config(overrides: Partial<SilentRailConfig> = {}): SilentRailConfig {
+function config(overrides: Partial<LetheConfig> = {}): LetheConfig {
   return {
     ...loadConfig({ SOLANA_KEYPAIR_PATH: "/tmp/id.json" }),
     ...overrides,
@@ -31,7 +31,7 @@ describe("checkGuardrails", () => {
   it("refuses mainnet without the explicit opt-in", () => {
     expect(() =>
       checkGuardrails(config({ network: "mainnet", allowMainnet: false }), usdcToBaseUnits("1")),
-    ).toThrow(/SILENTRAIL_ALLOW_MAINNET/);
+    ).toThrow(/LETHE_ALLOW_MAINNET/);
   });
 
   it("refuses to run with no way to pay wallet B's fees", () => {

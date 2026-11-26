@@ -1,22 +1,22 @@
-﻿/**
+/**
  * `cli plan` — dry run.
  *
  * Runs PREFLIGHT, quotes fees, and builds the full bridge plan including the
  * encoded hook data. Signs nothing, submits nothing, moves nothing.
  *
  * This is the command to run before a demo and the command to paste into a PR
- * when you change anything in `@silentrail/cctp`. It shows exactly what would
+ * when you change anything in `@lethe/cctp`. It shows exactly what would
  * go on chain.
  */
 
-import { buildBridgePlan, decodeForwardHookData, quoteFees } from "@silentrail/cctp";
-import { preflightRecipient } from "@silentrail/hyperliquid";
-import { usdcToBaseUnits, type SilentRailConfig } from "@silentrail/config";
-import { loadKeypair, resolveWalletB } from "@silentrail/core";
+import { buildBridgePlan, decodeForwardHookData, quoteFees } from "@lethe/cctp";
+import { preflightRecipient } from "@lethe/hyperliquid";
+import { usdcToBaseUnits, type LetheConfig } from "@lethe/config";
+import { loadKeypair, resolveWalletB } from "@lethe/core";
 import type { Args } from "../index.js";
 import { fail, heading, info, ok, usdc, warn } from "../ui.js";
 
-export async function plan(config: SilentRailConfig, args: Args): Promise<void> {
+export async function plan(config: LetheConfig, args: Args): Promise<void> {
   const recipient = args.recipient ?? config.hyperliquidRecipient;
   if (!recipient) fail("No recipient. Pass --recipient 0x... or set HYPERLIQUID_RECIPIENT.");
 

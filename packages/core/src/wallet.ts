@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Keypair loading, generation, and the fresh-wallet-B lifecycle.
  *
  * ## The rule this module enforces
@@ -134,7 +134,7 @@ export function assertWalletBUnfunded(solBalanceLamports: bigint, bPubkey: strin
       "redistribute",
       {
         hint:
-          "Generate a fresh wallet B (leave SILENTRAIL_WALLET_B_KEYPAIR_PATH empty) and " +
+          "Generate a fresh wallet B (leave LETHE_WALLET_B_KEYPAIR_PATH empty) and " +
           "use gasless mode plus a sponsor fee payer instead of funding B directly. " +
           "See docs/adr/0004-fresh-recipient-wallet-strategy.md.",
       },

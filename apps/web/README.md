@@ -1,4 +1,4 @@
-# @silentrail/web — demo UI
+# @lethe/web — demo UI
 
 **Not built yet.** Day 2 work. This README is the spec so it can be built fast and
 without re-litigating decisions.
@@ -16,25 +16,25 @@ That contrast is the pitch. Build it before polishing anything else.
 
 ## Decided stack
 
-| Choice    | Value                                                         | Why                                     |
-| --------- | ------------------------------------------------------------- | --------------------------------------- |
-| Framework | Next.js 15, App Router                                        | Fastest path to a deployable demo       |
-| Wallet    | `@solana/wallet-adapter-react`                                | Phantom/Solflare out of the box         |
-| Styling   | Tailwind                                                      | No design system to build in three days |
-| State     | React state + the `onProgress` stream from `@silentrail/core` | No store needed                         |
-| Hosting   | Vercel                                                        | One command                             |
+| Choice    | Value                                                    | Why                                     |
+| --------- | -------------------------------------------------------- | --------------------------------------- |
+| Framework | Next.js 15, App Router                                   | Fastest path to a deployable demo       |
+| Wallet    | `@solana/wallet-adapter-react`                           | Phantom/Solflare out of the box         |
+| Styling   | Tailwind                                                 | No design system to build in three days |
+| State     | React state + the `onProgress` stream from `@lethe/core` | No store needed                         |
+| Hosting   | Vercel                                                   | One command                             |
 
 ```bash
 pnpm create next-app@latest apps/web --ts --tailwind --app --no-src-dir --import-alias "@/*"
 ```
 
-Then add `@silentrail/core` and `@silentrail/config` as workspace dependencies.
+Then add `@lethe/core` and `@lethe/config` as workspace dependencies.
 
 ## The one screen
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  SilentRail                              [Connect Wallet]   │
+│  Lethe                              [Connect Wallet]   │
 ├─────────────────────────────────────────────────────────────┤
 │  Amount    [  10.00  ] USDC                                 │
 │  To        [ 0x…  HyperCore address        ]                │
@@ -92,10 +92,10 @@ leg is still blocked on **OQ-2**.
 Everything the UI needs already exists:
 
 ```ts
-import { tryPreflightRecipient } from "@silentrail/hyperliquid";
-import { quoteFees, buildBridgePlan } from "@silentrail/cctp";
-import { runFlow, type ProgressEvent } from "@silentrail/core";
-import { baseUnitsToUsdc, usdcToBaseUnits } from "@silentrail/config";
+import { tryPreflightRecipient } from "@lethe/hyperliquid";
+import { quoteFees, buildBridgePlan } from "@lethe/cctp";
+import { runFlow, type ProgressEvent } from "@lethe/core";
+import { baseUnitsToUsdc, usdcToBaseUnits } from "@lethe/config";
 ```
 
 `runFlow` takes an injected `submit`, so the browser supplies a wallet-adapter version

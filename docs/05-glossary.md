@@ -1,4 +1,4 @@
-﻿# Glossary
+# Glossary
 
 Terms as **this project** uses them. Where a word is overloaded in the wider ecosystem,
 the entry says which meaning we mean.

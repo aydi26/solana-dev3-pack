@@ -21,7 +21,7 @@ export class ConfigError extends Error {
   override readonly name = "ConfigError";
 }
 
-export interface SilentRailConfig {
+export interface LetheConfig {
   network: Network;
   solanaRpcUrl: string;
   /** Path to wallet A's keypair — the funded wallet that performs SHIELD. */
@@ -94,17 +94,17 @@ export function baseUnitsToUsdc(amount: bigint): string {
   return `${negative ? "-" : ""}${whole}${frac ? `.${frac}` : ""}`;
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): SilentRailConfig {
-  const rawNetwork = (env.SILENTRAIL_NETWORK?.trim() || "devnet").toLowerCase();
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): LetheConfig {
+  const rawNetwork = (env.LETHE_NETWORK?.trim() || "devnet").toLowerCase();
   if (rawNetwork !== "devnet" && rawNetwork !== "mainnet") {
-    throw new ConfigError(`SILENTRAIL_NETWORK must be "devnet" or "mainnet", got "${rawNetwork}".`);
+    throw new ConfigError(`LETHE_NETWORK must be "devnet" or "mainnet", got "${rawNetwork}".`);
   }
   const network: Network = rawNetwork;
 
-  const allowMainnet = boolEnv("SILENTRAIL_ALLOW_MAINNET", env, false);
+  const allowMainnet = boolEnv("LETHE_ALLOW_MAINNET", env, false);
   if (network === "mainnet" && !allowMainnet) {
     throw new ConfigError(
-      "Refusing to run against mainnet: set SILENTRAIL_ALLOW_MAINNET=true to confirm. " +
+      "Refusing to run against mainnet: set LETHE_ALLOW_MAINNET=true to confirm. " +
         "Read docs/04-demo-runbook.md first — mainnet runs move real money.",
     );
   }
@@ -127,14 +127,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SilentRailConf
     network,
     solanaRpcUrl: env.SOLANA_RPC_URL?.trim() || SOLANA_RPC_DEFAULT[network],
     walletAKeypairPath: requireEnv("SOLANA_KEYPAIR_PATH", env),
-    walletBKeypairPath: optionalEnv("SILENTRAIL_WALLET_B_KEYPAIR_PATH", env),
-    feePayerKeypairPath: optionalEnv("SILENTRAIL_FEE_PAYER_KEYPAIR_PATH", env),
-    gasless: boolEnv("SILENTRAIL_GASLESS", env, true),
+    walletBKeypairPath: optionalEnv("LETHE_WALLET_B_KEYPAIR_PATH", env),
+    feePayerKeypairPath: optionalEnv("LETHE_FEE_PAYER_KEYPAIR_PATH", env),
+    gasless: boolEnv("LETHE_GASLESS", env, true),
     magicblockPaymentsUrl: env.MAGICBLOCK_PAYMENTS_URL?.trim() || MAGICBLOCK_PAYMENTS_URL,
     magicblockBearerToken: optionalEnv("MAGICBLOCK_BEARER_TOKEN", env),
     hyperliquidRecipient: recipient,
     destinationDex: rawDex === "spot" ? HYPERCORE_DEX.SPOT : HYPERCORE_DEX.PERPS,
-    maxAmount: usdcToBaseUnits(env.SILENTRAIL_MAX_AMOUNT_USDC?.trim() || "10"),
+    maxAmount: usdcToBaseUnits(env.LETHE_MAX_AMOUNT_USDC?.trim() || "10"),
     allowMainnet,
   };
 }

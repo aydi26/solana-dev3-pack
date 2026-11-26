@@ -27,7 +27,7 @@ spikes/out/
 # NOTE: these files are the ONLY way to reach funds left in a private balance by
 # a failed flow. Gitignored, not disposable — do not delete them until you have
 # confirmed the USDC arrived. See docs/adr/0004-fresh-recipient-wallet-strategy.md.
-.silentrail/
+.lethe/
 
 # Test & coverage
 coverage/

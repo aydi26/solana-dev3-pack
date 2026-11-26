@@ -18,8 +18,8 @@
  * Run: pnpm spike spikes/02-cctp-fees-quote.ts
  */
 
-import { CCTP_DOMAIN, IRIS_API_URL } from "@silentrail/config";
-import { computeMaxFee, selectFeeQuote } from "@silentrail/cctp";
+import { CCTP_DOMAIN, IRIS_API_URL } from "@lethe/config";
+import { computeMaxFee, selectFeeQuote } from "@lethe/cctp";
 
 const ROUTES = [
   { label: "Solana -> HyperEVM (our route)", src: CCTP_DOMAIN.SOLANA, dst: CCTP_DOMAIN.HYPEREVM },

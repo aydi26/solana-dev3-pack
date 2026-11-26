@@ -16,19 +16,19 @@ import {
   IRIS_API_URL,
   USDC_MINT,
   baseUnitsToUsdc,
-  type SilentRailConfig,
-} from "@silentrail/config";
-import { MagicBlockClient } from "@silentrail/magicblock";
-import { quoteFees } from "@silentrail/cctp";
-import { infoRequest } from "@silentrail/hyperliquid";
+  type LetheConfig,
+} from "@lethe/config";
+import { MagicBlockClient } from "@lethe/magicblock";
+import { quoteFees } from "@lethe/cctp";
+import { infoRequest } from "@lethe/hyperliquid";
 import { PublicKey } from "@solana/web3.js";
-import { expandPath, loadKeypair } from "@silentrail/core";
+import { expandPath, loadKeypair } from "@lethe/core";
 import type { Args } from "../index.js";
 import { bad, heading, info, ok, warn } from "../ui.js";
 
 type Check = { name: string; status: "ok" | "fail" | "warn"; detail: string };
 
-export async function doctor(config: SilentRailConfig, args: Args): Promise<void> {
+export async function doctor(config: LetheConfig, args: Args): Promise<void> {
   const checks: Check[] = [];
 
   const record = async (name: string, fn: () => Promise<string>): Promise<void> => {

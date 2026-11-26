@@ -37,8 +37,8 @@ export type Step =
  */
 export type Leg = Step;
 
-export class SilentRailError extends Error {
-  override readonly name: string = "SilentRailError";
+export class LetheError extends Error {
+  override readonly name: string = "LetheError";
   constructor(
     message: string,
     readonly step: Step,
@@ -70,7 +70,7 @@ export class SilentRailError extends Error {
 }
 
 /** The recipient check did not pass. Nothing has been spent. Always recoverable. */
-export class PreflightError extends SilentRailError {
+export class PreflightError extends LetheError {
   override readonly name = "PreflightError";
   constructor(message: string, hint?: string) {
     super(message, "preflight", { recoverable: true, ...(hint ? { hint } : {}) });
@@ -78,7 +78,7 @@ export class PreflightError extends SilentRailError {
 }
 
 /** A step's transaction failed to build or submit. */
-export class StepError extends SilentRailError {
+export class StepError extends LetheError {
   override readonly name = "StepError";
 }
 
@@ -116,7 +116,7 @@ export type FundsLocation =
  * `pool`. From `fresh-private` onwards the orchestrator holds the key, which is
  * the custody trade-off ADR-0008 accepted and OQ-6 has to answer.
  */
-export class PartialFlowError extends SilentRailError {
+export class PartialFlowError extends LetheError {
   override readonly name = "PartialFlowError";
   constructor(
     message: string,
@@ -141,6 +141,6 @@ export class PartialFlowError extends SilentRailError {
 }
 
 /** A configured guardrail refused the operation. */
-export class GuardrailError extends SilentRailError {
+export class GuardrailError extends LetheError {
   override readonly name = "GuardrailError";
 }

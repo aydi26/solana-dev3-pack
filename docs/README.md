@@ -1,4 +1,4 @@
-﻿# Documentation
+# Documentation
 
 Read in this order if you are new. Jump straight to §3 if you are picking up work.
 

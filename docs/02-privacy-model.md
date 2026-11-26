@@ -1,10 +1,10 @@
-﻿# Privacy model
+# Privacy model
 
-Read this before making any privacy claim about SilentRail — in a README, a demo, a
+Read this before making any privacy claim about Lethe — in a README, a demo, a
 pitch, or a conversation. Overclaiming is the one failure mode that matters more than a
 bug: a user who believes they are anonymous and is not has been actively harmed by us.
 
-**The honest one-liner:** _SilentRail removes the on-chain link between the wallet you
+**The honest one-liner:** _Lethe removes the on-chain link between the wallet you
 fund from and the Hyperliquid account you trade from. It does not make you anonymous, and
 it does not remove us from the trust boundary._
 
@@ -168,7 +168,7 @@ framing: _the mechanism is sound; the demo configuration is maximally correlatab
 
 ### 3.4 Anonymity-set size
 
-The privacy of a shielded pool is the number of other people in it. If SilentRail is
+The privacy of a shielded pool is the number of other people in it. If Lethe is
 the only user of a MagicBlock private pool at a given moment, the "pool" has one member
 and hides nothing.
 
@@ -222,7 +222,7 @@ Say these plainly rather than letting anyone infer otherwise.
   balance, and every trade it makes.
 - **Not protection from a compromised TEE.** See §2.
 - **Not protection from MagicBlock.** They are inside the trust boundary.
-- **Not plausible deniability about using SilentRail.** The deposit into the pool is
+- **Not plausible deniability about using Lethe.** The deposit into the pool is
   public and identifiable as such.
 - **Not regulatory cover.** This is a self-custody privacy tool, not a compliance
   product. Hyperliquid's own sanctions screening still applies — and our preflight

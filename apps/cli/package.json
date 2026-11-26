@@ -1,21 +1,21 @@
 {
-  "name": "@silentrail/cli",
+  "name": "@lethe/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "silentrail": "./src/index.ts"
+    "lethe": "./src/index.ts"
   },
   "scripts": {
     "build": "tsc --build",
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@silentrail/cctp": "workspace:*",
-    "@silentrail/config": "workspace:*",
-    "@silentrail/core": "workspace:*",
-    "@silentrail/hyperliquid": "workspace:*",
-    "@silentrail/magicblock": "workspace:*",
+    "@lethe/cctp": "workspace:*",
+    "@lethe/config": "workspace:*",
+    "@lethe/core": "workspace:*",
+    "@lethe/hyperliquid": "workspace:*",
+    "@lethe/magicblock": "workspace:*",
     "@solana/web3.js": "^1.95.4",
     "dotenv": "^16.4.5"
   }

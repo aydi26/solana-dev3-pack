@@ -1,0 +1,31 @@
+# Local development against the dstack simulator.
+#
+# Real SDK calls, fake hardware. The same code path as production, so "it works
+# locally" actually means something. Use this, not mock mode, for anything
+# beyond unit tests.
+#
+#   docker compose -f apps/orchestrator/docker-compose.yml up --build
+#
+# Then: curl localhost:8787/v1/health
+#
+# NOTE: the simulator provides NO privacy and NO real attestation. `tdxQuote`
+# returns nothing, so `isHardwareBacked` is false. Never point it at mainnet.
+services:
+  dstack-simulator:
+    image: phalanetwork/tappd-simulator:latest
+    ports:
+      - "8090:8090"
+
+  orchestrator:
+    build:
+      context: ../..
+      dockerfile: apps/orchestrator/Dockerfile
+    depends_on:
+      - dstack-simulator
+    env_file: ../../.env
+    environment:
+      LETHE_TEE_MODE: simulator
+      LETHE_TEE_ENDPOINT: http://dstack-simulator:8090
+      LETHE_NETWORK: devnet
+    ports:
+      - "8787:8787"

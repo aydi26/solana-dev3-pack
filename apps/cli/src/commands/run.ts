@@ -1,4 +1,4 @@
-﻿/**
+/**
  * `cli run` — execute the flow.
  *
  * The only command that moves money. It confirms first, reports every leg live,
@@ -7,22 +7,22 @@
 
 import type { Keypair } from "@solana/web3.js";
 import { Connection, Transaction, VersionedTransaction } from "@solana/web3.js";
-import { type SilentRailConfig } from "@silentrail/config";
+import { type LetheConfig } from "@lethe/config";
 import {
   PartialFlowError,
-  SilentRailError,
+  LetheError,
   loadKeypair,
   runFlow,
   type ProgressEvent,
-} from "@silentrail/core";
-import type { BuiltTransaction } from "@silentrail/magicblock";
+} from "@lethe/core";
+import type { BuiltTransaction } from "@lethe/magicblock";
 import type { Args } from "../index.js";
 import { bad, confirm, fail, heading, info, ok, usdc, warn } from "../ui.js";
 
 /** Where generated wallet B keypairs are written. Gitignored. */
-const WALLET_B_BACKUP_DIR = ".silentrail/wallets";
+const WALLET_B_BACKUP_DIR = ".lethe/wallets";
 
-export async function run(config: SilentRailConfig, args: Args): Promise<void> {
+export async function run(config: LetheConfig, args: Args): Promise<void> {
   const recipient = args.recipient ?? config.hyperliquidRecipient;
   if (!recipient) fail("No recipient. Pass --recipient 0x... or set HYPERLIQUID_RECIPIENT.");
   if (!args.amount) fail("No amount. Pass --amount 5.");
@@ -90,7 +90,7 @@ export async function run(config: SilentRailConfig, args: Args): Promise<void> {
         console.log();
         console.log(`  → ${error.hint}`);
       }
-    } else if (error instanceof SilentRailError) {
+    } else if (error instanceof LetheError) {
       bad(error.toString());
     } else {
       bad(error instanceof Error ? error.message : String(error));
