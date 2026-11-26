@@ -1,4 +1,4 @@
-# Open questions
+﻿# Open questions
 
 **The most important document in this repository for planning.**
 
@@ -23,8 +23,12 @@ Rules:
 4. **Report partial results as partial.** A spike that half-worked gets ⏳, not ✅.
 5. **Update this file in the same PR as the spike.**
 
-Status as of **2026-11-26**: **three ❓, one ✅.** OQ-4 is retired — see
-[Resolved](#resolved). The remaining three all need funds or a live network experiment.
+Status as of **2026-11-26**: **four ❓, one ✅.**
+
+OQ-4 is retired — see [Resolved](#resolved). OQ-5 was added after studying how this
+problem has been solved before on another platform; it gates the only open architectural
+decision, [ADR-0007](adr/0007-two-hop-destination-via-hypercore-transfer.md). All four
+remaining questions need funds or a live network experiment, and all four are day-1 work.
 
 ---
 
@@ -119,6 +123,58 @@ reference page, then confirm the contract exists and looks like a forwarder on a
 HyperEVM testnet explorer.
 
 **Do not run any testnet bridge until this is ✅.**
+
+**Result.** _Not yet run._
+
+---
+
+## OQ-5 · Does a HyperCore-internal `usdSend` relax the existence constraint? ❓
+
+**Question.** Can a `usdSend` from a HyperCore account we control credit a destination
+that Circle's CCTP forwarding service would refuse — specifically, a fresh address on
+testnet that does not exist on Hyperliquid mainnet?
+
+**Why it matters.** It gates [ADR-0007](adr/0007-two-hop-destination-via-hypercore-transfer.md)
+entirely, and ADR-0007 is worth a lot:
+
+- it removes the silent-failure class from the CCTP leg,
+- it keeps the user's destination **off Solana** — today the destination is encoded in
+  `hookData` in a public Solana transaction, so it is public even though the A↔B link is
+  not,
+- and if the answer is yes, it **collapses the two demo paths in
+  [the runbook](04-demo-runbook.md) into one**, letting us show a genuinely fresh
+  destination on testnet.
+
+**Why we suspect the answer might be no.** Hyperliquid's `preTransferCheck` endpoint —
+the one PREFLIGHT already uses — exists precisely to pre-flight `usdSend`, and it returns
+`userExists`. That strongly implies `usdSend` cares about existence too. The difference
+may be only that `usdSend` **returns a readable error** (`{"status":"err"}`) rather than
+failing silently.
+
+That weaker outcome would still be a safety improvement, but it would not justify
+ADR-0007's custody hop on its own.
+
+**Sub-questions:**
+
+- Does `usdSend` to a never-seen address succeed, or return an error?
+- If it errors, what is the message? Can PREFLIGHT distinguish "will fail" from "will
+  work" ahead of time?
+- Is the 1 USDC activation fee charged on a `usdSend`-created account, as it is on a
+  bridge deposit?
+- Does the testnet/mainnet asymmetry apply at all, or is that purely a Circle rule?
+- What is the EIP-712 domain for mainnet? (`chainId` 421614 and
+  `signatureChainId: "0x66eee"` are the testnet values; `hyperliquidChain` is
+  `"Testnet"` vs `"Mainnet"`.)
+
+**Experiment.** No Solana involvement needed — this is pure Hyperliquid:
+
+1. Take a HyperCore account with a small balance.
+2. `preTransferCheck` a freshly generated address; expect `userExists: false`.
+3. Post a `usdSend` of 1 USDC to it anyway.
+4. Record the response verbatim, then poll `clearinghouseState` on the destination.
+
+Needs an EVM keypair for the EIP-712 signature and ~2 USDC on HyperCore. **Cheap, and it
+unlocks a materially better architecture.** Run it on day 1 alongside OQ-3.
 
 **Result.** _Not yet run._
 

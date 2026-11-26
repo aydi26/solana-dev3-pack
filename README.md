@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 # SilentRail
 
@@ -141,7 +141,7 @@ This repository is in **preparation phase**. What exists today:
 - 🚧 Solana `depositForBurnWithHook` transaction builder — needs the Anchor IDL wired up
 - 🚧 End-to-end flow orchestration
 - ⬜ Demo UI
-- ❓ Three open questions that require network experiments to settle — see [docs/03-open-questions.md](docs/03-open-questions.md)
+- ❓ Four open questions that require network experiments to settle — see [docs/03-open-questions.md](docs/03-open-questions.md)
 
 Anything marked ❓ is **not** a known quantity. Do not write it into a pitch deck
 until the matching spike in [`spikes/`](spikes/README.md) has run and the open-questions
