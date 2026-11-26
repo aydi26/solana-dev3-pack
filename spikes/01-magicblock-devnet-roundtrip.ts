@@ -29,9 +29,9 @@
 
 import "dotenv/config";
 import { Connection, Keypair, Transaction, VersionedTransaction } from "@solana/web3.js";
-import { USDC_MINT } from "@silentrail/config";
-import { MagicBlockClient, type BuiltTransaction } from "@silentrail/magicblock";
-import { loadKeypair, saveKeypair } from "@silentrail/core";
+import { USDC_MINT } from "@lethe/config";
+import { MagicBlockClient, type BuiltTransaction } from "@lethe/magicblock";
+import { loadKeypair, saveKeypair } from "@lethe/core";
 
 const AMOUNT = 5_000_000; // 5 USDC in base units
 const GASLESS = true;

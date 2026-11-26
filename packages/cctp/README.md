@@ -1,4 +1,4 @@
-﻿# @silentrail/cctp
+# @lethe/cctp
 
 **STEP 5 — BRIDGE.** Everything needed to burn USDC on Solana and have it land in a
 HyperCore account. Driven by the orchestrator, not the user.
@@ -31,7 +31,7 @@ Circle's forwarding service does not revert on an unknown recipient. It **fails
 silently**. No error, no event, no refund.
 
 `buildBridgePlan` therefore requires a `PreflightProof` — a value only
-[`@silentrail/hyperliquid`](../hyperliquid/README.md) produces, and only after a
+[`@lethe/hyperliquid`](../hyperliquid/README.md) produces, and only after a
 successful account-existence query. The field is typed as a literal `true`, so you
 cannot satisfy it with a boolean you happen to have.
 
@@ -91,8 +91,8 @@ credited zero — which is exactly what a naive 1 USDC deposit to a fresh accoun
 ## API
 
 ```ts
-import { quoteFees, buildBridgePlan } from "@silentrail/cctp";
-import { preflightRecipient } from "@silentrail/hyperliquid";
+import { quoteFees, buildBridgePlan } from "@lethe/cctp";
+import { preflightRecipient } from "@lethe/hyperliquid";
 
 // 1. PREFLIGHT — mandatory. Throws if the account does not exist.
 const preflight = await preflightRecipient({ network, address: recipient });
@@ -158,7 +158,7 @@ testnet explorer before any run — **OQ-3**.
 | Fast Transfer threshold  | 1000                                           | VERIFIED          |
 | Testnet transfer cap     | 1000 USDC                                      | VERIFIED          |
 
-All live in [`@silentrail/config`](../config/README.md) with inline sources.
+All live in [`@lethe/config`](../config/README.md) with inline sources.
 
 ## Tests
 

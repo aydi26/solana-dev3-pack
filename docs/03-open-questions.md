@@ -1,4 +1,4 @@
-﻿# Open questions
+# Open questions
 
 **The most important document in this repository for planning.**
 
@@ -23,21 +23,28 @@ Rules:
 4. **Report partial results as partial.** A spike that half-worked gets ⏳, not ✅.
 5. **Update this file in the same PR as the spike.**
 
-Status as of **2026-11-26**: **four ❓, one ✅.**
+Status as of **2026-11-26**: **six ❓, one ✅.**
 
-OQ-4 is retired — see [Resolved](#resolved). OQ-5 was added after studying how this
-problem has been solved before on another platform; it gates the only open architectural
-decision, [ADR-0007](adr/0007-two-hop-destination-via-hypercore-transfer.md). All four
-remaining questions need funds or a live network experiment, and all four are day-1 work.
+OQ-4 is retired — see [Resolved](#resolved).
+
+The list grew as the design got more faithful, which is the system working rather than
+failing: OQ-5 came from studying how this problem was solved before, OQ-6 from
+[ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) handing custody to the
+orchestrator, and OQ-7 from [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) putting
+that orchestrator in an enclave.
+
+Day-1 work, cheapest first: **OQ-3** and **OQ-7** are free and take minutes. **OQ-5** needs
+~2 USDC. **OQ-1** and **OQ-2** need devnet funds and are the two that can reshape the plan.
+**OQ-6** is not a spike at all — it is a design decision, and it blocks any mainnet run.
 
 ---
 
 ## OQ-1 · Does a full private round trip work on Solana devnet? ❓
 
-**Question.** Can we complete SHIELD → HOP → UNSHIELD on `devnet-private` with devnet
+**Question.** Can we complete DEPOSIT → REDISTRIBUTE → UNSHIELD on `devnet-private` with devnet
 USDC, and does the private balance actually become invisible on chain?
 
-**Why it gates everything.** This is legs 1–3 — three quarters of the product. If the
+**Why it gates everything.** This is steps 1, 3 and 4 — most of the product. If the
 private cluster is mainnet-only in practice, or devnet USDC is not supported by the
 PER, the entire devnet development path collapses and we are forced onto mainnet for all
 testing.
@@ -72,7 +79,7 @@ iterate; would reshape the whole plan. Know this early.
 **Question.** Can we construct a valid CCTP V2 `depositForBurnWithHook` instruction on
 Solana, with a `cctp-forward` hook, that actually credits a HyperCore account?
 
-**Why it gates everything.** This is leg 4. Without it there is no product, only a
+**Why it gates everything.** This is step 5. Without it there is no product, only a
 private transfer between two wallets.
 
 **What we know.** Circle documents the route (Solana domain 5 → HyperEVM domain 19), the
@@ -190,11 +197,23 @@ it.
 hypothetical: a crash between steps 3 and 7 strands real USDC in a keypair the user has
 never seen.
 
+**Partly answered 2026-11-26 by ADR-0009.** Per-flow key derivation at
+`lethe/orchestrator/fresh-wallet/<flowId>` makes the fresh wallet deterministic in
+`(enclave measurement, flowId)`. So **there is no keypair to persist and none to lose**: a
+crash and restart re-derives the identical key, and resuming needs only the flow id and
+the destination. That removes the worst version of this problem — the one where a secret
+existed solely in a dead process's memory.
+
+What remains open is the case where the enclave _measurement_ changes (a redeploy) or the
+orchestrator is gone for good. Hence the candidates below, and hence the hard rule: **do
+not redeploy while flows are in flight.**
+
 **Candidate answers, cheapest first:**
 
-1. **Durable state + resume.** The orchestrator persists every flow (`fresh keypair`,
-   amount, destination, step reached) before acting, and resumes on restart. Solves the
-   crash case, not the lost-keys case. Cheap, and should exist regardless.
+1. **Durable state + resume.** The orchestrator persists every flow (amount, destination,
+   step reached, flow id) before acting, and resumes on restart. Thanks to per-flow
+   derivation this no longer has to persist a key — which is what makes it cheap _and_
+   safe. Solves the crash case, not the lost-measurement case. Should exist regardless.
 2. **Escrow the fresh keypair with the user.** Return the encrypted fresh secret key to
    the user at step 2 so they can always recover unilaterally. Removes the custody risk
    entirely — but hands the user a key the orchestrator also holds, which weakens the

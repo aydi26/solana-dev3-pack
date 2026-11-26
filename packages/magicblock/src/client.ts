@@ -7,7 +7,7 @@
  *
  * - The API is "build, don't send". Every mutating endpoint returns an unsigned
  *   base64 transaction and the signers it needs. This client never signs and
- *   never holds a key — signing lives in `@silentrail/core`.
+ *   never holds a key — signing lives in `@lethe/core`.
  *
  * - `mint` is REQUIRED on every call, even though the API treats it as optional.
  *   The upstream default is the mainnet USDC mint regardless of cluster, which
@@ -21,7 +21,7 @@
  * @source https://docs.magicblock.gg/pages/private-ephemeral-rollups-pers/api-reference/per/introduction
  */
 
-import { MAGICBLOCK_CLUSTER, MAGICBLOCK_PAYMENTS_URL, type Network } from "@silentrail/config";
+import { MAGICBLOCK_CLUSTER, MAGICBLOCK_PAYMENTS_URL, type Network } from "@lethe/config";
 import type {
   BalanceResponse,
   BuiltTransaction,

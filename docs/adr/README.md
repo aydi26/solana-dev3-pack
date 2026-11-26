@@ -1,4 +1,4 @@
-﻿# Architecture Decision Records
+# Architecture Decision Records
 
 Short documents recording **why** a decision was made, so nobody re-litigates it at 2
 a.m. on day two.

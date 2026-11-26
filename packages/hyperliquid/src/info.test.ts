@@ -133,7 +133,7 @@ describe("preflightRecipient — activation fee detection", () => {
       address: ADDRESS,
       fetchImpl: stubFetch({ ...EXISTS, userHasSentTx: false }),
     });
-    // Drives the 1 USDC activation-fee deduction in @silentrail/cctp.
+    // Drives the 1 USDC activation-fee deduction in @lethe/cctp.
     expect(proof.recipientIsNew).toBe(true);
   });
 });

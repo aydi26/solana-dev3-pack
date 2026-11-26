@@ -6,12 +6,12 @@
  * address and permanently burned USDC.
  */
 
-import { tryPreflightRecipient } from "@silentrail/hyperliquid";
-import { type SilentRailConfig } from "@silentrail/config";
+import { tryPreflightRecipient } from "@lethe/hyperliquid";
+import { type LetheConfig } from "@lethe/config";
 import type { Args } from "../index.js";
 import { bad, fail, heading, info, ok, warn } from "../ui.js";
 
-export async function preflight(config: SilentRailConfig, args: Args): Promise<void> {
+export async function preflight(config: LetheConfig, args: Args): Promise<void> {
   const address = args.recipient ?? config.hyperliquidRecipient;
   if (!address) {
     fail("No recipient. Pass --recipient 0x... or set HYPERLIQUID_RECIPIENT in .env.");

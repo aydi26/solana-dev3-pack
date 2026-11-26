@@ -62,13 +62,13 @@
 
 import "dotenv/config";
 import { Connection } from "@solana/web3.js";
-import { CCTP_DOMAIN, CCTP_FORWARDER_HYPEREVM, USDC_MINT, type Network } from "@silentrail/config";
-import { buildBridgePlan, decodeForwardHookData, quoteFees } from "@silentrail/cctp";
-import { preflightRecipient } from "@silentrail/hyperliquid";
-import { loadKeypair } from "@silentrail/core";
+import { CCTP_DOMAIN, CCTP_FORWARDER_HYPEREVM, USDC_MINT, type Network } from "@lethe/config";
+import { buildBridgePlan, decodeForwardHookData, quoteFees } from "@lethe/cctp";
+import { preflightRecipient } from "@lethe/hyperliquid";
+import { loadKeypair } from "@lethe/core";
 
 const AMOUNT = 2_000_000n; // 2 USDC
-const network = (process.env.SILENTRAIL_NETWORK ?? "devnet") as Network;
+const network = (process.env.LETHE_NETWORK ?? "devnet") as Network;
 const recipient = process.env.HYPERLIQUID_RECIPIENT;
 
 if (!recipient) {

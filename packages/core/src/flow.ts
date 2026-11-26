@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The seven-step pipeline orchestrator.
  *
  *   DEPOSIT → INTENT → REDISTRIBUTE → UNSHIELD → BRIDGE → POLL → FORWARD
@@ -30,16 +30,16 @@ import {
   USDC_MINT,
   baseUnitsToUsdc,
   type Network,
-  type SilentRailConfig,
-} from "@silentrail/config";
-import { MagicBlockClient, type BuiltTransaction } from "@silentrail/magicblock";
-import { preflightRecipient, type PreflightProof } from "@silentrail/hyperliquid";
+  type LetheConfig,
+} from "@lethe/config";
+import { MagicBlockClient, type BuiltTransaction } from "@lethe/magicblock";
+import { preflightRecipient, type PreflightProof } from "@lethe/hyperliquid";
 import {
   buildBridgePlan,
   buildDepositForBurnWithHookInstruction,
   quoteFees,
   type BridgePlan,
-} from "@silentrail/cctp";
+} from "@lethe/cctp";
 import {
   GuardrailError,
   StepError,
@@ -72,7 +72,7 @@ export type ProgressHandler = (event: ProgressEvent) => void;
 // ---------------------------------------------------------------------------
 
 export interface FlowInput {
-  config: SilentRailConfig;
+  config: LetheConfig;
   /** Gross amount to move, in USDC base units. */
   amount: bigint;
   /** Wallet A — the funded wallet. Loaded by the caller so core never reads a path. */
@@ -120,7 +120,7 @@ export interface FlowResult {
  * Checks that run before anything moves. All of them are cheap; all of them
  * prevent an expensive mistake.
  */
-export function checkGuardrails(config: SilentRailConfig, amount: bigint): void {
+export function checkGuardrails(config: LetheConfig, amount: bigint): void {
   if (amount <= 0n) {
     throw new GuardrailError(`Amount must be positive, got ${amount}.`, "deposit");
   }
@@ -130,16 +130,14 @@ export function checkGuardrails(config: SilentRailConfig, amount: bigint): void 
       `Amount ${baseUnitsToUsdc(amount)} USDC exceeds the configured ceiling of ` +
         `${baseUnitsToUsdc(config.maxAmount)} USDC.`,
       "deposit",
-      { hint: "Raise SILENTRAIL_MAX_AMOUNT_USDC if this is deliberate." },
+      { hint: "Raise LETHE_MAX_AMOUNT_USDC if this is deliberate." },
     );
   }
 
   if (config.network === "mainnet" && !config.allowMainnet) {
-    throw new GuardrailError(
-      "Mainnet run requested without SILENTRAIL_ALLOW_MAINNET=true.",
-      "deposit",
-      { hint: "Read docs/04-demo-runbook.md. Mainnet runs move real money." },
-    );
+    throw new GuardrailError("Mainnet run requested without LETHE_ALLOW_MAINNET=true.", "deposit", {
+      hint: "Read docs/04-demo-runbook.md. Mainnet runs move real money.",
+    });
   }
 
   // Gasless mode is how wallet B operates without ever being funded by A. If it
@@ -152,7 +150,7 @@ export function checkGuardrails(config: SilentRailConfig, amount: bigint): void 
       "redistribute",
       {
         hint:
-          "Set SILENTRAIL_GASLESS=true, or provide SILENTRAIL_FEE_PAYER_KEYPAIR_PATH. " +
+          "Set LETHE_GASLESS=true, or provide LETHE_FEE_PAYER_KEYPAIR_PATH. " +
           "See docs/adr/0004-fresh-recipient-wallet-strategy.md.",
       },
     );

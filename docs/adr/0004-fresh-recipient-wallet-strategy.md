@@ -62,7 +62,7 @@ account pays for the transaction. No SOL ever reaches B.
 ### Sponsoring the gas IS the service
 
 This is not a workaround for an awkward constraint. **Providing the gas is a core part
-of what SilentRail offers**, and it should be described that way in the product and the
+of what Lethe offers**, and it should be described that way in the product and the
 pitch.
 
 A fresh, unfunded wallet is the only kind of wallet that gives you real privacy — and it
@@ -122,9 +122,9 @@ A rule this easy to break needs mechanical defences:
    human at 3 a.m.
 3. **`cli doctor` reports the fee strategy** as a named check, so a misconfiguration is
    visible before a run, not during one.
-4. **A fresh keypair every run** by default. `SILENTRAIL_WALLET_B_KEYPAIR_PATH` exists
+4. **A fresh keypair every run** by default. `LETHE_WALLET_B_KEYPAIR_PATH` exists
    only for debugging; reuse accumulates a history that can be correlated across flows.
-5. **Generated keypairs are backed up** to `.silentrail/wallets/` (gitignored). A flow
+5. **Generated keypairs are backed up** to `.lethe/wallets/` (gitignored). A flow
    that dies after the HOP leaves funds in a private balance whose key existed only in
    memory — unrecoverable for an extremely silly reason.
 

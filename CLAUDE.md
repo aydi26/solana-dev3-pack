@@ -1,4 +1,4 @@
-﻿# CLAUDE.md
+# CLAUDE.md
 
 Operating context for AI agents working in this repository. Read this file completely
 before touching code. It exists so that a fresh session can be productive in one read
@@ -6,7 +6,7 @@ instead of ten greps.
 
 ## What this project is
 
-**SilentRail** — private USDC deposits from Solana to Hyperliquid.
+**Lethe** — private USDC deposits from Solana to Hyperliquid.
 
 A user funds a Hyperliquid (HyperCore) account without creating a public on-chain link
 between their funding wallet and their trading address. The mechanism is a confidential
@@ -159,7 +159,7 @@ Things that have already cost us time or would have. Check this list before debu
 - **No pushes to `main`.** Ever. PR + one approval + green CI.
 - **Money is always an integer in base units** (`bigint` or `number` of micro-USDC).
   Never a float. Convert for display only, at the edge, in the CLI or UI.
-- **Errors are typed.** Throw `SilentRailError` subclasses from `packages/core`, never
+- **Errors are typed.** Throw `LetheError` subclasses from `packages/core`, never
   bare strings. A caught error must say which leg failed.
 - **Tests**: `vitest`. Pure logic (encoding, parsing, fee math) is unit-tested and must
   stay offline. Network calls live in `spikes/` and are never part of CI.

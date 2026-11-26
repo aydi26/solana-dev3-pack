@@ -1,4 +1,4 @@
-﻿# Roadmap
+# Roadmap
 
 Three days. 27–29 November 2026. Prioritised by what kills the project if it is missing.
 

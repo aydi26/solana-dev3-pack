@@ -1,4 +1,4 @@
-﻿/**
+/**
  * STEP 5 — BRIDGE.
  *
  * Wallet B burns USDC on Solana via CCTP V2 `depositForBurnWithHook`, targeting
@@ -30,7 +30,7 @@ import {
   HYPERCORE_TESTNET_MAX,
   USDC_MINT,
   type Network,
-} from "@silentrail/config";
+} from "@lethe/config";
 import { evmAddressToSolanaPubkey } from "./address.js";
 import { computeMaxFee, netAmountAfterFees, type FeeQuote } from "./fees.js";
 import { encodeForwardHookData, isEvmAddress } from "./hook-data.js";

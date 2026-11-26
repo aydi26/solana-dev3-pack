@@ -1,4 +1,4 @@
-﻿# @silentrail/magicblock
+# @lethe/magicblock
 
 **STEPS 1, 3 and 4.** Typed client for the MagicBlock Private Payments API — DEPOSIT,
 REDISTRIBUTE and UNSHIELD. The user signs 1 and 3; the orchestrator signs 4.
@@ -73,14 +73,14 @@ needs:
 ```
 
 This client never signs and never holds a key. Signing lives in
-[`@silentrail/core`](../core/README.md). `sendTo` tells you where to submit — getting
+[`@lethe/core`](../core/README.md). `sendTo` tells you where to submit — getting
 it wrong means the transaction goes nowhere.
 
 ## API
 
 ```ts
-import { MagicBlockClient } from "@silentrail/magicblock";
-import { USDC_MINT } from "@silentrail/config";
+import { MagicBlockClient } from "@lethe/magicblock";
+import { USDC_MINT } from "@lethe/config";
 
 const client = new MagicBlockClient({ network: "devnet" });
 const mint = USDC_MINT.devnet;
@@ -128,7 +128,7 @@ money is gone" and "you forgot to log in" must never look alike.
 `gasless: true` makes MagicBlock's sponsor pay the transaction fee instead of the
 wallet's own SOL.
 
-For most apps this is a convenience. For SilentRail it is **structural**: wallet B is a
+For most apps this is a convenience. For Lethe it is **structural**: wallet B is a
 freshly generated keypair with zero SOL, and if wallet A funds it we have re-created
 the exact public link the whole flow exists to break. Gasless mode lets B operate
 without ever being funded by A.
@@ -142,7 +142,7 @@ See [ADR-0004](../../docs/adr/0004-fresh-recipient-wallet-strategy.md).
 | Private transfer privacy fee | **0.1%** of the amount, in tokens          |
 | Setup charge per transfer    | ~0.00204 SOL mainnet / ~0.00454 SOL devnet |
 
-Constants live in `MAGICBLOCK_FEES` in [`@silentrail/config`](../config/README.md).
+Constants live in `MAGICBLOCK_FEES` in [`@lethe/config`](../config/README.md).
 The SOL figures are documented approximations worth re-measuring in spike 01.
 
 ## Endpoints covered

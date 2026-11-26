@@ -1,5 +1,5 @@
 {
-  "name": "@silentrail/core",
+  "name": "@lethe/core",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,10 +12,10 @@
     "build": "tsc --build"
   },
   "dependencies": {
-    "@silentrail/cctp": "workspace:*",
-    "@silentrail/config": "workspace:*",
-    "@silentrail/hyperliquid": "workspace:*",
-    "@silentrail/magicblock": "workspace:*",
+    "@lethe/cctp": "workspace:*",
+    "@lethe/config": "workspace:*",
+    "@lethe/hyperliquid": "workspace:*",
+    "@lethe/magicblock": "workspace:*",
     "@solana/web3.js": "^1.95.4"
   }
 }

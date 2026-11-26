@@ -1,25 +1,21 @@
-﻿/**
+/**
  * `cli quote` — what will the bridge leg cost?
  *
  * Hits Circle's Iris API for a live quote and prints the breakdown. No funds
  * move; nothing is signed.
  *
  * Also doubles as the fastest way to see whether Circle's fee response shape
- * matches what `@silentrail/cctp` expects — pass --json and compare against
+ * matches what `@lethe/cctp` expects — pass --json and compare against
  * `IrisFeeEntry` — the check that retired OQ-4. Worth re-running before a demo:
  * fees are dynamic and the low/med/high tiers span about 10%.
  */
 
-import { computeMaxFee, netAmountAfterFees, quoteFees } from "@silentrail/cctp";
-import {
-  HYPERCORE_ACTIVATION_FEE,
-  usdcToBaseUnits,
-  type SilentRailConfig,
-} from "@silentrail/config";
+import { computeMaxFee, netAmountAfterFees, quoteFees } from "@lethe/cctp";
+import { HYPERCORE_ACTIVATION_FEE, usdcToBaseUnits, type LetheConfig } from "@lethe/config";
 import type { Args } from "../index.js";
 import { heading, info, usdc, warn } from "../ui.js";
 
-export async function quote(config: SilentRailConfig, args: Args): Promise<void> {
+export async function quote(config: LetheConfig, args: Args): Promise<void> {
   const amount = args.amount ?? usdcToBaseUnits("10");
   const feeQuote = await quoteFees({ network: config.network });
   const maxFee = computeMaxFee(amount, feeQuote);

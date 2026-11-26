@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CCTP_FINALITY } from "@silentrail/config";
+import { CCTP_FINALITY } from "@lethe/config";
 import { computeMaxFee, netAmountAfterFees, selectFeeQuote } from "./fees.js";
 
 /** Shape taken from Circle's documented example response. */

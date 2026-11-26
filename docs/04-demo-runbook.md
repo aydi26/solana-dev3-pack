@@ -73,9 +73,9 @@ If someone in the audience checks, this is what they will check.
 ### Running it
 
 ```bash
-export SILENTRAIL_NETWORK=mainnet
-export SILENTRAIL_ALLOW_MAINNET=true
-export SILENTRAIL_MAX_AMOUNT_USDC=12
+export LETHE_NETWORK=mainnet
+export LETHE_ALLOW_MAINNET=true
+export LETHE_MAX_AMOUNT_USDC=12
 
 pnpm cli doctor
 pnpm cli preflight --recipient 0xYourHyperliquidAddress
@@ -153,10 +153,10 @@ Needs `solana airdrop 2 --url devnet` and devnet USDC from Circle's faucet
 - [ ] Sponsor funded, **from a source unrelated to wallet A**
 - [ ] A dedicated paid RPC endpoint configured — public endpoints will rate-limit you
       live, and it will look like your bug
-- [ ] `SILENTRAIL_MAX_AMOUNT_USDC` set to just above the demo amount
+- [ ] `LETHE_MAX_AMOUNT_USDC` set to just above the demo amount
 - [ ] Explorer tabs pre-opened for wallet A, wallet B, and the Hyperliquid account
 - [ ] Phone hotspot ready
-- [ ] `.silentrail/wallets/` writable, and you know what a `PartialFlowError` looks like
+- [ ] `.lethe/wallets/` writable, and you know what a `PartialFlowError` looks like
 
 ## If it fails live
 
@@ -171,9 +171,9 @@ Needs `solana airdrop 2 --url devnet` and devnet USDC from Circle's faucet
 
 ## Hard rules
 
-- Never run with `SILENTRAIL_ALLOW_MAINNET=true` set in a committed file.
-- Never set `SILENTRAIL_MAX_AMOUNT_USDC` above what is in the wallet.
-- Never delete `.silentrail/wallets/` before confirming funds arrived.
+- Never run with `LETHE_ALLOW_MAINNET=true` set in a committed file.
+- Never set `LETHE_MAX_AMOUNT_USDC` above what is in the wallet.
+- Never delete `.lethe/wallets/` before confirming funds arrived.
 - Never fund wallet B from wallet A. Not even one lamport. Not even to "just test".
 - Never claim anonymity. See [privacy model §7](02-privacy-model.md).
 

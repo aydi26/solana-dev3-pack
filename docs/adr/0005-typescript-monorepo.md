@@ -16,7 +16,7 @@ Two orthogonal choices to make:
 
 ## Decision
 
-**No custom on-chain program.** SilentRail is pure client-side orchestration over
+**No custom on-chain program.** Lethe is pure client-side orchestration over
 existing infrastructure.
 
 **A TypeScript pnpm monorepo** with one package per external system, one orchestration

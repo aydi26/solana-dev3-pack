@@ -26,7 +26,7 @@
  * Run: pnpm spike spikes/03-verify-forwarder.ts
  */
 
-import { CCTP_FORWARDER_HYPEREVM } from "@silentrail/config";
+import { CCTP_FORWARDER_HYPEREVM } from "@lethe/config";
 
 /**
  * HyperEVM RPC endpoints.

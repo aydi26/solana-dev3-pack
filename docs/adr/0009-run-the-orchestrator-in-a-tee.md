@@ -112,11 +112,64 @@ may change, and the repository says "do not use this software in its current for
 is acceptable for a devnet demo and must be stated. **It must never be presented as
 securing a mainnet run.**
 
+## Amendment — P3 is better served by ECIES than by TLS
+
+**Supersedes the original requirement 1 below.**
+
+The first version of this ADR satisfied P3 by terminating TLS inside the CVM. That works,
+but the platform still sits in the transport path, and it makes the guarantee depend on
+deployment topology — one load balancer added later and the destination is in plaintext
+outside the enclave, with nothing in the code to notice.
+
+The stronger construction, and the one we implement:
+
+1. The enclave derives a **secp256k1 encryption key** at
+   `lethe/orchestrator/intent-encryption`. It exists nowhere else.
+2. It publishes the compressed public key from the intent endpoint.
+3. The client **ECIES-encrypts the destination** to that key before sending it.
+
+The ciphertext can now cross any number of untrusted hops. Not a proxy, not Phala, not us.
+It is also closer to the original design, whose per-request secrets were encrypted _to the
+enclave_ by the client rather than merely tunnelled to it.
+
+TLS inside the CVM remains good practice. It is no longer what the privacy rests on.
+
+Implemented in [`apps/orchestrator/src/tee.ts`](../../apps/orchestrator/src/tee.ts).
+
+### Three modes, one code path
+
+`mock` (no hardware, deterministic keys from a seed — unit tests),
+`simulator` (the dstack simulator on `:8090` — real SDK calls, fake hardware, **where you
+develop**), `dstack` (real Intel TDX — production).
+
+`isHardwareBacked` is true only in `dstack`. **Gate anything touching real funds on it,
+and surface it in the UI.** A privacy product that is silently not private is the worst
+failure mode available to us, and two of these three modes provide no privacy at all.
+
+### Per-flow derivation removes a persistence problem
+
+The fresh wallet is derived at `lethe/orchestrator/fresh-wallet/<flowId>`, making it
+deterministic in `(measurement, flowId)`. Two consequences, one good and one sharp:
+
+**Good, and it improves OQ-6:** the fresh wallet's key **never needs to be persisted**. A
+crash and restart re-derives the identical keypair, so resuming a half-finished flow needs
+only the flow id and the destination — not a secret on disk, and not a backup file the user
+could lose.
+
+**Sharp:** a code change changes the measurement, which changes _every_ per-flow key.
+**Do not redeploy while flows are in flight.** Drain first. The relay key is unaffected
+because it is a sealed secret, not a derived one — which is the whole reason for that
+distinction.
+
+Derivation paths are namespaced per purpose, so compromising one key yields nothing about
+the others and adding a fourth later perturbs none of the first three. **The path strings
+are part of the enclave's identity — changing one changes the key it produces.**
+
 ## Non-negotiable requirements
 
-1. **TLS must terminate inside the CVM.** Use dstack's per-app certificate. A proxy or
-   load balancer in front that decrypts and re-encrypts destroys P3 and with it the point
-   of the whole exercise.
+1. ~~**TLS must terminate inside the CVM.**~~ Superseded by the amendment above: the
+   destination is ECIES-encrypted to an enclave-derived key, so transport security is no
+   longer load-bearing. Terminate TLS inside the CVM anyway; just do not rely on it.
 2. **Keep key loading behind one interface.** Today env vars, tomorrow derived + sealed.
    One function means the migration is an afternoon; scattered loading means a rewrite.
 3. **Publish the measurement with reproducible build instructions.** Attestation proves

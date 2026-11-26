@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PREFLIGHT — the safety check that gates every burn.
  *
  * Under ADR-0008 the destination is the user's own account, so it exists: this is
@@ -22,7 +22,7 @@
  * @source https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint
  */
 
-import { HYPERLIQUID_API_URL, type Network } from "@silentrail/config";
+import { HYPERLIQUID_API_URL, type Network } from "@lethe/config";
 
 export class HyperliquidError extends Error {
   override readonly name = "HyperliquidError";
@@ -64,7 +64,7 @@ export interface PreTransferCheck {
  * Proof that preflight ran and passed.
  *
  * `recipientExists` is the literal `true`, not `boolean`, so that
- * `@silentrail/cctp` can require this type and a caller cannot satisfy it with
+ * `@lethe/cctp` can require this type and a caller cannot satisfy it with
  * an arbitrary boolean. The type system carries the "I checked" guarantee.
  */
 export interface PreflightProof {
@@ -239,7 +239,7 @@ export async function preflightRecipient(options: PreflightOptions): Promise<Pre
 /**
  * Non-throwing variant, for UI that wants to render a status rather than crash.
  *
- * Never feed the `null` branch into a bridge plan — `@silentrail/cctp` requires a
+ * Never feed the `null` branch into a bridge plan — `@lethe/cctp` requires a
  * `PreflightProof`, which only the throwing version produces.
  */
 export async function tryPreflightRecipient(
