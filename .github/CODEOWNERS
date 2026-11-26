@@ -1,0 +1,17 @@
+# Default reviewer for everything.
+# Replace @aydi26 with real GitHub handles once the team is set up.
+*                       @aydi26
+
+# Fund-safety-critical code. Anything touching the burn path or the recipient
+# preflight gets extra eyes — a mistake here is unrecoverable, not just wrong.
+/packages/cctp/         @aydi26
+/packages/hyperliquid/  @aydi26
+
+# Verified constants. A wrong address here strands funds permanently.
+/packages/config/       @aydi26
+
+# Decisions and claims. Changes to these need a deliberate sign-off, not a skim.
+/docs/adr/              @aydi26
+/docs/02-privacy-model.md @aydi26
+/docs/03-open-questions.md @aydi26
+/CLAUDE.md              @aydi26
