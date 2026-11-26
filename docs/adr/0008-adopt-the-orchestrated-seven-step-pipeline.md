@@ -119,7 +119,7 @@ the pool instead, so **there is no custom Solana program** — see
 contradicts.
 
 The consequence is that the authority for step 3 differs: the original's orchestrator
-pulled funds from the vault under `REDISTRIBUTOR_ROLE`; ours cannot, so **the user signs
+pulled funds from the vault under a privileged on-chain role; ours cannot, so **the user signs
 the redistribute** into the orchestrator's fresh wallet. Same on-chain effect, same
 confidentiality, different signer.
 
