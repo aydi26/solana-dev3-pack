@@ -241,9 +241,15 @@ than a blocker:
 | Fresh Solana keypair | one flow               | derive in-enclave; nothing to persist    |
 | Relay EVM key        | must survive redeploys | **sealed app secret**, not a derived key |
 
-So the answer only changes _how we supply the relay key_, not whether ADR-0009 is viable.
-Confirm it anyway, because getting it backwards is the single most likely way to lose
-funds while adopting the ADR.
+So the answer only changes _how we supply the relay key_, not whether ADR-0009 is viable —
+and ADR-0009 is now accepted with the sealed-secret choice already made. **A sealed secret
+survives redeploys by construction**, because it is supplied at deploy time rather than
+derived from the image, while still being unreadable outside the enclave. That is also why
+the earlier implementation used an app-developer secret for its long-lived key instead of
+deriving one.
+
+Confirm it anyway. Getting it backwards is the single most likely way to lose funds while
+adopting the ADR, and the confirmation costs one trivial deployment.
 
 **Experiment.** No funds needed:
 

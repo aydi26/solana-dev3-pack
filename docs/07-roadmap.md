@@ -64,6 +64,27 @@ Goal by end of day: **one successful end-to-end run, and a UI that shows it.**
 | 6   | **Demo UI, steps 1–3**                             | Preflight input, fee breakdown, the two-column observer-vs-reality view. See [`apps/web/README.md`](../apps/web/README.md). |
 | 7   | Amount rounding to coarse denominations            | Cheap mitigation for [privacy model §3.2](02-privacy-model.md); also a good talking point                                   |
 
+### The TEE is day 2, and it is cheap
+
+[ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) is accepted: the orchestrator ships
+as a container to an Intel TDX confidential VM (Phala Cloud / dstack). It is **additive,
+not a rewrite**, provided you build step 1 above with key loading behind a single
+interface.
+
+| Step                                                                 | Effort     | Drop if short?                                      |
+| -------------------------------------------------------------------- | ---------- | --------------------------------------------------- |
+| Deploy the same container to Phala Cloud                             | ~1h        | **No** — without it the pitch is "trust our server" |
+| Fresh keypair → in-enclave derivation; relay key → **sealed secret** | ~2h        | No                                                  |
+| Solana attestation (Mode A) + published measurement                  | half a day | **Yes**                                             |
+
+Two things to get right, both in the ADR:
+
+- **TLS must terminate inside the CVM.** A proxy in front that decrypts first destroys
+  the whole point — the destination would arrive in plaintext outside the enclave.
+- **Never derive the relay key from the enclave measurement.** It would orphan a
+  pre-activated, funded HyperCore account on every code change. Sealed secret, not
+  derivation.
+
 ### Why the UI is day 2, not day 3
 
 The judging surface for a privacy product is **legibility**. A terminal log proves the
