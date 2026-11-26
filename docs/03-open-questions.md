@@ -128,55 +128,91 @@ HyperEVM testnet explorer.
 
 ---
 
-## OQ-5 · Does a HyperCore-internal `usdSend` relax the existence constraint? ❓
+## OQ-5 · Does `usdSend` work from our relay to the user's destination? ❓
 
-**Question.** Can a `usdSend` from a HyperCore account we control credit a destination
-that Circle's CCTP forwarding service would refuse — specifically, a fresh address on
-testnet that does not exist on Hyperliquid mainnet?
+**Re-scoped 2026-11-26.** This question used to ask whether `usdSend` could reach an
+address that _does not exist_. That scenario was retired: under
+[ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md)'s premise the
+destination is the user's own trading account, so it exists. What remains is the plumbing
+for step 7, which is still unverified and still on the critical path.
 
-**Why it matters.** It gates [ADR-0007](adr/0007-two-hop-destination-via-hypercore-transfer.md)
-entirely, and ADR-0007 is worth a lot:
+**Question.** Can the orchestrator's relay account perform a `usdSend` to the user's
+existing HyperCore account, and what are the mechanics?
 
-- it removes the silent-failure class from the CCTP leg,
-- it keeps the user's destination **off Solana** — today the destination is encoded in
-  `hookData` in a public Solana transaction, so it is public even though the A↔B link is
-  not,
-- and if the answer is yes, it **collapses the two demo paths in
-  [the runbook](04-demo-runbook.md) into one**, letting us show a genuinely fresh
-  destination on testnet.
-
-**Why we suspect the answer might be no.** Hyperliquid's `preTransferCheck` endpoint —
-the one PREFLIGHT already uses — exists precisely to pre-flight `usdSend`, and it returns
-`userExists`. That strongly implies `usdSend` cares about existence too. The difference
-may be only that `usdSend` **returns a readable error** (`{"status":"err"}`) rather than
-failing silently.
-
-That weaker outcome would still be a safety improvement, but it would not justify
-ADR-0007's custody hop on its own.
+**Why it matters.** Step 7 of the pipeline. Without it the flow stops at the relay with
+the user's USDC in it — the worst possible place.
 
 **Sub-questions:**
 
-- Does `usdSend` to a never-seen address succeed, or return an error?
-- If it errors, what is the message? Can PREFLIGHT distinguish "will fail" from "will
-  work" ahead of time?
-- Is the 1 USDC activation fee charged on a `usdSend`-created account, as it is on a
-  bridge deposit?
-- Does the testnet/mainnet asymmetry apply at all, or is that purely a Circle rule?
-- What is the EIP-712 domain for mainnet? (`chainId` 421614 and
-  `signatureChainId: "0x66eee"` are the testnet values; `hyperliquidChain` is
-  `"Testnet"` vs `"Mainnet"`.)
+- Does the EIP-712 payload below produce an accepted signature? (This is the fiddly part;
+  a malformed typed-data hash fails opaquely.)
+- What is the EIP-712 domain for **mainnet**? `chainId` 421614 and
+  `signatureChainId: "0x66eee"` are the testnet values, and `hyperliquidChain` switches
+  between `"Testnet"` and `"Mainnet"`. **Do not guess the mainnet pair.**
+- Is there a fee on `usdSend`? `preTransferCheck` returns a `fee` field — what is it in
+  practice, and does it come out of the transferred amount?
+- Is there a minimum transfer, or a rate limit we would hit while rotating a relay pool?
+- How quickly does the destination's `clearinghouseState` reflect the credit?
 
-**Experiment.** No Solana involvement needed — this is pure Hyperliquid:
+**Experiment.** Pure Hyperliquid, no Solana:
 
-1. Take a HyperCore account with a small balance.
-2. `preTransferCheck` a freshly generated address; expect `userExists: false`.
-3. Post a `usdSend` of 1 USDC to it anyway.
-4. Record the response verbatim, then poll `clearinghouseState` on the destination.
+1. Fund an EVM-keyed HyperCore account with ~2 USDC (the relay stand-in).
+2. `preTransferCheck` your own existing HL account; expect `userExists: true`.
+3. `usdSend` 1 USDC to it. Record the response verbatim.
+4. Poll `clearinghouseState` and time the credit.
 
-Needs an EVM keypair for the EIP-712 signature and ~2 USDC on HyperCore. **Cheap, and it
-unlocks a materially better architecture.** Run it on day 1 alongside OQ-3.
+**Spike.** [`spikes/05-hypercore-usdsend.ts`](../spikes/README.md). Needs an EVM keypair
+and ~2 USDC on HyperCore. Run it day 1.
+
+**Fallback if ❌.** Drop steps 6–7 and have step 5 name the user's destination directly in
+`hookData`. One-line change, no relay, no EVM signer, no second service. The cost is a
+specific, nameable leak — an observer learns that account X was funded through the pool
+and for how much — not the whole privacy property. See ADR-0008, "the relay pool, and the
+irony of it".
 
 **Result.** _Not yet run._
+
+---
+
+## OQ-6 · What is the escape hatch when the orchestrator dies mid-flow? ❓
+
+**Question.** After the user signs the REDISTRIBUTE at step 3, the funds sit in a wallet
+only the orchestrator holds. If the orchestrator crashes, loses its keys, or is simply
+restarted at the wrong moment — how does the user get their money back?
+
+**Why this is the sharpest gap in the design.** The original implementation had an answer:
+its vault contract tracked `deposits[msg.sender]` and exposed `emergencyWithdraw()`, so a
+user could always reclaim if the enclave was down. We dropped the vault (ADR-0008,
+"what we chose not to port"), so we dropped the escape hatch with it and have not replaced
+it.
+
+**A mainnet demo without an answer here is irresponsible**, and that is not a
+hypothetical: a crash between steps 3 and 7 strands real USDC in a keypair the user has
+never seen.
+
+**Candidate answers, cheapest first:**
+
+1. **Durable state + resume.** The orchestrator persists every flow (`fresh keypair`,
+   amount, destination, step reached) before acting, and resumes on restart. Solves the
+   crash case, not the lost-keys case. Cheap, and should exist regardless.
+2. **Escrow the fresh keypair with the user.** Return the encrypted fresh secret key to
+   the user at step 2 so they can always recover unilaterally. Removes the custody risk
+   entirely — but hands the user a key the orchestrator also holds, which weakens the
+   "the user never sees it" property and gives them something to leak.
+3. **Timeout refund.** If a flow does not reach step 7 within _N_ minutes, the
+   orchestrator sends the funds back to the depositor. Clean, but it _re-links A and B_ —
+   the refund transaction is exactly the edge the product exists to remove. Only
+   acceptable as an explicit, user-acknowledged failure mode.
+4. **Port the vault to Anchor.** The faithful answer. Post-hackathon.
+
+(1) is mandatory. (2) versus (3) is a genuine design decision with a privacy trade-off,
+and it should be made deliberately rather than by default.
+
+**Not a spike — a design decision.** It needs no network experiment, only a choice and an
+implementation. Settle it before the first mainnet run, which per
+[the roadmap](07-roadmap.md) is day 3.
+
+**Result.** _Open._
 
 ---
 

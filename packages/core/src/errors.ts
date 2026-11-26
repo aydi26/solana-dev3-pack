@@ -7,14 +7,41 @@
  * Never throw a bare string or a plain Error from this package.
  */
 
-/** The four legs, plus the gate that precedes the fourth. */
-export type Leg = "preflight" | "shield" | "hop" | "unshield" | "bridge";
+/**
+ * The seven pipeline steps, plus the gate that precedes the bridge.
+ *
+ * Steps 1–3 are signed by the user; 4–7 are driven by the orchestrator. See
+ * docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md.
+ */
+export type Step =
+  | "preflight"
+  /** 1 · user deposits USDC into the private rollup. Public. */
+  | "deposit"
+  /** 2 · user submits { destination, amount } to the orchestrator. Off-chain. */
+  | "intent"
+  /** 3 · confidential rollup transfer, pool → fresh wallet, inside TDX. */
+  | "redistribute"
+  /** 4 · orchestrator withdraws the fresh wallet's balance to the base layer. */
+  | "unshield"
+  /** 5 · orchestrator burns via CCTP towards the relay's HyperCore account. */
+  | "bridge"
+  /** 6 · orchestrator waits for HyperCore to credit the relay. */
+  | "poll"
+  /** 7 · orchestrator `usdSend`s from the relay to the user's destination. */
+  | "forward";
+
+/**
+ * @deprecated The four-leg vocabulary was replaced by the seven-step pipeline in
+ * ADR-0008. Kept as an alias so older call sites keep compiling; do not use it in
+ * new code.
+ */
+export type Leg = Step;
 
 export class SilentRailError extends Error {
   override readonly name: string = "SilentRailError";
   constructor(
     message: string,
-    readonly leg: Leg,
+    readonly step: Step,
     readonly options: { cause?: unknown; recoverable?: boolean; hint?: string } = {},
   ) {
     super(message);
@@ -38,7 +65,7 @@ export class SilentRailError extends Error {
 
   override toString(): string {
     const hint = this.hint ? `\n  → ${this.hint}` : "";
-    return `${this.name} [${this.leg.toUpperCase()}]: ${this.message}${hint}`;
+    return `${this.name} [${this.step.toUpperCase()}]: ${this.message}${hint}`;
   }
 }
 
@@ -50,32 +77,66 @@ export class PreflightError extends SilentRailError {
   }
 }
 
-/** A leg's transaction failed to build or submit. */
-export class LegError extends SilentRailError {
-  override readonly name = "LegError";
+/** A step's transaction failed to build or submit. */
+export class StepError extends SilentRailError {
+  override readonly name = "StepError";
 }
+
+/** @deprecated Renamed to `StepError` in ADR-0008. */
+export const LegError = StepError;
+
+/**
+ * Where the USDC is sitting when a flow stops partway.
+ *
+ * Ordered along the pipeline. Everything up to `fresh-wallet` is recoverable by
+ * replaying a step; `relay` and `in-flight-cctp` need the orchestrator.
+ */
+export type FundsLocation =
+  /** Untouched. Nothing was spent. */
+  | "wallet-a"
+  /** In the user's own private rollup balance. The user can withdraw it. */
+  | "pool"
+  /** In the fresh wallet's private rollup balance. Needs the orchestrator's key. */
+  | "fresh-private"
+  /** In the fresh wallet on the Solana base layer. Needs the orchestrator's key. */
+  | "fresh-wallet"
+  /** Burned on Solana, awaiting Circle's attestation. Pending, not lost. */
+  | "in-flight-cctp"
+  /** Credited to the relay's HyperCore account, awaiting the forward. */
+  | "relay";
 
 /**
  * The flow stopped partway with funds in an intermediate location.
  *
- * Not necessarily lost — USDC sitting in B's private balance after a failed
- * UNSHIELD is perfectly safe, it just needs a retry. `where` tells the user and
- * the CLI exactly what to resume.
+ * Not necessarily lost — USDC sitting in the fresh wallet's private balance after
+ * a failed UNSHIELD is perfectly safe, it just needs a retry. `where` tells the
+ * user and the CLI exactly what to resume.
+ *
+ * Note which locations the *user* can recover from alone: only `wallet-a` and
+ * `pool`. From `fresh-private` onwards the orchestrator holds the key, which is
+ * the custody trade-off ADR-0008 accepted and OQ-6 has to answer.
  */
 export class PartialFlowError extends SilentRailError {
   override readonly name = "PartialFlowError";
   constructor(
     message: string,
-    leg: Leg,
+    step: Step,
     readonly where: {
-      location: "wallet-a" | "a-private" | "b-private" | "wallet-b" | "in-flight-cctp";
+      location: FundsLocation;
       amount: bigint;
-      /** Keypair file we wrote wallet B to, if it was generated this run. */
-      walletBBackupPath?: string;
+      /** Flow id, so the orchestrator can resume it. */
+      flowId?: string;
+      /** Keypair file the fresh wallet was written to, if one was persisted. */
+      freshWalletBackupPath?: string;
     },
     options: { cause?: unknown; hint?: string } = {},
   ) {
-    super(message, leg, { ...options, recoverable: true });
+    super(message, step, { ...options, recoverable: true });
+  }
+
+  /** True when the user can recover without the orchestrator. */
+  get userCanRecover(): boolean {
+    return this.where.location === "wallet-a" || this.where.location === "pool";
   }
 }
 

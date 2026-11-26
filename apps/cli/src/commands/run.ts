@@ -1,4 +1,4 @@
-/**
+﻿/**
  * `cli run` — execute the flow.
  *
  * The only command that moves money. It confirms first, reports every leg live,
@@ -56,7 +56,7 @@ export async function run(config: SilentRailConfig, args: Args): Promise<void> {
       amount,
       walletA,
       recipient,
-      walletBBackupDir: WALLET_B_BACKUP_DIR,
+      freshWalletBackupDir: WALLET_B_BACKUP_DIR,
       onProgress: render,
       submit: (tx, signers) => submit(connection, tx, signers),
     });
@@ -65,7 +65,7 @@ export async function run(config: SilentRailConfig, args: Args): Promise<void> {
     ok(`${usdc(result.estimatedCredited)} expected on HyperCore ${result.recipient}`);
     info("wallet A", result.walletA);
     info("wallet B", result.walletB);
-    if (result.walletBBackupPath) info("wallet B keypair", result.walletBBackupPath);
+    if (result.freshWalletBackupPath) info("wallet B keypair", result.freshWalletBackupPath);
     for (const [leg, signature] of Object.entries(result.signatures)) {
       if (signature) info(leg, signature);
     }
@@ -81,8 +81,8 @@ export async function run(config: SilentRailConfig, args: Args): Promise<void> {
       console.log();
       info("funds are at", error.where.location);
       info("amount", usdc(error.where.amount));
-      if (error.where.walletBBackupPath) {
-        info("wallet B keypair", error.where.walletBBackupPath);
+      if (error.where.freshWalletBackupPath) {
+        info("wallet B keypair", error.where.freshWalletBackupPath);
         console.log();
         warn("KEEP THAT KEYPAIR FILE. It is the only way to reach the funds.");
       }
@@ -102,7 +102,7 @@ export async function run(config: SilentRailConfig, args: Args): Promise<void> {
 
 /** Render progress events as they arrive. Same source the web UI will use. */
 function render(event: ProgressEvent): void {
-  const label = event.leg.toUpperCase().padEnd(10);
+  const label = event.step.toUpperCase().padEnd(10);
   switch (event.status) {
     case "started":
       console.log(`  · ${label} ${event.message}`);
@@ -126,7 +126,7 @@ function render(event: ProgressEvent): void {
  * means the rollup's own RPC via MagicBlock's router. Submitting to the wrong
  * one does not error — the transaction simply goes nowhere.
  *
- * TODO(leg:shield): route `sendTo: "ephemeral"` through
+ * TODO(step:deposit): route `sendTo: "ephemeral"` through
  * `MagicBlockClient.sendTransaction` once the rollup RPC endpoint is confirmed
  * in spike 01. Today everything goes to the base RPC, which is correct for
  * deposits and withdrawals but not for in-rollup transfers.

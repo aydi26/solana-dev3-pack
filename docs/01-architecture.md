@@ -10,50 +10,76 @@ different wallet _inside_ that enclave, and exits from the new wallet. The walle
 bridges to Hyperliquid is not the wallet that funded the deposit, and no on-chain
 transaction connects them.
 
-## The four legs
+## The seven steps
 
 ```mermaid
 sequenceDiagram
-    participant A as Wallet A (funded)
+    participant U as User
+    participant O as Orchestrator
     participant PER as Private Ephemeral Rollup<br/>(Intel TDX)
-    participant B as Wallet B (fresh)
+    participant F as Fresh wallet<br/>(orchestrator-held)
     participant S as Solana / CCTP V2
-    participant F as CctpForwarder<br/>(HyperEVM)
-    participant HC as HyperCore
+    participant R as Relay<br/>(HyperCore)
+    participant HC as User's HyperCore account
 
-    Note over A,HC: PREFLIGHT — before anything moves
-    A->>HC: does the recipient exist?
-    HC-->>A: userExists: true
+    Note over U,PER: STEP 1 — DEPOSIT (public)
+    U->>PER: deposit USDC, private: true
 
-    Note over A,PER: LEG 1 — SHIELD (public)
-    A->>PER: deposit USDC, private: true
+    Note over U,O: STEP 2 — INTENT (off-chain)
+    U->>O: { destination, amount }
+    O->>O: generate fresh keypair, reserve a relay
+    O->>O: PREFLIGHT the destination
+    O-->>U: freshWallet pubkey, flowId, quote
 
-    Note over PER: LEG 2 — HOP (invisible)
-    PER->>PER: A_priv → B_priv, inside the enclave
+    Note over PER: STEP 3 — REDISTRIBUTE (invisible)
+    U->>PER: confidential transfer → fresh wallet
 
-    Note over PER,B: LEG 3 — UNSHIELD (public)
-    PER->>B: withdraw USDC to B's token account
-
-    Note over B,HC: LEG 4 — BRIDGE (public)
-    B->>S: depositForBurnWithHook(domain 19, hook)
-    S->>F: Circle attests, mints to the forwarder
-    F->>HC: CoreDepositWallet credits the recipient
+    Note over O,HC: STEPS 4–7 — the orchestrator drives
+    O->>F: 4 · UNSHIELD to the base layer
+    F->>S: 5 · depositForBurnWithHook(domain 19, hook → relay)
+    S->>R: Circle attests, forwarder credits the relay
+    O->>R: 6 · POLL until credited
+    R->>HC: 7 · FORWARD via usdSend
 ```
 
-| Leg | Name      | Mechanism                                                             | Visible on chain              |
-| --: | --------- | --------------------------------------------------------------------- | ----------------------------- |
-|   0 | PREFLIGHT | Hyperliquid `preTransferCheck` info query                             | n/a — a read                  |
-|   1 | SHIELD    | `POST /v1/spl/deposit`, `private: true`, cluster `*-private`          | **Yes.** A deposited _amount_ |
-|   2 | HOP       | `POST /v1/spl/transfer`, `visibility: "private"`, ephemeral→ephemeral | **No.** State commitment only |
-|   3 | UNSHIELD  | `POST /v1/spl/withdraw`, signed by B                                  | **Yes.** B withdrew _amount_  |
-|   4 | BRIDGE    | Solana `depositForBurnWithHook` → domain 19 + `cctp-forward` hook     | **Yes.** B → Hyperliquid      |
+|   # | Step         | Who signs    | Mechanism                                                             | Visible on chain                            |
+| --: | ------------ | ------------ | --------------------------------------------------------------------- | ------------------------------------------- |
+|   1 | DEPOSIT      | user         | `POST /v1/spl/deposit`, `private: true`, cluster `*-private`          | **Yes.** The user deposited _amount_        |
+|   2 | INTENT       | —            | HTTPS to the orchestrator                                             | **No.** Never in a transaction              |
+|   3 | REDISTRIBUTE | user         | `POST /v1/spl/transfer`, `visibility: "private"`, ephemeral→ephemeral | **No.** State commitment only               |
+|   4 | UNSHIELD     | orchestrator | `POST /v1/spl/withdraw`                                               | **Yes.** The fresh wallet withdrew _amount_ |
+|   5 | BRIDGE       | orchestrator | `depositForBurnWithHook` → domain 19 + `cctp-forward`                 | **Yes.** Fresh wallet → relay               |
+|   6 | POLL         | —            | Hyperliquid `clearinghouseState`                                      | —                                           |
+|   7 | FORWARD      | orchestrator | `usdSend`, EIP-712                                                    | HyperCore-internal                          |
 
-The chain of custody is public at both ends and **broken in the middle**. An observer
-sees "A put 500 into a pool" and "B took 500 out of a pool", with no edge between them.
+**The user signs twice.** Steps 1 and 3, and nothing else.
 
-How strong that break is depends on the pool's anonymity set and on five side channels.
-That is the subject of [the privacy model](02-privacy-model.md), and it is the part you
-must read before claiming anything.
+The chain of custody is public at both ends and **broken in the middle**. An observer sees
+"someone deposited into a shared pool" and "a relay credited an account", with no on-chain
+edge between them — and the destination address never appears in a Solana transaction at
+all.
+
+How strong that break is depends on the pool's anonymity set, on the orchestrator not
+leaking the mapping it is given in step 2, and on five side channels. That is the subject
+of [the privacy model](02-privacy-model.md), which you must read before claiming anything.
+
+### Why UNSHIELD exists
+
+It has no counterpart in the design this derives from, where the pool held spendable
+ERC-20 tokens directly. On Solana the confidential balance lives _inside_ the rollup and
+must be withdrawn to the base layer before CCTP can burn it. A platform tax, not a design
+choice.
+
+### The fresh wallet is a pair
+
+Step 5 needs an ed25519 Solana keypair to sign the burn. Step 7 needs a secp256k1 EVM key
+to sign the EIP-712 `usdSend`. So each flow uses two keys:
+
+- a **Solana keypair**, generated per flow — receives the redistribute, unshields, burns;
+- an **EVM key**, drawn from the pre-activated relay pool — owns the HyperCore account
+  that receives the bridge, and signs the forward.
+
+Both are held only by the orchestrator. Neither is ever shown to the user.
 
 ## Why the bridge is two hops
 

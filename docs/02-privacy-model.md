@@ -1,12 +1,12 @@
-# Privacy model
+﻿# Privacy model
 
 Read this before making any privacy claim about SilentRail — in a README, a demo, a
 pitch, or a conversation. Overclaiming is the one failure mode that matters more than a
 bug: a user who believes they are anonymous and is not has been actively harmed by us.
 
-**The honest one-liner:** _SilentRail removes the on-chain link between the wallet that
-funds a Hyperliquid deposit and the wallet that makes it. It does not make you
-anonymous._
+**The honest one-liner:** _SilentRail removes the on-chain link between the wallet you
+fund from and the Hyperliquid account you trade from. It does not make you anonymous, and
+it does not remove us from the trust boundary._
 
 ---
 
@@ -42,17 +42,52 @@ Observer's view:                     Reality:
 ## 2. Trust assumptions
 
 We own the orchestration and the safety rails. We own **none** of the cryptography.
-Every privacy property rests on someone else's system behaving as documented.
+We own the orchestration and the safety rails. We own **none** of the cryptography.
+Every privacy property rests on someone else's system behaving as documented — and, now,
+on our own orchestrator behaving.
 
-| We trust        | For                                                     | If it fails                                                             |
-| --------------- | ------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Intel TDX**   | Hardware confidentiality of the enclave                 | The hop is visible to whoever broke it. Full linkability.               |
-| **MagicBlock**  | Operating the PER honestly; not logging plaintext state | They can link every A to its B.                                         |
-| **Circle**      | Attestation and forwarding                              | Transfers stall or are censored. Privacy of the A↔B link is unaffected. |
-| **Hyperliquid** | Crediting the right account                             | Funds misrouted. Privacy unaffected.                                    |
-| **Solana**      | Settlement                                              | Everything stops.                                                       |
+| We trust             | For                                                                | If it fails                                                                                         |
+| -------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| **Our orchestrator** | Steps 2 and 4-7; holding the fresh wallet; not logging the mapping | **It can link every depositor to every destination, and it holds the funds between steps 3 and 7.** |
+| **Intel TDX**        | Hardware confidentiality of the enclave                            | Step 3 is visible to whoever broke it. Full linkability.                                            |
+| **MagicBlock**       | Operating the PER honestly; not logging plaintext state            | They can link every depositor to its fresh wallet.                                                  |
+| **Circle**           | Attestation and forwarding                                         | Transfers stall or are censored. The link is unaffected.                                            |
+| **Hyperliquid**      | Crediting the right account                                        | Funds misrouted. Privacy unaffected.                                                                |
+| **Solana**           | Settlement                                                         | Everything stops.                                                                                   |
 
-Two of these deserve emphasis:
+### Our orchestrator is the weakest link, and it is ours
+
+It goes at the top of the table because it is the component we control and the one with
+the least protection.
+
+The orchestrator receives the destination in the clear at step 2 and holds the fresh
+wallet's key through step 7. It therefore **knows exactly what the chain does not**: which
+depositor corresponds to which Hyperliquid account.
+
+The design this project derives from solved that — its orchestrator ran inside an SGX
+enclave, so even its own operator could not read the mapping. **Ours does not.** MagicBlock's
+TDX protects the rollup's execution, not our Node process, and no Solana-ecosystem
+equivalent of an arbitrary key-holding enclave service was found on this timeline.
+
+So the honest statement is: _you are trusting us not to log the mapping, and not to lose
+your funds in the few minutes we hold them._ The mitigations are policy, not cryptography
+— no mapping in logs, no telemetry, no error-reporting SaaS, a fresh keypair per flow
+discarded afterwards. Real, and weaker than a proof.
+
+Putting the orchestrator in a TEE is the single highest-value improvement available to
+this project.
+
+### Custody
+
+**Between steps 3 and 7 the funds sit in a wallet only the orchestrator holds.** The user
+cannot recover them alone. If the orchestrator dies mid-flow, they need us.
+
+That is a regression against both the earlier four-step design (self-custodial throughout)
+and the original this derives from (a vault contract with an `emergencyWithdraw()` the
+user could always call). We have neither. **OQ-6** has to answer it, and a mainnet run
+without an answer is irresponsible.
+
+Two of the remaining assumptions deserve emphasis:
 
 **MagicBlock is a trusted operator, not a trustless protocol.** TDX attestation proves
 that the code running in the enclave is the code that was supposed to run. It does not
@@ -186,14 +221,15 @@ Say these plainly rather than letting anyone infer otherwise.
 
 ## 6. Threat model summary
 
-| Adversary                                                      | Can they link A to B?                       |
-| -------------------------------------------------------------- | ------------------------------------------- |
-| Blockchain observer, chain-analysis firm                       | **No**, absent amount or timing correlation |
-| Hyperliquid                                                    | No — they see B only                        |
-| Circle                                                         | No — they see B → HyperCore only            |
-| MagicBlock (the API operator)                                  | **Yes** — both wallets are in the request   |
-| An attacker who breaks Intel TDX                               | **Yes**                                     |
-| Someone who notices 487.23 in and 487.23 out, 11 seconds apart | **Yes**                                     |
+| Adversary                                                      | Can they link the depositor to the destination?  |
+| -------------------------------------------------------------- | ------------------------------------------------ |
+| Blockchain observer, chain-analysis firm                       | **No**, absent amount or timing correlation      |
+| Hyperliquid                                                    | No — they see the relay and your account         |
+| Circle                                                         | No — they see the fresh wallet to the relay only |
+| MagicBlock (the API operator)                                  | **Yes** — both wallets are in the request        |
+| **Us, the orchestrator operator**                              | **Yes** — we are told the destination in step 2  |
+| An attacker who breaks Intel TDX                               | **Yes**                                          |
+| Someone who notices 487.23 in and 487.23 out, 11 seconds apart | **Yes**                                          |
 
 The bottom three rows are the real risk surface. Two of them are addressable by us
 (stealth handles, amount rounding, delay) and one is not.
@@ -205,7 +241,7 @@ The bottom three rows are the real risk surface. Two of them are addressable by 
 - "Removes the on-chain link between your funding wallet and your Hyperliquid deposit."
 - "The transfer between your two wallets executes inside an Intel TDX enclave and is not
   published on chain."
-- "Self-custodial throughout — no intermediary ever holds your funds."
+- "The destination address never appears in a Solana transaction."
 
 **Not fine:**
 

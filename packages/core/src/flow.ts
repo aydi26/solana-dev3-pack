@@ -1,7 +1,7 @@
-/**
- * The four-leg flow orchestrator.
+﻿/**
+ * The seven-step pipeline orchestrator.
  *
- *   PREFLIGHT → SHIELD → HOP → UNSHIELD → BRIDGE
+ *   DEPOSIT → INTENT → REDISTRIBUTE → UNSHIELD → BRIDGE → POLL → FORWARD
  *
  * Everything about sequencing, guardrails, and failure reporting lives here. The
  * client packages know how to talk to one external system each; this module
@@ -12,8 +12,8 @@
  * The flow is a sequence of discrete, individually resumable steps. Each step
  * reports progress through `onProgress` so a CLI or UI can render it live, and
  * each failure throws a `PartialFlowError` that names exactly where the funds
- * are. That matters more than it sounds: a flow that dies after the HOP has USDC
- * sitting in wallet B's private balance, which is completely safe but invisible
+ * are. That matters more than it sounds: a flow that dies after REDISTRIBUTE has USDC
+ * sitting in the fresh wallet's private balance, which is completely safe but invisible
  * unless we say so.
  *
  * ## Why PREFLIGHT comes first and not last
@@ -40,7 +40,13 @@ import {
   quoteFees,
   type BridgePlan,
 } from "@silentrail/cctp";
-import { GuardrailError, LegError, PartialFlowError, PreflightError, type Leg } from "./errors.js";
+import {
+  GuardrailError,
+  StepError,
+  PartialFlowError,
+  PreflightError,
+  type Step,
+} from "./errors.js";
 import { resolveWalletB, type WalletB } from "./wallet.js";
 
 // ---------------------------------------------------------------------------
@@ -50,7 +56,7 @@ import { resolveWalletB, type WalletB } from "./wallet.js";
 export type StepStatus = "started" | "succeeded" | "failed" | "skipped";
 
 export interface ProgressEvent {
-  leg: Leg;
+  step: Step;
   status: StepStatus;
   message: string;
   /** Transaction signature, when the step produced one. */
@@ -74,7 +80,7 @@ export interface FlowInput {
   /** Destination HyperCore account. Overrides `config.hyperliquidRecipient`. */
   recipient?: string;
   /** Directory to back a generated wallet B up to. */
-  walletBBackupDir?: string;
+  freshWalletBackupDir?: string;
   onProgress?: ProgressHandler;
   /**
    * Submit a signed transaction and return its signature.
@@ -91,10 +97,16 @@ export interface FlowResult {
   amount: bigint;
   walletA: string;
   walletB: string;
-  walletBBackupPath?: string;
+  freshWalletBackupPath?: string;
   recipient: string;
   preflight: PreflightProof;
-  signatures: { shield?: string; hop?: string; unshield?: string; bridge?: string };
+  signatures: {
+    deposit?: string;
+    redistribute?: string;
+    unshield?: string;
+    bridge?: string;
+    forward?: string;
+  };
   bridgePlan: BridgePlan;
   /** What the user should expect to see credited on HyperCore. */
   estimatedCredited: bigint;
@@ -110,14 +122,14 @@ export interface FlowResult {
  */
 export function checkGuardrails(config: SilentRailConfig, amount: bigint): void {
   if (amount <= 0n) {
-    throw new GuardrailError(`Amount must be positive, got ${amount}.`, "shield");
+    throw new GuardrailError(`Amount must be positive, got ${amount}.`, "deposit");
   }
 
   if (amount > config.maxAmount) {
     throw new GuardrailError(
       `Amount ${baseUnitsToUsdc(amount)} USDC exceeds the configured ceiling of ` +
         `${baseUnitsToUsdc(config.maxAmount)} USDC.`,
-      "shield",
+      "deposit",
       { hint: "Raise SILENTRAIL_MAX_AMOUNT_USDC if this is deliberate." },
     );
   }
@@ -125,7 +137,7 @@ export function checkGuardrails(config: SilentRailConfig, amount: bigint): void 
   if (config.network === "mainnet" && !config.allowMainnet) {
     throw new GuardrailError(
       "Mainnet run requested without SILENTRAIL_ALLOW_MAINNET=true.",
-      "shield",
+      "deposit",
       { hint: "Read docs/04-demo-runbook.md. Mainnet runs move real money." },
     );
   }
@@ -137,7 +149,7 @@ export function checkGuardrails(config: SilentRailConfig, amount: bigint): void 
     throw new GuardrailError(
       "Gasless mode is off and no sponsor fee payer is configured. Wallet B is a fresh " +
         "keypair with no SOL, and wallet A must never fund it.",
-      "hop",
+      "redistribute",
       {
         hint:
           "Set SILENTRAIL_GASLESS=true, or provide SILENTRAIL_FEE_PAYER_KEYPAIR_PATH. " +
@@ -150,11 +162,11 @@ export function checkGuardrails(config: SilentRailConfig, amount: bigint): void 
     throw new GuardrailError(
       `Gasless mode requires at least ${baseUnitsToUsdc(MAGICBLOCK_FEES.GASLESS_MIN_AMOUNT)} USDC, ` +
         `got ${baseUnitsToUsdc(amount)}.`,
-      "shield",
+      "deposit",
     );
   }
 
-  // The fee stack across four legs floors out around 1.84 USDC. Below MIN_FLOW_AMOUNT
+  // The fee stack across the pipeline floors out around 1.84 USDC. Below MIN_FLOW_AMOUNT
   // the transfer technically works but delivers so little that the user assumes a bug.
   // `buildBridgePlan` already refuses a transfer that would credit zero; this catches
   // the merely pointless ones earlier, with a message that explains the arithmetic.
@@ -164,7 +176,7 @@ export function checkGuardrails(config: SilentRailConfig, amount: bigint): void 
         "minimum for this flow. Fees across the four legs total roughly 1.84 USDC " +
         "(3 × 0.2 gasless relay, ~0.237 CCTP, 1.0 Hyperliquid activation for a new account), " +
         "so a smaller transfer delivers almost nothing.",
-      "shield",
+      "deposit",
       { hint: "Send at least 5 USDC, or lower MIN_FLOW_AMOUNT if you are deliberately testing." },
     );
   }
@@ -195,14 +207,14 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
   // -------------------------------------------------------------------------
   // PREFLIGHT — before anything moves.
   // -------------------------------------------------------------------------
-  report({ leg: "preflight", status: "started", message: `Checking ${recipient} on HyperCore` });
+  report({ step: "preflight", status: "started", message: `Checking ${recipient} on HyperCore` });
 
   let preflight: PreflightProof;
   try {
     preflight = await preflightRecipient({ network: config.network, address: recipient });
   } catch (cause) {
     report({
-      leg: "preflight",
+      step: "preflight",
       status: "failed",
       message: cause instanceof Error ? cause.message : String(cause),
     });
@@ -213,7 +225,7 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
   }
 
   report({
-    leg: "preflight",
+    step: "preflight",
     status: "succeeded",
     message: `Recipient exists on Hyperliquid ${preflight.checkedAgainst}`,
     detail: { recipientIsNew: preflight.recipientIsNew },
@@ -223,18 +235,18 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
   // Quote and plan the bridge NOW, before moving funds.
   //
   // The plan is what tells us whether the whole flow can succeed — fees, the
-  // activation fee, the testnet cap. Discovering at leg 4 that the amount is too
+  // activation fee, the testnet cap. Discovering at step 5 that the amount is too
   // small to deliver anything, with USDC already sitting in wallet B, is a bad
   // afternoon. So we fail here instead.
   // -------------------------------------------------------------------------
   const walletB: WalletB = resolveWalletB({
     keypairPath: config.walletBKeypairPath,
-    ...(input.walletBBackupDir ? { backupDir: input.walletBBackupDir } : {}),
+    ...(input.freshWalletBackupDir ? { backupDir: input.freshWalletBackupDir } : {}),
   });
 
   if (walletB.fresh) {
     report({
-      leg: "hop",
+      step: "redistribute",
       status: "started",
       message: `Generated fresh wallet B: ${walletB.keypair.publicKey.toBase58()}`,
       detail: { backupPath: walletB.backupPath },
@@ -254,7 +266,7 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
   });
 
   report({
-    leg: "bridge",
+    step: "bridge",
     status: "skipped",
     message:
       `Planned: ${baseUnitsToUsdc(amount)} USDC in, ` +
@@ -263,14 +275,14 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
   });
 
   const base = {
-    walletBBackupPath: walletB.backupPath,
+    freshWalletBackupPath: walletB.backupPath,
   };
 
   // -------------------------------------------------------------------------
-  // LEG 1 — SHIELD. Wallet A deposits into the private rollup.
+  // STEP 1 — DEPOSIT. The user deposits into the private rollup. Public.
   // -------------------------------------------------------------------------
   report({
-    leg: "shield",
+    step: "deposit",
     status: "started",
     message: `Depositing ${baseUnitsToUsdc(amount)} USDC`,
   });
@@ -282,26 +294,26 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
       private: true,
       gasless: config.gasless,
     });
-    signatures.shield = await submit(tx, [walletA]);
+    signatures.deposit = await submit(tx, [walletA]);
   } catch (cause) {
-    report({ leg: "shield", status: "failed", message: describe(cause) });
+    report({ step: "deposit", status: "failed", message: describe(cause) });
     // Nothing moved — A still holds everything.
-    throw new LegError(`SHIELD failed: ${describe(cause)}`, "shield", {
+    throw new StepError(`SHIELD failed: ${describe(cause)}`, "deposit", {
       cause,
       hint: "Funds are still in wallet A. Safe to retry.",
     });
   }
   report({
-    leg: "shield",
+    step: "deposit",
     status: "succeeded",
     message: "Deposited into the private rollup",
-    signature: signatures.shield,
+    signature: signatures.deposit,
   });
 
   // -------------------------------------------------------------------------
-  // LEG 2 — HOP. The confidential transfer. This is the one that matters.
+  // STEP 3 — REDISTRIBUTE. The confidential transfer. The one that matters.
   // -------------------------------------------------------------------------
-  report({ leg: "hop", status: "started", message: "Transferring inside the enclave" });
+  report({ step: "redistribute", status: "started", message: "Transferring inside the enclave" });
   try {
     const tx = await client.buildPrivateTransfer({
       from: walletA.publicKey.toBase58(),
@@ -310,13 +322,13 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
       amount: Number(amount),
       gasless: config.gasless,
     });
-    signatures.hop = await submit(tx, [walletA]);
+    signatures.redistribute = await submit(tx, [walletA]);
   } catch (cause) {
-    report({ leg: "hop", status: "failed", message: describe(cause) });
+    report({ step: "redistribute", status: "failed", message: describe(cause) });
     throw new PartialFlowError(
       `HOP failed: ${describe(cause)}`,
-      "hop",
-      { location: "a-private", amount, ...base },
+      "redistribute",
+      { location: "pool", amount, ...base },
       {
         cause,
         hint:
@@ -326,16 +338,16 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
     );
   }
   report({
-    leg: "hop",
+    step: "redistribute",
     status: "succeeded",
     message: `Transferred to ${walletB.keypair.publicKey.toBase58()} — not visible on chain`,
-    signature: signatures.hop,
+    signature: signatures.redistribute,
   });
 
   // -------------------------------------------------------------------------
-  // LEG 3 — UNSHIELD. Wallet B withdraws to the base layer.
+  // STEP 4 — UNSHIELD. Orchestrator withdraws the fresh wallet to the base layer.
   // -------------------------------------------------------------------------
-  report({ leg: "unshield", status: "started", message: "Withdrawing to wallet B on Solana" });
+  report({ step: "unshield", status: "started", message: "Withdrawing to wallet B on Solana" });
   try {
     const tx = await client.buildWithdraw({
       owner: walletB.keypair.publicKey.toBase58(),
@@ -348,11 +360,11 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
     });
     signatures.unshield = await submit(tx, [walletB.keypair]);
   } catch (cause) {
-    report({ leg: "unshield", status: "failed", message: describe(cause) });
+    report({ step: "unshield", status: "failed", message: describe(cause) });
     throw new PartialFlowError(
       `UNSHIELD failed: ${describe(cause)}`,
       "unshield",
-      { location: "b-private", amount, ...base },
+      { location: "fresh-private", amount, ...base },
       {
         cause,
         hint:
@@ -362,18 +374,18 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
     );
   }
   report({
-    leg: "unshield",
+    step: "unshield",
     status: "succeeded",
     message: "Wallet B now holds USDC on Solana",
     signature: signatures.unshield,
   });
 
   // -------------------------------------------------------------------------
-  // LEG 4 — BRIDGE. Wallet B burns via CCTP with the cctp-forward hook.
+  // STEP 5 — BRIDGE. The fresh wallet burns via CCTP towards the relay.
   // -------------------------------------------------------------------------
-  report({ leg: "bridge", status: "started", message: `Bridging to HyperCore ${recipient}` });
+  report({ step: "bridge", status: "started", message: `Bridging to HyperCore ${recipient}` });
   try {
-    // TODO(leg:bridge): `buildDepositForBurnWithHookInstruction` currently throws
+    // TODO(step:bridge): `buildDepositForBurnWithHookInstruction` currently throws
     // NotImplementedError. The plan above is fully validated — fees, hook data,
     // forwarder addressing, and every fund-safety invariant. What is missing is
     // the Anchor instruction assembly. See packages/cctp/src/bridge.ts and OQ-2.
@@ -384,11 +396,11 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
     const instruction = buildDepositForBurnWithHookInstruction(bridgePlan);
     signatures.bridge = await submitBridge(instruction, submit);
   } catch (cause) {
-    report({ leg: "bridge", status: "failed", message: describe(cause) });
+    report({ step: "bridge", status: "failed", message: describe(cause) });
     throw new PartialFlowError(
       `BRIDGE failed: ${describe(cause)}`,
       "bridge",
-      { location: "wallet-b", amount, ...base },
+      { location: "fresh-wallet", amount, ...base },
       {
         cause,
         hint:
@@ -398,7 +410,7 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
     );
   }
   report({
-    leg: "bridge",
+    step: "bridge",
     status: "succeeded",
     message: `Burned on Solana, forwarding to HyperCore ${recipient}`,
     signature: signatures.bridge,
@@ -409,7 +421,7 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
     amount,
     walletA: walletA.publicKey.toBase58(),
     walletB: walletB.keypair.publicKey.toBase58(),
-    walletBBackupPath: walletB.backupPath,
+    freshWalletBackupPath: walletB.backupPath,
     recipient,
     preflight,
     signatures,
@@ -424,11 +436,11 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
  * Separate function so that the sponsor-pays-fees detail has one obvious home
  * rather than being buried in the middle of `runFlow`.
  *
- * TODO(leg:bridge): assemble a VersionedTransaction with the sponsor as fee
+ * TODO(step:bridge): assemble a VersionedTransaction with the sponsor as fee
  * payer and wallet B as the burn authority, then route it through `submit`.
  */
 async function submitBridge(_instruction: never, _submit: FlowInput["submit"]): Promise<string> {
-  throw new LegError("Bridge submission is not implemented yet.", "bridge", {
+  throw new StepError("Bridge submission is not implemented yet.", "bridge", {
     hint: "See the TODO in packages/core/src/flow.ts and OQ-2 in docs/03-open-questions.md.",
   });
 }

@@ -1,7 +1,7 @@
-# @silentrail/cctp
+﻿# @silentrail/cctp
 
-**LEG 4 — BRIDGE.** Everything needed to burn USDC on Solana and have it land in a
-HyperCore account.
+**STEP 5 — BRIDGE.** Everything needed to burn USDC on Solana and have it land in a
+HyperCore account. Driven by the orchestrator, not the user.
 
 This is the most dangerous package in the repo. A mistake here does not throw an
 error — it permanently strands money. Read this file before changing anything in it.
