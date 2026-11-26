@@ -1,4 +1,4 @@
-# ADR-0008 · Adopt the orchestrated seven-step pipeline
+﻿# ADR-0008 · Adopt the orchestrated seven-step pipeline
 
 **Status:** Accepted
 **Date:** 2026-11-26
@@ -111,8 +111,9 @@ is ever shown to the user.
 
 ### What we chose not to port
 
-**The vault contract.** The original's `PrivacyVault` took custody and gave the
-orchestrator an on-chain role to move funds out. We use the MagicBlock private rollup as
+**The vault contract.** The earlier implementation held funds in an on-chain vault that
+tracked each depositor's balance, and gave the orchestrator a role to move funds out of
+it. We use the MagicBlock private rollup as
 the pool instead, so **there is no custom Solana program** — see
 [ADR-0005](0005-typescript-monorepo.md), whose reasoning this choice confirms rather than
 contradicts.
@@ -195,7 +196,7 @@ justification rested on the destination _not_ existing.
 
 ## Alternatives considered
 
-**Full fidelity: port `PrivacyVault` to Anchor.** Gives back the identical custody model,
+**Full fidelity: port the vault contract to Anchor.** Gives back the identical custody model,
 `emergency_withdraw`, the orchestrator's on-chain authority, and the batch
 `redistribute(address[], uint256[])` that enables multi-recipient mixing. Rejected for
 the hackathon on schedule risk: a program plus a CCTP CPI from a PDA, written and tested
