@@ -2,18 +2,19 @@
 
 Read in this order if you are new. Jump straight to §3 if you are picking up work.
 
-| #   | Document                                         | Read it when                                             |
-| --- | ------------------------------------------------ | -------------------------------------------------------- |
-| —   | [Project README](../README.md)                   | You want to know what this is                            |
-| —   | [CLAUDE.md](../CLAUDE.md)                        | You are an AI agent, or you want the rules in one page   |
-| 1   | [Architecture](01-architecture.md)               | You need to know how the legs fit together               |
-| 2   | [Privacy model](02-privacy-model.md)             | **Before you claim anything about privacy**              |
-| 3   | [Open questions](03-open-questions.md)           | **Before you plan work** — four unknowns gate everything |
-| 4   | [Demo runbook](04-demo-runbook.md)               | Before 29 November, and before any mainnet run           |
-| 5   | [Glossary](05-glossary.md)                       | A term is unfamiliar                                     |
-| 6   | [External references](06-external-references.md) | You need to know where a number came from                |
-| 7   | [Roadmap](07-roadmap.md)                         | You are deciding what to build next                      |
-| —   | [ADRs](adr/)                                     | You want to know why a decision was made                 |
+| #   | Document                                            | Read it when                                             |
+| --- | --------------------------------------------------- | -------------------------------------------------------- |
+| —   | [Project README](../README.md)                      | You want to know what this is                            |
+| —   | [CLAUDE.md](../CLAUDE.md)                           | You are an AI agent, or you want the rules in one page   |
+| 1   | [Architecture](01-architecture.md)                  | You need to know how the legs fit together               |
+| 2   | [Privacy model](02-privacy-model.md)                | **Before you claim anything about privacy**              |
+| 3   | [Open questions](03-open-questions.md)              | **Before you plan work** — four unknowns gate everything |
+| 4   | [Demo runbook](04-demo-runbook.md)                  | Before 29 November, and before any mainnet run           |
+| 5   | [Glossary](05-glossary.md)                          | A term is unfamiliar                                     |
+| 6   | [External references](06-external-references.md)    | You need to know where a number came from                |
+| 7   | [Roadmap](07-roadmap.md)                            | You are deciding what to build next                      |
+| —   | [ADRs](adr/)                                        | You want to know why a decision was made                 |
+| —   | [apps/orchestrator](../apps/orchestrator/README.md) | You are building steps 2 and 4–7                         |
 
 ## Start with ADR-0008
 
