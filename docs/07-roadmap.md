@@ -42,8 +42,8 @@ before the bridge either way.
 bridge to a relay account we pre-activate, then `usdSend` to the user's destination. Three
 benefits at once: the silent-failure class leaves the CCTP leg, the user's destination
 stops being published on Solana, and the runbook's two demo paths become one. Costs a
-custody hop, which means amending the self-custody claim in the README and the privacy
-model — do that in the same PR.
+custody hop, which means amending the custody claims in the README and the privacy model
+— do that in the same PR.
 
 Spikes 2, 3 and 5 are independent and cheap; 1 and 4 can run in parallel with them if
 there are two of you.

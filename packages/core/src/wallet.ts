@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Keypair loading, generation, and the fresh-wallet-B lifecycle.
  *
  * ## The rule this module enforces
@@ -35,7 +35,7 @@ export function loadKeypair(path: string): Keypair {
   try {
     raw = readFileSync(expanded, "utf-8");
   } catch (cause) {
-    throw new GuardrailError(`Cannot read keypair at ${expanded}.`, "shield", {
+    throw new GuardrailError(`Cannot read keypair at ${expanded}.`, "deposit", {
       cause,
       hint: "Check SOLANA_KEYPAIR_PATH in your .env. Keypairs live OUTSIDE this repo.",
     });
@@ -45,13 +45,13 @@ export function loadKeypair(path: string): Keypair {
   try {
     bytes = JSON.parse(raw) as number[];
   } catch (cause) {
-    throw new GuardrailError(`${expanded} is not a JSON keypair array.`, "shield", { cause });
+    throw new GuardrailError(`${expanded} is not a JSON keypair array.`, "deposit", { cause });
   }
 
   if (!Array.isArray(bytes) || bytes.length !== 64) {
     throw new GuardrailError(
       `${expanded} should contain 64 bytes, found ${Array.isArray(bytes) ? bytes.length : "non-array"}.`,
-      "shield",
+      "deposit",
     );
   }
 
@@ -131,7 +131,7 @@ export function assertWalletBUnfunded(solBalanceLamports: bigint, bPubkey: strin
       `Wallet B (${bPubkey}) already holds ${solBalanceLamports} lamports. ` +
         "Refusing to continue: if wallet A funded it, the A→B link is public on chain " +
         "and the privacy property of this flow is void.",
-      "hop",
+      "redistribute",
       {
         hint:
           "Generate a fresh wallet B (leave SILENTRAIL_WALLET_B_KEYPAIR_PATH empty) and " +

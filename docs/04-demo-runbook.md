@@ -4,48 +4,69 @@ For 29 November 2026. Read it fully before the day, not on the day.
 
 ---
 
-## The constraint that shapes everything
+## The premise that makes this simple
 
-**On testnet, Circle refuses HyperCore recipients that do not already exist on
-Hyperliquid mainnet.** Verbatim from Circle's documentation: the recipient address must
-already exist on HyperCore mainnet, transfers to non-existent addresses "fail silently",
-and testnet transfers are capped at 1000 USDC.
+**The user is funding their own Hyperliquid account.** A trader wants the account they
+already trade from to stop being publicly attached to their funding wallet.
 
-The consequence is sharp: **a genuinely fresh HyperCore address cannot be demonstrated
-on testnet at all.** The one thing that most visibly proves the privacy property — "look,
-the destination has no history whatsoever" — is exactly the thing testnet forbids.
+So the destination always exists, is always already activated, and never pays
+Hyperliquid's 1 USDC new-account fee. Circle's testnet rule — that the recipient must
+exist on Hyperliquid **mainnet** — is satisfied by the presenter's own real account.
 
-So there are two demo paths. Pick deliberately, and know what each one concedes.
+**There is therefore one demo, not two.** An earlier version of this runbook split into a
+mainnet path and a testnet path because it assumed the destination might be a
+never-before-seen address. That is not the product. Testnet is a faithful rehearsal, and
+mainnet is the same thing with real money.
+
+What you demonstrate is **not** "the destination is brand new". It is: _this account was
+funded, and nothing on chain says by whom._
+
+Two constraints still apply and still matter:
+
+- **Testnet transfers are capped at 1000 USDC** by Circle.
+- **The relay account is the one thing that is new**, and Circle will refuse a deposit to
+  it until it exists on mainnet. Pre-activate it once, before the event — see the
+  checklist. This is the inverse of the problem the old runbook worried about, and it is
+  the one that can actually bite you.
 
 ---
 
-## Path A — mainnet, ~$10 (recommended)
+## The demo — mainnet, ~$10
 
-**What it proves:** the whole thing, for real, including a fresh destination.
+**What it proves:** the whole pipeline, for real, with the presenter's own Hyperliquid
+account as the destination. Which is the actual use case, so nothing is staged.
 
-**Cost:** about $10 plus fees. The headline number is small enough that nobody worries
-and large enough to clear the 1 USDC activation fee with visible change.
+**Cost:** about $10 plus fees. Small enough that nobody worries, large enough that the
+credited amount is visible on screen.
+
+Rehearse the same thing on testnet first. It is a faithful rehearsal now — same
+destination, same rules — just free and capped at 1000 USDC.
 
 ### Preparation (do this before the 29th)
 
 - [ ] Fund wallet A with **$12 USDC** and ~0.05 SOL on Solana mainnet.
 - [ ] Fund the sponsor fee payer with ~0.05 SOL. **Not from wallet A** — see below.
-- [ ] Create a Hyperliquid account for the destination and **activate it** with a small
-      deposit through the Hyperliquid UI. It must exist before the demo; activating it
-      live is a 60-second detour that will feel like ten minutes.
-- [ ] Record its address. Run `pnpm cli preflight --recipient 0x… --network mainnet` and
-      confirm green.
+- [ ] **Pre-activate the relay account.** This is the one account in the pipeline that is
+      new, and Circle refuses deposits to accounts that do not exist on Hyperliquid
+      mainnet. Deposit a small amount to it through the Hyperliquid UI, on **mainnet**,
+      even if you are rehearsing on testnet. Forgetting this is the most likely cause of
+      a failed run.
+- [ ] Record the destination — **your own HyperCore account**. Run
+      `pnpm cli preflight --recipient 0x… --network mainnet` and confirm green.
 - [ ] Dry run: `pnpm cli plan --recipient 0x… --amount 10 --network mainnet`. Check the
       hook data and the credited amount.
+- [ ] Settle **OQ-6** — the escape hatch. If the orchestrator dies between steps 3 and 7,
+      real USDC is stranded in a keypair the user has never seen. Do not run on mainnet
+      without an answer.
 - [ ] Do a **full rehearsal with $1** the day before. Not a dry run — a real run.
 - [ ] Screen-record the rehearsal. If the live network fails, you still have a demo.
 
-### Critical: do not fund the sponsor from wallet A
+### Critical: do not fund the sponsor or the relay from wallet A
 
-Wallet A must have **no on-chain relationship** with the sponsor, because the sponsor
-is publicly linked to wallet B. An `A → sponsor → B` chain is just a slower version of
-`A → B` and reconstructs the link you are on stage to claim you broke. Fund the sponsor
-from a separate source.
+Wallet A must have **no on-chain relationship** with the sponsor or the relay, because
+both are publicly linked to the fresh wallet. An `A → sponsor → fresh` chain is just a
+slower `A → fresh` and reconstructs the link you are on stage to claim you broke. Fund
+them from a separate source.
 
 If someone in the audience checks, this is what they will check.
 
@@ -64,75 +85,61 @@ pnpm cli run  --recipient 0xYourHyperliquidAddress --amount 10
 
 ### What to show on screen
 
-1. **Wallet A on a Solana explorer.** Its full history. "This is me."
-2. **The destination on Hyperliquid.** Nearly empty. "This is where the money lands."
-3. **Run the flow.** Narrate each leg as it appears.
-4. **Wallet B on the explorer.** Created minutes ago. Received USDC from a pool.
-   Bridged to Hyperliquid. **No transaction connects it to wallet A.**
-5. **Wallet A's history again.** The deposit into the pool. Nothing else. No transfer to
-   B, no SOL to B — nothing.
+Order matters. The last step is the proof; everything before it is the setup.
 
-Step 5 is the proof. Step 4 is the setup. Do not rush either.
+1. **Your Hyperliquid account.** Its deposit history. "This is where I trade. Today it is
+   funded from a wallet anyone can connect to me."
+2. **Wallet A on a Solana explorer.** Its full history. "This is me."
+3. **Run the flow.** Narrate the seven steps as they appear. You sign twice — the deposit
+   and the redistribute. Everything after that is the orchestrator.
+4. **The fresh wallet on the explorer.** Created minutes ago. Took USDC out of a pool.
+   Bridged. **Nothing connects it to wallet A.**
+5. **Your Hyperliquid account again.** The balance went up. The deposit came from the
+   relay, same as everyone else's.
+6. **Wallet A's history one more time.** A single deposit into the pool. No transfer to
+   the fresh wallet, no SOL to it — nothing.
+
+**Step 6 is the proof.** It is the absence of a transaction, which is a hard thing to
+show, so slow down and say what you are _not_ seeing.
 
 ### Say this out loud
 
-> "The hop between my two wallets ran inside an Intel TDX enclave, so it is not on
-> chain. What you can see is that I put ten dollars into a shared pool and that a
-> different wallet took ten dollars out. There is no transaction linking them."
+> "I just funded my own trading account. On chain you can see that someone put ten
+> dollars into a shared pool, and that my account received ten dollars from a relay that
+> serves everybody. The transfer in between ran inside an Intel TDX enclave, so it is not
+> published. Nothing links my funding wallet to my trading account."
 
 And then, immediately:
 
-> "This is not anonymity. I used a privacy tool and that is public. And because I ran
-> the whole flow in sixty seconds for the demo, the amounts and the timing line up —
-> which is the one way you could still correlate them. In real use you would round the
-> amount and wait."
+> "This is not anonymity. Using a privacy tool is itself public. And because I ran the
+> whole thing in sixty seconds for the demo, the amounts and the timing line up — which
+> is the one way you could still correlate them. In real use you would round the amount
+> and wait."
 
-**Say the second part.** It is a better answer than whatever a judge was about to ask,
-and a privacy project that volunteers its own limits reads as competent rather than
-naive. A project that overclaims and gets caught does not recover.
+**Say the second part.** It is a better answer than whatever a judge was about to ask, and
+a privacy project that volunteers its own limits reads as competent rather than naive. A
+project that overclaims and gets caught does not recover.
 
----
+If asked where the trust sits, do not reach for a reassuring answer. Say it plainly:
 
-## Path B — testnet, with a pre-activated address
+> "Two places. MagicBlock runs the enclave, and our orchestrator holds the fresh wallet
+> between steps three and seven. The original design we derived this from ran that
+> orchestrator inside SGX; ours does not yet, and that is the honest weak point."
 
-**What it proves:** the mechanism. **What it concedes:** the fresh destination.
+### Testnet rehearsal
 
-**Cost:** nothing.
-
-### Preparation
-
-- [ ] Devnet SOL in wallet A: `solana airdrop 2 --url devnet`
-- [ ] Devnet USDC from Circle's faucet (mint `4zMMC9…ncDU`)
-- [ ] **A HyperCore address that already exists on Hyperliquid mainnet.** This is the
-      concession — the destination has a mainnet history.
-- [ ] **Resolve OQ-3 first.** The testnet `CctpForwarder` address is UNVERIFIED. Do not
-      bridge on testnet until it is confirmed; a wrong forwarder strands funds, even
-      test funds, and wastes an afternoon.
-- [ ] Keep the amount under 1000 USDC (Circle's testnet cap).
+Same commands, same destination, free. The only differences: Circle's 1000 USDC cap, and
+**resolve OQ-3 first** — the testnet `CctpForwarder` address is still UNVERIFIED, and a
+wrong forwarder strands even test funds and wastes an afternoon.
 
 ```bash
 pnpm cli doctor --network devnet
-pnpm cli preflight --recipient 0xPreactivatedAddress --network devnet
-pnpm cli run --recipient 0xPreactivatedAddress --amount 10 --network devnet
+pnpm cli preflight --recipient 0xYourHyperliquidAddress --network devnet
+pnpm cli run --recipient 0xYourHyperliquidAddress --amount 10 --network devnet
 ```
 
-### Be straight about the concession
-
-> "This is testnet, so Circle requires the destination to already exist on mainnet.
-> Wallet B — the sender — is still freshly generated, which is the part that matters.
-> On mainnet the destination can be brand new too, and we have a recording of that."
-
-Do not let a judge discover the caveat. Lead with it.
-
----
-
-## Recommendation
-
-**Path A, with a Path B fallback and a recording of both.**
-
-The fresh destination is the most legible proof the product works, and $10 is a
-rounding error against a demo that lands. Path B exists for the case where mainnet
-misbehaves on the day.
+Needs `solana airdrop 2 --url devnet` and devnet USDC from Circle's faucet
+(mint `4zMMC9…ncDU`).
 
 ---
 

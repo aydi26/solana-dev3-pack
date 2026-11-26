@@ -1,40 +1,59 @@
-# Glossary
+﻿# Glossary
 
 Terms as **this project** uses them. Where a word is overloaded in the wider ecosystem,
 the entry says which meaning we mean.
 
 ## Our vocabulary
 
-Four words appear in every doc, commit, branch, and function name. Use them.
+Seven words appear in every doc, commit, branch and function name. Use them.
 
-**SHIELD** — Leg 1. Wallet A deposits USDC from Solana into the Private Ephemeral
-Rollup. Public on chain.
+**DEPOSIT** — Step 1. The user deposits USDC from Solana into the private rollup. Public.
 
-**HOP** — Leg 2. Wallet A's private balance moves to wallet B's private balance _inside
-the enclave_. Invisible on chain. The leg that does the actual work.
+**INTENT** — Step 2. The user tells the orchestrator `{ destination, amount }`. Off-chain,
+over TLS. The destination never enters a transaction. No counterpart in the four-step
+design this replaced, and the reason the destination stays off the public record.
 
-**UNSHIELD** — Leg 3. Wallet B withdraws its private balance to its own Solana token
-account. Public on chain.
+**REDISTRIBUTE** — Step 3. The user's private balance moves to the fresh wallet's private
+balance, inside the enclave. Invisible on chain. The step that does the actual work.
 
-**BRIDGE** — Leg 4. Wallet B burns USDC via CCTP V2 with a `cctp-forward` hook,
-crediting a HyperCore account. Public on chain.
+**UNSHIELD** — Step 4. The orchestrator withdraws the fresh wallet's private balance to
+the Solana base layer. A platform tax: a confidential balance must reach the base layer
+before CCTP can burn it.
 
-**PREFLIGHT** — Not a leg; the gate before leg 4. Confirms the HyperCore recipient
-exists. Runs first in practice, because it is free and prevents an unrecoverable loss.
+**BRIDGE** — Step 5. The fresh wallet burns USDC via CCTP V2 with a `cctp-forward` hook,
+crediting the **relay**, not the user.
 
-**Wallet A** — The user's funded wallet. Performs SHIELD. Publicly known.
+**POLL** — Step 6. Wait until HyperCore actually credits the relay. A successful burn is
+not a successful deposit.
 
-**Wallet B** — A freshly generated keypair that performs UNSHIELD and BRIDGE. Holds no
-SOL, ever. **Never funded by wallet A** — see
-[ADR-0004](adr/0004-fresh-recipient-wallet-strategy.md).
+**FORWARD** — Step 7. `usdSend` from the relay to the user's own HyperCore account.
+HyperCore-internal, so it never touches Solana.
 
-**Sponsor / fee payer** — A wallet that pays transaction fees on behalf of wallet B so
-that B never needs SOL. Publicly linked to every B it sponsors, which is intentional:
-being linked to all of them reveals nothing about which A maps to which B.
+**PREFLIGHT** — Not a step; the gate before the burn. Confirms the HyperCore recipient
+exists. Since the destination is the user's own account, this is a typo catcher rather
+than a product blocker — but a typo is exactly the input that triggers an unrecoverable
+silent failure.
+
+**Orchestrator** — The service that performs steps 2 and 4–7. Generates and holds the
+fresh wallet, pays its fees, drives the bridge and the forward. **The user signs only
+steps 1 and 3.** It is also the trust weak point: unlike the design this derives from, it
+does not run in an enclave.
+
+**Fresh wallet** — A Solana keypair generated per flow by the orchestrator, which holds
+its key. Receives the redistribute, performs UNSHIELD and the bridge burn. Discarded
+afterwards. The user never sees it.
+
+**Relay** — An EVM-keyed HyperCore account the orchestrator operates, drawn from a
+pre-activated pool. Receives the CCTP deposit and forwards to the user. Pre-activated
+because Circle refuses deposits to HyperCore accounts that do not exist on mainnet — the
+one account in the pipeline that is genuinely new.
+
+**Sponsor / fee payer** — The account that pays transaction fees so the fresh wallet never
+needs SOL. In practice the orchestrator itself. Publicly linked to every fresh wallet it
+serves, which is intentional: linked to all of them, informative about none.
 
 **Spike** — A throwaway script that answers exactly one question from
-[open questions](03-open-questions.md) by hitting a real network. First-class work, not
-cheating.
+[open questions](03-open-questions.md) by hitting a real network. First-class work.
 
 ## MagicBlock
 
