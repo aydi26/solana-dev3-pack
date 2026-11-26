@@ -1,0 +1,134 @@
+/**
+ * Request and response types for the MagicBlock Private Payments API.
+ *
+ * @source https://docs.magicblock.gg/pages/private-ephemeral-rollups-pers/api-reference/per/deposit
+ * @source https://docs.magicblock.gg/pages/private-ephemeral-rollups-pers/api-reference/per/withdraw
+ * @source https://docs.magicblock.gg/pages/ephemeral-spl-token/private-payments
+ *
+ * The API is "build, don't send": every mutating endpoint returns an UNSIGNED
+ * base64 transaction plus the list of signers it needs. We sign locally and
+ * submit. Keys never leave the machine.
+ */
+
+/**
+ * Which rollup the operation executes on.
+ *
+ * TRAP: `mainnet` and `devnet` run on a PUBLIC ephemeral rollup. Only the
+ * `-private` variants execute inside the Intel TDX Private Ephemeral Rollup.
+ * Picking the wrong one is a silent privacy downgrade, not an error — nothing
+ * fails, you just have no privacy.
+ */
+export type MagicBlockCluster = "mainnet" | "devnet" | "mainnet-private" | "devnet-private";
+
+/** Where a balance lives: on Solana (`base`) or inside the rollup (`ephemeral`). */
+export type BalanceLocation = "base" | "ephemeral";
+
+/** Every build endpoint returns this shape. */
+export interface BuiltTransaction {
+  kind: "deposit" | "withdraw" | "transfer";
+  version: "legacy" | "v0";
+  /** The unsigned transaction, base64-encoded. */
+  transactionBase64: string;
+  /** Where to submit it: the base layer or the rollup RPC. */
+  sendTo: BalanceLocation;
+  recentBlockhash?: string;
+  lastValidBlockHeight?: number;
+  instructionCount?: number;
+  /** Addresses whose signatures are required before submission. */
+  requiredSigners: string[];
+  validator?: string;
+}
+
+/** `POST /v1/spl/deposit` — LEG 1, SHIELD. */
+export interface DepositRequest {
+  /** Wallet performing the deposit. */
+  owner: string;
+  /** Base-unit amount. Minimum 1. */
+  amount: number;
+  cluster?: MagicBlockCluster | string;
+  /**
+   * Token mint.
+   *
+   * ALWAYS pass this. The API defaults to the MAINNET USDC mint even when
+   * `cluster` is a devnet one, which produces a confusing empty balance rather
+   * than an error.
+   */
+  mint: string;
+  validator?: string;
+  /** Initialize the ephemeral ATA if absent. Defaults to true. */
+  initIfMissing?: boolean;
+  initVaultIfMissing?: boolean;
+  initAtasIfMissing?: boolean;
+  /** `true` uses the shuttle flow, `false` the legacy direct path. Defaults true. */
+  idempotent?: boolean;
+  /** Keep the deposited balance private. Defaults to true. */
+  private?: boolean;
+  /**
+   * Pay fees via MagicBlock's sponsor instead of the owner's SOL.
+   *
+   * Costs a flat 0.2 USDC/USDT relay fee and requires an amount of at least
+   * 0.5 tokens. This is how wallet B operates without ever holding SOL — see
+   * docs/adr/0004-fresh-recipient-wallet-strategy.md.
+   */
+  gasless?: boolean;
+}
+
+/** `POST /v1/spl/transfer` — LEG 2, HOP. */
+export interface TransferRequest {
+  from: string;
+  to: string;
+  mint: string;
+  amount: number;
+  /**
+   * `"private"` routes the transfer through the TEE-backed rollup so the
+   * amount and recipient are not published. Anything else is a public transfer.
+   */
+  visibility?: "private" | "public";
+  cluster?: MagicBlockCluster | string;
+  /** Which balance to debit. For the HOP both sides are `ephemeral`. */
+  fromBalance?: BalanceLocation;
+  /** Which balance to credit. */
+  toBalance?: BalanceLocation;
+  initIfMissing?: boolean;
+  initAtasIfMissing?: boolean;
+  initVaultIfMissing?: boolean;
+  gasless?: boolean;
+}
+
+/** `POST /v1/spl/withdraw` — LEG 3, UNSHIELD. */
+export interface WithdrawRequest {
+  owner: string;
+  mint: string;
+  amount: number;
+  cluster?: MagicBlockCluster | string;
+  validator?: string;
+  initIfMissing?: boolean;
+  initAtasIfMissing?: boolean;
+  escrowIndex?: number;
+  idempotent?: boolean;
+  gasless?: boolean;
+  /** With `gasless`, deduct the relay fee from the ephemeral balance instead of base. */
+  feeBalance?: BalanceLocation;
+}
+
+/** `GET /v1/spl/balance` */
+export interface BalanceResponse {
+  owner: string;
+  mint: string;
+  /** Base-unit amount as a string, to survive values beyond Number.MAX_SAFE_INTEGER. */
+  amount: string;
+  cluster?: string;
+}
+
+/** `GET /v1/spl/challenge` — step 1 of the bearer-token handshake. */
+export interface ChallengeResponse {
+  /** The message to sign with the wallet's key. */
+  challenge: string;
+  expiresAt?: string;
+}
+
+/** `POST /v1/spl/login` — step 2 of the handshake. */
+export interface LoginResponse {
+  token: string;
+  expiresAt?: string;
+}

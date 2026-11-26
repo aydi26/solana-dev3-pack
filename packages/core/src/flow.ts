@@ -1,0 +1,422 @@
+/**
+ * The four-leg flow orchestrator.
+ *
+ *   PREFLIGHT → SHIELD → HOP → UNSHIELD → BRIDGE
+ *
+ * Everything about sequencing, guardrails, and failure reporting lives here. The
+ * client packages know how to talk to one external system each; this module
+ * knows the order and the rules.
+ *
+ * ## Design
+ *
+ * The flow is a sequence of discrete, individually resumable steps. Each step
+ * reports progress through `onProgress` so a CLI or UI can render it live, and
+ * each failure throws a `PartialFlowError` that names exactly where the funds
+ * are. That matters more than it sounds: a flow that dies after the HOP has USDC
+ * sitting in wallet B's private balance, which is completely safe but invisible
+ * unless we say so.
+ *
+ * ## Why PREFLIGHT comes first and not last
+ *
+ * It is cheap, it needs no funds, and it is the only check that prevents an
+ * unrecoverable loss. Running it before we move anything means a bad recipient
+ * costs the user nothing instead of everything.
+ */
+
+import type { Keypair } from "@solana/web3.js";
+import {
+  MAGICBLOCK_FEES,
+  USDC_MINT,
+  baseUnitsToUsdc,
+  type Network,
+  type SilentRailConfig,
+} from "@silentrail/config";
+import { MagicBlockClient, type BuiltTransaction } from "@silentrail/magicblock";
+import { preflightRecipient, type PreflightProof } from "@silentrail/hyperliquid";
+import {
+  buildBridgePlan,
+  buildDepositForBurnWithHookInstruction,
+  quoteFees,
+  type BridgePlan,
+} from "@silentrail/cctp";
+import { GuardrailError, LegError, PartialFlowError, PreflightError, type Leg } from "./errors.js";
+import { resolveWalletB, type WalletB } from "./wallet.js";
+
+// ---------------------------------------------------------------------------
+// Progress reporting
+// ---------------------------------------------------------------------------
+
+export type StepStatus = "started" | "succeeded" | "failed" | "skipped";
+
+export interface ProgressEvent {
+  leg: Leg;
+  status: StepStatus;
+  message: string;
+  /** Transaction signature, when the step produced one. */
+  signature?: string;
+  /** Extra detail for a UI to render. Never contains a private key. */
+  detail?: Record<string, unknown>;
+}
+
+export type ProgressHandler = (event: ProgressEvent) => void;
+
+// ---------------------------------------------------------------------------
+// Inputs and outputs
+// ---------------------------------------------------------------------------
+
+export interface FlowInput {
+  config: SilentRailConfig;
+  /** Gross amount to move, in USDC base units. */
+  amount: bigint;
+  /** Wallet A — the funded wallet. Loaded by the caller so core never reads a path. */
+  walletA: Keypair;
+  /** Destination HyperCore account. Overrides `config.hyperliquidRecipient`. */
+  recipient?: string;
+  /** Directory to back a generated wallet B up to. */
+  walletBBackupDir?: string;
+  onProgress?: ProgressHandler;
+  /**
+   * Submit a signed transaction and return its signature.
+   *
+   * Injected rather than constructed here so that the CLI, the web app, and the
+   * spikes can each supply their own submission path (and so tests can supply a
+   * fake). `sendTo` tells you whether to submit to the base layer or the rollup.
+   */
+  submit: (tx: BuiltTransaction, signers: Keypair[]) => Promise<string>;
+}
+
+export interface FlowResult {
+  network: Network;
+  amount: bigint;
+  walletA: string;
+  walletB: string;
+  walletBBackupPath?: string;
+  recipient: string;
+  preflight: PreflightProof;
+  signatures: { shield?: string; hop?: string; unshield?: string; bridge?: string };
+  bridgePlan: BridgePlan;
+  /** What the user should expect to see credited on HyperCore. */
+  estimatedCredited: bigint;
+}
+
+// ---------------------------------------------------------------------------
+// Guardrails
+// ---------------------------------------------------------------------------
+
+/**
+ * Checks that run before anything moves. All of them are cheap; all of them
+ * prevent an expensive mistake.
+ */
+export function checkGuardrails(config: SilentRailConfig, amount: bigint): void {
+  if (amount <= 0n) {
+    throw new GuardrailError(`Amount must be positive, got ${amount}.`, "shield");
+  }
+
+  if (amount > config.maxAmount) {
+    throw new GuardrailError(
+      `Amount ${baseUnitsToUsdc(amount)} USDC exceeds the configured ceiling of ` +
+        `${baseUnitsToUsdc(config.maxAmount)} USDC.`,
+      "shield",
+      { hint: "Raise SILENTRAIL_MAX_AMOUNT_USDC if this is deliberate." },
+    );
+  }
+
+  if (config.network === "mainnet" && !config.allowMainnet) {
+    throw new GuardrailError(
+      "Mainnet run requested without SILENTRAIL_ALLOW_MAINNET=true.",
+      "shield",
+      { hint: "Read docs/04-demo-runbook.md. Mainnet runs move real money." },
+    );
+  }
+
+  // Gasless mode is how wallet B operates without ever being funded by A. If it
+  // is off, something has to pay B's fees, and the only acceptable answer is a
+  // dedicated sponsor — never wallet A.
+  if (!config.gasless && !config.feePayerKeypairPath) {
+    throw new GuardrailError(
+      "Gasless mode is off and no sponsor fee payer is configured. Wallet B is a fresh " +
+        "keypair with no SOL, and wallet A must never fund it.",
+      "hop",
+      {
+        hint:
+          "Set SILENTRAIL_GASLESS=true, or provide SILENTRAIL_FEE_PAYER_KEYPAIR_PATH. " +
+          "See docs/adr/0004-fresh-recipient-wallet-strategy.md.",
+      },
+    );
+  }
+
+  if (config.gasless && amount < MAGICBLOCK_FEES.GASLESS_MIN_AMOUNT) {
+    throw new GuardrailError(
+      `Gasless mode requires at least ${baseUnitsToUsdc(MAGICBLOCK_FEES.GASLESS_MIN_AMOUNT)} USDC, ` +
+        `got ${baseUnitsToUsdc(amount)}.`,
+      "shield",
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The flow
+// ---------------------------------------------------------------------------
+
+export async function runFlow(input: FlowInput): Promise<FlowResult> {
+  const { config, amount, walletA, onProgress = () => {}, submit } = input;
+  const report = (event: ProgressEvent) => onProgress(event);
+
+  const recipient = input.recipient ?? config.hyperliquidRecipient;
+  if (!recipient) {
+    throw new PreflightError(
+      "No HyperCore recipient given.",
+      "Set HYPERLIQUID_RECIPIENT in .env or pass --recipient.",
+    );
+  }
+
+  checkGuardrails(config, amount);
+
+  const mint = USDC_MINT[config.network];
+  const client = new MagicBlockClient({ network: config.network });
+  const signatures: FlowResult["signatures"] = {};
+
+  // -------------------------------------------------------------------------
+  // PREFLIGHT — before anything moves.
+  // -------------------------------------------------------------------------
+  report({ leg: "preflight", status: "started", message: `Checking ${recipient} on HyperCore` });
+
+  let preflight: PreflightProof;
+  try {
+    preflight = await preflightRecipient({ network: config.network, address: recipient });
+  } catch (cause) {
+    report({
+      leg: "preflight",
+      status: "failed",
+      message: cause instanceof Error ? cause.message : String(cause),
+    });
+    throw new PreflightError(
+      cause instanceof Error ? cause.message : String(cause),
+      "Nothing has been spent. Fix the recipient and run again.",
+    );
+  }
+
+  report({
+    leg: "preflight",
+    status: "succeeded",
+    message: `Recipient exists on Hyperliquid ${preflight.checkedAgainst}`,
+    detail: { recipientIsNew: preflight.recipientIsNew },
+  });
+
+  // -------------------------------------------------------------------------
+  // Quote and plan the bridge NOW, before moving funds.
+  //
+  // The plan is what tells us whether the whole flow can succeed — fees, the
+  // activation fee, the testnet cap. Discovering at leg 4 that the amount is too
+  // small to deliver anything, with USDC already sitting in wallet B, is a bad
+  // afternoon. So we fail here instead.
+  // -------------------------------------------------------------------------
+  const walletB: WalletB = resolveWalletB({
+    keypairPath: config.walletBKeypairPath,
+    ...(input.walletBBackupDir ? { backupDir: input.walletBBackupDir } : {}),
+  });
+
+  if (walletB.fresh) {
+    report({
+      leg: "hop",
+      status: "started",
+      message: `Generated fresh wallet B: ${walletB.keypair.publicKey.toBase58()}`,
+      detail: { backupPath: walletB.backupPath },
+    });
+  }
+
+  const feeQuote = await quoteFees({ network: config.network });
+  const bridgePlan = buildBridgePlan({
+    network: config.network,
+    amount,
+    owner: walletB.keypair.publicKey,
+    hyperCoreRecipient: recipient,
+    destinationDex: config.destinationDex,
+    feeQuote,
+    preflight,
+    recipientIsNew: preflight.recipientIsNew,
+  });
+
+  report({
+    leg: "bridge",
+    status: "skipped",
+    message:
+      `Planned: ${baseUnitsToUsdc(amount)} USDC in, ` +
+      `${baseUnitsToUsdc(bridgePlan.summary.estimatedCredited)} USDC expected on HyperCore`,
+    detail: { summary: bridgePlan.summary },
+  });
+
+  const base = {
+    walletBBackupPath: walletB.backupPath,
+  };
+
+  // -------------------------------------------------------------------------
+  // LEG 1 — SHIELD. Wallet A deposits into the private rollup.
+  // -------------------------------------------------------------------------
+  report({
+    leg: "shield",
+    status: "started",
+    message: `Depositing ${baseUnitsToUsdc(amount)} USDC`,
+  });
+  try {
+    const tx = await client.buildDeposit({
+      owner: walletA.publicKey.toBase58(),
+      amount: Number(amount),
+      mint,
+      private: true,
+      gasless: config.gasless,
+    });
+    signatures.shield = await submit(tx, [walletA]);
+  } catch (cause) {
+    report({ leg: "shield", status: "failed", message: describe(cause) });
+    // Nothing moved — A still holds everything.
+    throw new LegError(`SHIELD failed: ${describe(cause)}`, "shield", {
+      cause,
+      hint: "Funds are still in wallet A. Safe to retry.",
+    });
+  }
+  report({
+    leg: "shield",
+    status: "succeeded",
+    message: "Deposited into the private rollup",
+    signature: signatures.shield,
+  });
+
+  // -------------------------------------------------------------------------
+  // LEG 2 — HOP. The confidential transfer. This is the one that matters.
+  // -------------------------------------------------------------------------
+  report({ leg: "hop", status: "started", message: "Transferring inside the enclave" });
+  try {
+    const tx = await client.buildPrivateTransfer({
+      from: walletA.publicKey.toBase58(),
+      to: walletB.keypair.publicKey.toBase58(),
+      mint,
+      amount: Number(amount),
+      gasless: config.gasless,
+    });
+    signatures.hop = await submit(tx, [walletA]);
+  } catch (cause) {
+    report({ leg: "hop", status: "failed", message: describe(cause) });
+    throw new PartialFlowError(
+      `HOP failed: ${describe(cause)}`,
+      "hop",
+      { location: "a-private", amount, ...base },
+      {
+        cause,
+        hint:
+          "Funds are in wallet A's private balance inside the rollup. " +
+          "Withdraw them back to A with `pnpm cli rescue --owner A`, or retry the hop.",
+      },
+    );
+  }
+  report({
+    leg: "hop",
+    status: "succeeded",
+    message: `Transferred to ${walletB.keypair.publicKey.toBase58()} — not visible on chain`,
+    signature: signatures.hop,
+  });
+
+  // -------------------------------------------------------------------------
+  // LEG 3 — UNSHIELD. Wallet B withdraws to the base layer.
+  // -------------------------------------------------------------------------
+  report({ leg: "unshield", status: "started", message: "Withdrawing to wallet B on Solana" });
+  try {
+    const tx = await client.buildWithdraw({
+      owner: walletB.keypair.publicKey.toBase58(),
+      mint,
+      amount: Number(amount),
+      gasless: config.gasless,
+      // With gasless, take the relay fee from the rollup balance — wallet B has
+      // no SOL and must not be given any.
+      feeBalance: "ephemeral",
+    });
+    signatures.unshield = await submit(tx, [walletB.keypair]);
+  } catch (cause) {
+    report({ leg: "unshield", status: "failed", message: describe(cause) });
+    throw new PartialFlowError(
+      `UNSHIELD failed: ${describe(cause)}`,
+      "unshield",
+      { location: "b-private", amount, ...base },
+      {
+        cause,
+        hint:
+          "Funds are safe in wallet B's private balance. " +
+          `Keep the wallet B keypair${walletB.backupPath ? ` (${walletB.backupPath})` : ""} and retry.`,
+      },
+    );
+  }
+  report({
+    leg: "unshield",
+    status: "succeeded",
+    message: "Wallet B now holds USDC on Solana",
+    signature: signatures.unshield,
+  });
+
+  // -------------------------------------------------------------------------
+  // LEG 4 — BRIDGE. Wallet B burns via CCTP with the cctp-forward hook.
+  // -------------------------------------------------------------------------
+  report({ leg: "bridge", status: "started", message: `Bridging to HyperCore ${recipient}` });
+  try {
+    // TODO(leg:bridge): `buildDepositForBurnWithHookInstruction` currently throws
+    // NotImplementedError. The plan above is fully validated — fees, hook data,
+    // forwarder addressing, and every fund-safety invariant. What is missing is
+    // the Anchor instruction assembly. See packages/cctp/src/bridge.ts and OQ-2.
+    //
+    // When implementing: the fee payer MUST be the sponsor keypair, never
+    // walletB. Wallet B holds no SOL and must never be funded by wallet A.
+    // See docs/adr/0004-fresh-recipient-wallet-strategy.md.
+    const instruction = buildDepositForBurnWithHookInstruction(bridgePlan);
+    signatures.bridge = await submitBridge(instruction, submit);
+  } catch (cause) {
+    report({ leg: "bridge", status: "failed", message: describe(cause) });
+    throw new PartialFlowError(
+      `BRIDGE failed: ${describe(cause)}`,
+      "bridge",
+      { location: "wallet-b", amount, ...base },
+      {
+        cause,
+        hint:
+          "Funds are in wallet B on Solana, fully under your control. Nothing has been " +
+          "burned, so no USDC is at risk. Retry once the bridge leg is implemented.",
+      },
+    );
+  }
+  report({
+    leg: "bridge",
+    status: "succeeded",
+    message: `Burned on Solana, forwarding to HyperCore ${recipient}`,
+    signature: signatures.bridge,
+  });
+
+  return {
+    network: config.network,
+    amount,
+    walletA: walletA.publicKey.toBase58(),
+    walletB: walletB.keypair.publicKey.toBase58(),
+    walletBBackupPath: walletB.backupPath,
+    recipient,
+    preflight,
+    signatures,
+    bridgePlan,
+    estimatedCredited: bridgePlan.summary.estimatedCredited,
+  };
+}
+
+/**
+ * Wrap the bridge instruction into a transaction and submit it.
+ *
+ * Separate function so that the sponsor-pays-fees detail has one obvious home
+ * rather than being buried in the middle of `runFlow`.
+ *
+ * TODO(leg:bridge): assemble a VersionedTransaction with the sponsor as fee
+ * payer and wallet B as the burn authority, then route it through `submit`.
+ */
+async function submitBridge(_instruction: never, _submit: FlowInput["submit"]): Promise<string> {
+  throw new LegError("Bridge submission is not implemented yet.", "bridge", {
+    hint: "See the TODO in packages/core/src/flow.ts and OQ-2 in docs/03-open-questions.md.",
+  });
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

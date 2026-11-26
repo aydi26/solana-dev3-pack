@@ -1,0 +1,9 @@
+# Normalise all text to LF in the repository.
+#
+# Not cosmetic: CI runs `prettier --check` on Linux. Without this, files
+# committed from Windows arrive with CRLF and the format check fails for
+# reasons nobody can see in the diff.
+* text=auto eol=lf
+
+# Lockfile is generated — collapse it in diffs and reviews.
+pnpm-lock.yaml linguist-generated=true -diff

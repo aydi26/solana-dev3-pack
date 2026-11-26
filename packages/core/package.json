@@ -1,0 +1,21 @@
+{
+  "name": "@silentrail/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --build"
+  },
+  "dependencies": {
+    "@silentrail/cctp": "workspace:*",
+    "@silentrail/config": "workspace:*",
+    "@silentrail/hyperliquid": "workspace:*",
+    "@silentrail/magicblock": "workspace:*",
+    "@solana/web3.js": "^1.95.4"
+  }
+}

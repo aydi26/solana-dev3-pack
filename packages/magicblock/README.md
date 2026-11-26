@@ -1,0 +1,174 @@
+# @silentrail/magicblock
+
+**LEGS 1–3.** Typed client for the MagicBlock Private Payments API — SHIELD, HOP, and
+UNSHIELD.
+
+## The model
+
+MagicBlock runs **Private Ephemeral Rollups (PERs)**: short-lived rollups whose
+execution happens inside an **Intel TDX** secure enclave. Transactions run with
+hardware-enforced confidentiality, and only a state commitment settles back to Solana.
+
+For us that means a USDC transfer between two wallets can happen with neither the
+amount nor the recipient appearing on chain.
+
+```
+Solana base layer          Private Ephemeral Rollup (Intel TDX)
+─────────────────          ───────────────────────────────────
+ A: 500 USDC  ──deposit──▶  A_priv: 500
+                                 │  transfer (invisible)
+                                 ▼
+ B: 500 USDC  ◀──withdraw──  B_priv: 500
+```
+
+Deposit and withdraw are public. The transfer between them is not. **That asymmetry
+is the entire product** — read [the privacy model](../../docs/02-privacy-model.md)
+for what it does and does not buy you.
+
+## Two traps this client exists to prevent
+
+### 1. The silent privacy downgrade
+
+The API accepts four cluster values. Only two of them are private:
+
+| Cluster                             | Executes in TDX?             |
+| ----------------------------------- | ---------------------------- |
+| `mainnet-private`, `devnet-private` | **Yes**                      |
+| `mainnet`, `devnet`                 | No — public ephemeral rollup |
+
+A `visibility: "private"` transfer submitted to a _public_ cluster **succeeds**. It is
+simply not private. Nothing errors; you just have no privacy and no way to tell.
+
+So this client:
+
+- defaults to the `-private` cluster,
+- exposes `client.isPrivate` and `client.activeCluster` so you can log and assert it,
+- **throws** from `buildPrivateTransfer` if the cluster is public.
+
+`usePublicCluster: true` exists for measuring the non-private path in a spike. Nothing
+in the product flow should set it.
+
+### 2. The mainnet mint on devnet
+
+`mint` is optional upstream and **defaults to the mainnet USDC address even when
+`cluster` is a devnet one.** The result is not an error — it is an empty balance and
+twenty minutes of confusion.
+
+`mint` is therefore **required** in our types. A runtime mystery becomes a compile
+error.
+
+## Build, don't send
+
+Every mutating endpoint returns an **unsigned** base64 transaction plus the signers it
+needs:
+
+```ts
+{
+  kind: "deposit",
+  version: "legacy",
+  transactionBase64: "...",
+  sendTo: "base",            // submit to the base layer or the rollup
+  requiredSigners: ["<wallet>"]
+}
+```
+
+This client never signs and never holds a key. Signing lives in
+[`@silentrail/core`](../core/README.md). `sendTo` tells you where to submit — getting
+it wrong means the transaction goes nowhere.
+
+## API
+
+```ts
+import { MagicBlockClient } from "@silentrail/magicblock";
+import { USDC_MINT } from "@silentrail/config";
+
+const client = new MagicBlockClient({ network: "devnet" });
+const mint = USDC_MINT.devnet;
+
+// LEG 1 — SHIELD
+const shield = await client.buildDeposit({
+  owner: walletA.publicKey.toBase58(),
+  amount: 500_000_000, // base units
+  mint,
+  gasless: true,
+});
+
+// LEG 2 — HOP (throws if the cluster is not private)
+const hop = await client.buildPrivateTransfer({
+  from: walletA.publicKey.toBase58(),
+  to: walletB.publicKey.toBase58(),
+  mint,
+  amount: 500_000_000,
+  // visibility/fromBalance/toBalance default correctly — override deliberately only
+});
+
+// LEG 3 — UNSHIELD
+const unshield = await client.buildWithdraw({
+  owner: walletB.publicKey.toBase58(),
+  mint,
+  amount: 500_000_000,
+  gasless: true,
+  feeBalance: "ephemeral",
+});
+```
+
+### Private-balance reads need auth
+
+```ts
+await client.authenticate(pubkey, (challenge) => signWithWallet(challenge));
+const balance = await client.getPrivateBalance(pubkey, mint);
+```
+
+A 401 on `getPrivateBalance` means the handshake was skipped, **not** that the balance
+is zero. The client throws a clear error rather than returning zero, because "your
+money is gone" and "you forgot to log in" must never look alike.
+
+## Gasless mode — why it matters here
+
+`gasless: true` makes MagicBlock's sponsor pay the transaction fee instead of the
+wallet's own SOL.
+
+For most apps this is a convenience. For SilentRail it is **structural**: wallet B is a
+freshly generated keypair with zero SOL, and if wallet A funds it we have re-created
+the exact public link the whole flow exists to break. Gasless mode lets B operate
+without ever being funded by A.
+
+See [ADR-0004](../../docs/adr/0004-fresh-recipient-wallet-strategy.md).
+
+|                              | Cost                                       |
+| ---------------------------- | ------------------------------------------ |
+| Gasless relay fee            | flat **0.2 USDC/USDT** per operation       |
+| Gasless minimum amount       | **0.5 tokens**                             |
+| Private transfer privacy fee | **0.1%** of the amount, in tokens          |
+| Setup charge per transfer    | ~0.00204 SOL mainnet / ~0.00454 SOL devnet |
+
+Constants live in `MAGICBLOCK_FEES` in [`@silentrail/config`](../config/README.md).
+The SOL figures are documented approximations worth re-measuring in spike 01.
+
+## Endpoints covered
+
+| Endpoint                  | Method                 | Leg          |
+| ------------------------- | ---------------------- | ------------ |
+| `/v1/spl/deposit`         | `buildDeposit`         | SHIELD       |
+| `/v1/spl/transfer`        | `buildPrivateTransfer` | HOP          |
+| `/v1/spl/withdraw`        | `buildWithdraw`        | UNSHIELD     |
+| `/v1/spl/balance`         | `getBalance`           | —            |
+| `/v1/spl/private-balance` | `getPrivateBalance`    | —            |
+| `/v1/spl/challenge`       | `getChallenge`         | auth         |
+| `/v1/spl/login`           | `login`                | auth         |
+| `/v1/transaction/send`    | `sendTransaction`      | —            |
+| `/v1/spl/health`          | `health`               | `cli doctor` |
+
+Not yet wrapped: `/v1/spl/stealth-pool`. Stealth handles would break
+sender↔recipient linkability at the API layer as well as on chain — a genuine privacy
+upgrade, listed as a stretch goal in [the roadmap](../../docs/07-roadmap.md).
+
+## Tests
+
+```bash
+pnpm vitest run packages/magicblock
+```
+
+Offline — `fetch` is injected. The tests that matter assert the privacy defaults:
+private cluster by default, `ephemeral → ephemeral` on the hop, and a hard throw when
+a "private" transfer would run on a public cluster.

@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs — during the hackathon we push often and don't want to
+# queue behind stale jobs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: typecheck · lint · test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format check
+        run: pnpm format:check
+
+      # Offline unit tests only. Network experiments live in spikes/ and are
+      # deliberately excluded — a flaky sandbox must never redden CI.
+      - name: Test
+        run: pnpm test
+
+  hygiene:
+    name: repo hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No secret-shaped files tracked
+        run: |
+          matches=$(git ls-files | grep -Ei '(^|/)(\.env|id\.json|keypair.*\.json|wallet.*\.json)$|\.(pem|key)$' | grep -v '^\.env\.example$' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::Secret-shaped files are tracked:"
+            echo "$matches"
+            echo "Remove them, rotate the key, then clean history."
+            exit 1
+          fi
+          echo "OK — no secret-shaped files tracked."
+
+      - name: Every .env.example var is read by packages/config
+        run: |
+          status=0
+          vars=$(grep -oE '^[A-Z0-9_]+=' .env.example | tr -d '=')
+          for var in $vars; do
+            if ! grep -rqF "$var" packages/config/src/; then
+              echo "::error::$var is documented in .env.example but never read in packages/config/src/"
+              status=1
+            fi
+          done
+          [ "$status" -eq 0 ] && echo "OK — .env.example and packages/config agree."
+          exit $status
