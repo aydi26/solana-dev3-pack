@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+.next/
+out/
+
+# Environment & secrets — never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+keypair*.json
+id.json
+wallet*.json
+secrets/
+
+# Spike output (transaction logs, captured responses)
+spikes/out/
+
+# Generated wallet B keypairs.
+# NOTE: these files are the ONLY way to reach funds left in a private balance by
+# a failed flow. Gitignored, not disposable — do not delete them until you have
+# confirmed the USDC arrived. See docs/adr/0004-fresh-recipient-wallet-strategy.md.
+.silentrail/
+
+# Test & coverage
+coverage/
+.vitest/
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.shared.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Local scratch — anything you don't want reviewed
+scratch/
+tmp/
