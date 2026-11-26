@@ -216,6 +216,46 @@ implementation. Settle it before the first mainnet run, which per
 
 ---
 
+## OQ-7 · Do TEE-derived keys survive a redeploy? ❓
+
+**Question.** On Phala Cloud (and on Marlin Oyster), is a key derived inside the enclave
+stable across a redeploy of changed code — or is it bound to the enclave measurement and
+therefore different after every build?
+
+**Why this one can lose funds.** It gates
+[ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md), but more sharply: **the relay is a
+pre-activated, funded HyperCore account.** If its key is derived from the measurement,
+then every code change orphans the relay _and the USDC sitting in it_. You would push a
+one-line fix and lose an account that cost 1 USDC and a day of lead time to activate.
+
+Marlin's documentation already says this outright for Oyster: change any part of the
+enclave and the image ID changes, which breaks key derivation. Phala's per-app derivation
+appears to work the same way by design. **Assume the answer is "no, they do not survive"
+until measured.**
+
+**The design that avoids the problem** — and the reason this is an open _question_ rather
+than a blocker:
+
+| Key                  | Lifetime               | Source                                   |
+| -------------------- | ---------------------- | ---------------------------------------- |
+| Fresh Solana keypair | one flow               | derive in-enclave; nothing to persist    |
+| Relay EVM key        | must survive redeploys | **sealed app secret**, not a derived key |
+
+So the answer only changes _how we supply the relay key_, not whether ADR-0009 is viable.
+Confirm it anyway, because getting it backwards is the single most likely way to lose
+funds while adopting the ADR.
+
+**Experiment.** No funds needed:
+
+1. Deploy a trivial container to Phala that prints its derived public key.
+2. Record it.
+3. Change one byte of the container, redeploy, print again.
+4. Same key or different? Then repeat for a key supplied as a sealed secret.
+
+**Result.** _Not yet run._
+
+---
+
 ## Resolved
 
 ### OQ-4 · What is the real shape of Circle's fee response? ✅
