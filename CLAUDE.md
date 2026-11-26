@@ -1,4 +1,4 @@
-# CLAUDE.md
+﻿# CLAUDE.md
 
 Operating context for AI agents working in this repository. Read this file completely
 before touching code. It exists so that a fresh session can be productive in one read
@@ -16,21 +16,46 @@ Solana wallets, followed by a Circle CCTP V2 bridge with a `cctp-forward` hook.
 Built for the **Dev3pack Global Hackathon** (Solana University Hackathon), main event
 **27–29 November 2026**. Target track: _Best App Overall on Solana_.
 
-## The four legs — learn this vocabulary
+## The premise — read this before anything else
 
-Every doc, commit message, branch name, and function name in this repo uses these four
-words. Use them too.
+**The user is funding their own Hyperliquid account.** A trader wants the account they
+already trade from to stop being publicly attached to their funding wallet.
 
-| Leg | Term         | Implementation                                                            | Owner package         |
-| --: | ------------ | ------------------------------------------------------------------------- | --------------------- |
-|   1 | **SHIELD**   | `POST /v1/spl/deposit` with `private: true`, cluster `*-private`          | `packages/magicblock` |
-|   2 | **HOP**      | `POST /v1/spl/transfer` with `visibility: "private"`, ephemeral→ephemeral | `packages/magicblock` |
-|   3 | **UNSHIELD** | `POST /v1/spl/withdraw` signed by wallet B                                | `packages/magicblock` |
-|   4 | **BRIDGE**   | Solana `depositForBurnWithHook` → domain 19 with `cctp-forward` hookData  | `packages/cctp`       |
+So the destination **always exists**, is already activated, and pays no new-account fee.
+Earlier versions of these docs treated "the destination might not exist" as a central
+problem. It is not the product. PREFLIGHT is now a typo catcher, not a blocker.
 
-Plus one cross-cutting concern that is not a leg but gates all of them:
+What is genuinely new in the pipeline is the **relay** account, and that is the one
+Circle will refuse until it exists on mainnet. The constraint bites in the opposite
+direction from what you would expect.
 
-| **PREFLIGHT** | Verify the HyperCore recipient exists before any burn | `packages/hyperliquid` |
+## The seven steps — learn this vocabulary
+
+Every doc, commit, branch, and function name uses these words. Use them too. They mirror
+the pipeline this project's design derives from; see
+`docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md`.
+
+|   # | Step             | Who acts               | Implementation                                                                   | Owner                  |
+| --: | ---------------- | ---------------------- | -------------------------------------------------------------------------------- | ---------------------- |
+|   1 | **DEPOSIT**      | user                   | `POST /v1/spl/deposit`, `private: true`, cluster `*-private`                     | `packages/magicblock`  |
+|   2 | **INTENT**       | user then orchestrator | `{ destination, amount }` over TLS; orchestrator returns the fresh wallet pubkey | `apps/orchestrator`    |
+|   3 | **REDISTRIBUTE** | user                   | `POST /v1/spl/transfer`, `visibility: "private"`, ephemeral to ephemeral         | `packages/magicblock`  |
+|   4 | **UNSHIELD**     | orchestrator           | `POST /v1/spl/withdraw` signed by the fresh wallet                               | `packages/magicblock`  |
+|   5 | **BRIDGE**       | orchestrator           | `depositForBurnWithHook` to domain 19, hook names the **relay**                  | `packages/cctp`        |
+|   6 | **POLL**         | orchestrator           | `waitForCredit` on the relay HyperCore account                                   | `packages/hyperliquid` |
+|   7 | **FORWARD**      | orchestrator           | `usdSend` relay to the user destination                                          | `packages/hyperliquid` |
+
+Plus the gate that precedes the burn:
+
+| **PREFLIGHT** | Verify the HyperCore recipient exists | `packages/hyperliquid` |
+
+**The user signs exactly twice** — steps 1 and 3. Everything after is the orchestrator's.
+If you find yourself making the user sign a fourth time, you have drifted back to the old
+four-leg design; stop and re-read ADR-0008.
+
+**UNSHIELD has no counterpart in the original design.** It exists because a confidential
+rollup balance must reach the base layer before CCTP can burn it. A platform tax, not a
+design choice.
 
 ## Non-negotiable rules
 

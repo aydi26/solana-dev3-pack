@@ -1,5 +1,5 @@
-/**
- * LEG 4 — BRIDGE.
+﻿/**
+ * STEP 5 — BRIDGE.
  *
  * Wallet B burns USDC on Solana via CCTP V2 `depositForBurnWithHook`, targeting
  * HyperEVM (domain 19) with a `cctp-forward` hook that credits a HyperCore

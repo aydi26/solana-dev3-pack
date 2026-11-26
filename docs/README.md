@@ -1,4 +1,4 @@
-# Documentation
+﻿# Documentation
 
 Read in this order if you are new. Jump straight to §3 if you are picking up work.
 
@@ -14,6 +14,14 @@ Read in this order if you are new. Jump straight to §3 if you are picking up wo
 | 6   | [External references](06-external-references.md) | You need to know where a number came from                |
 | 7   | [Roadmap](07-roadmap.md)                         | You are deciding what to build next                      |
 | —   | [ADRs](adr/)                                     | You want to know why a decision was made                 |
+
+## Start with ADR-0008
+
+[ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) defines the seven-step
+pipeline the whole repository is organised around, and the premise that governs it: **the
+user is funding their own Hyperliquid account.** Several earlier docs were written before
+that premise was explicit and treated "the destination might not exist" as a central
+problem. It is not. If you find a doc that still does, it is stale — fix it.
 
 ## The two documents that stop mistakes
 

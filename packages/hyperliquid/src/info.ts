@@ -1,5 +1,9 @@
-/**
+﻿/**
  * PREFLIGHT — the safety check that gates every burn.
+ *
+ * Under ADR-0008 the destination is the user's own account, so it exists: this is
+ * now a typo catcher rather than a product blocker. A typo is still exactly the
+ * input that triggers an unrecoverable silent failure, so the gate stays.
  *
  * Why this module exists, in one sentence: **CCTP deposits to a HyperCore account
  * that does not exist fail silently, so we must check before we burn.**

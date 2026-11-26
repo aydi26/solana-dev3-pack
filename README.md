@@ -4,8 +4,8 @@
 
 **Private USDC deposits from Solana to Hyperliquid.**
 
-Deposit from a Solana wallet, land on Hyperliquid under an address that has no on-chain
-link to you. One flow, four legs, zero public trail between origin and destination.
+Fund the Hyperliquid account you already trade from, without the funding wallet becoming
+publicly attached to it. You sign twice; an orchestrator does the rest.
 
 [Architecture](docs/01-architecture.md) · [Privacy model](docs/02-privacy-model.md) · [Open questions](docs/03-open-questions.md) · [Demo runbook](docs/04-demo-runbook.md) · [Contributing](CONTRIBUTING.md)
 
@@ -15,10 +15,10 @@ link to you. One flow, four legs, zero public trail between origin and destinati
 
 ## The problem
 
-Funding a Hyperliquid account today is a public act. You bridge USDC from Solana,
-and the deposit transaction permanently links your funding wallet to your trading
-address. Anyone can read it: your position sizes, your entry timing, your total
-exposure — all attributable to the wallet that paid for them.
+Funding your own Hyperliquid account is a public act. You bridge USDC from Solana, and
+the deposit transaction permanently links your funding wallet to your trading address.
+Anyone can read it: your position sizes, your entry timing, your total exposure — all
+attributable to the wallet that paid for them.
 
 This matters to real users:
 
@@ -26,74 +26,88 @@ This matters to real users:
 - **Funds and market makers** leak strategy and size to competitors.
 - **Payroll and treasury operations** expose counterparties and amounts.
 
-The usual answer — "use a CEX in the middle" — trades privacy for custody, KYC, and
-a withdrawal queue. We want the privacy without giving up self-custody.
+The usual answer — "use a CEX in the middle" — trades privacy for custody, KYC, and a
+withdrawal queue. We remove the KYC and the queue. Custody is the honest caveat: the
+orchestrator holds your funds for the few minutes between steps 3 and 7.
 
 ## What SilentRail does
 
-SilentRail moves USDC through a **hardware-isolated private rollup** on Solana before
-it ever touches the bridge. The wallet that funds the deposit and the wallet that
-bridges to Hyperliquid are different keys, and the transfer between them happens
-inside an Intel TDX enclave where neither amount nor recipient is published.
+SilentRail moves USDC through a **hardware-isolated private rollup** on Solana before it
+ever touches the bridge. The wallet you fund from and the wallet that bridges to
+Hyperliquid are different keys, and the transfer between them happens inside an Intel TDX
+enclave where neither the amount nor the recipient is published.
+
+You tell an **orchestrator** where the money should land — off-chain, so the destination
+never enters a transaction — and it drives everything after the confidential transfer.
 
 ```mermaid
 flowchart LR
-    A["Wallet A<br/>(your funded wallet)"] -->|"1 · SHIELD<br/>public deposit"| PER
+    A["Your wallet"] -->|"1 · DEPOSIT"| PER
+    A -.->|"2 · INTENT<br/>destination, off-chain"| O["Orchestrator"]
     subgraph PER["Private Ephemeral Rollup — Intel TDX enclave"]
         direction LR
-        PA["A's private balance"] -->|"2 · HOP<br/>confidential transfer"| PB["B's private balance"]
+        PA["your private balance"] -->|"3 · REDISTRIBUTE<br/>confidential"| PB["fresh wallet's<br/>private balance"]
     end
-    PER -->|"3 · UNSHIELD<br/>withdraw to base layer"| B["Wallet B<br/>(fresh keypair)"]
-    B -->|"4 · BRIDGE<br/>CCTP V2 + cctp-forward hook"| HC["HyperCore account<br/>(Hyperliquid)"]
+    PER -->|"4 · UNSHIELD"| F["Fresh wallet<br/>(orchestrator-held)"]
+    F -->|"5 · BRIDGE<br/>CCTP V2 + hook"| R["Relay<br/>(HyperCore)"]
+    R -->|"7 · FORWARD<br/>usdSend"| HC["Your HyperCore<br/>account"]
+    O -.-> F
+    O -.-> R
 ```
 
-| Leg | Name         | What happens                                                                              | Public on-chain?                                                  |
-| --: | ------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-|   1 | **Shield**   | Wallet A deposits USDC into the Private Ephemeral Rollup (PER)                            | Yes — amount and A are visible                                    |
-|   2 | **Hop**      | A's private balance moves to B's private balance inside the enclave                       | **No** — executes in TDX, only a state commitment lands on Solana |
-|   3 | **Unshield** | Wallet B withdraws USDC to its own Solana token account                                   | Yes — amount and B are visible                                    |
-|   4 | **Bridge**   | Wallet B burns USDC via CCTP V2 with a `cctp-forward` hook, crediting a HyperCore account | Yes — B → Hyperliquid is visible                                  |
+|   # | Step                                                   | Who acts     | Public on-chain?                  |
+| --: | ------------------------------------------------------ | ------------ | --------------------------------- |
+|   1 | **Deposit** USDC into the private rollup               | you          | Yes — amount and your wallet      |
+|   2 | **Intent**: tell the orchestrator where the money goes | you          | **No** — never in a transaction   |
+|   3 | **Redistribute** to a fresh wallet, inside the enclave | you          | **No** — only a state commitment  |
+|   4 | **Unshield** the fresh wallet to the Solana base layer | orchestrator | Yes — amount and the fresh wallet |
+|   5 | **Bridge** via CCTP V2 to a relay on HyperCore         | orchestrator | Yes — fresh wallet → relay        |
+|   6 | **Poll** until the relay is credited                   | orchestrator | —                                 |
+|   7 | **Forward** from the relay to your account             | orchestrator | HyperCore-internal                |
 
-The chain of custody is public at each end and **broken in the middle**. An observer
-sees "A put 500 USDC into a shared pool" and "B took 500 USDC out of a shared pool",
-with no on-chain edge connecting the two. The strength of that break is entirely a
-function of the pool's anonymity set and of a handful of side channels we take
-seriously — read [the privacy model](docs/02-privacy-model.md) before claiming anything
-stronger than that.
+**You sign twice** — steps 1 and 3. The rest is the orchestrator's job.
+
+The chain of custody is public at each end and **broken in the middle**. An observer sees
+"someone put 500 USDC into a shared pool" and "a relay credited an account 500 USDC",
+with no on-chain edge connecting them. Your destination address never appears in a Solana
+transaction at all.
+
+The strength of that break depends on the pool's anonymity set and on a handful of side
+channels we take seriously — read [the privacy model](docs/02-privacy-model.md) before
+claiming anything stronger.
 
 ## Why this is non-trivial
 
-Three things make this harder than "bridge twice":
+**1. The fresh wallet has no gas.** A brand-new keypair with zero SOL has to sign two
+transactions. If your wallet funds it, we have re-created the public link the whole flow
+exists to break. The orchestrator owns the fresh wallet and pays for it, which dissolves
+the problem — see [ADR-0004](docs/adr/0004-fresh-recipient-wallet-strategy.md).
 
-**1. Fresh wallets have no gas.** Wallet B is a brand-new keypair with zero SOL. If
-wallet A funds it, we have just re-created the public link we spent the whole flow
-breaking. See [ADR-0004](docs/adr/0004-fresh-recipient-wallet-strategy.md) for how we
-close this — it is the single most important design decision in the project.
+**2. CCTP deposits to a HyperCore account that does not exist fail silently.** No revert,
+no event, no refund. Your own account exists, so this is a typo catcher rather than a
+blocker — but a typo is exactly the input that triggers it, so `preflight` is a hard
+requirement on every path to a burn. The account that _is_ new is the **relay**, which is
+why it is pre-activated.
 
-**2. CCTP transfers to a non-existent HyperCore account fail silently.** Circle's
-forwarding service refuses, or worse accepts and strands, deposits aimed at an
-address Hyperliquid has never seen. There is no revert to catch. We treat this as a
-first-class safety requirement: `preflight` **must** pass before any burn. SilentRail
-refuses to send USDC into a hole.
-
-**3. Testnet is not a faithful rehearsal.** On testnet, Circle's quote endpoint
-rejects recipients that do not already exist on Hyperliquid **mainnet**. A genuinely
-fresh address cannot be demonstrated on testnet at all. We plan for this explicitly
-with two demo paths — see [the demo runbook](docs/04-demo-runbook.md).
+**3. The orchestrator holds your funds between steps 3 and 7.** This is the real cost of
+the design, and it is not hidden: see
+[ADR-0008](docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) and
+**OQ-6**, which has to answer what happens if it dies mid-flow.
 
 ## Repository layout
 
 ```
 silentrail/
 ├── apps/
-│   ├── cli/              # Driver for the demo and the spikes — the primary entry point
+│   ├── cli/              # Driver for the demo and the spikes
+│   ├── orchestrator/     # Steps 2 and 4-7 — the service (see its README)
 │   └── web/              # Demo UI (Day 2 — see apps/web/README.md)
 ├── packages/
 │   ├── config/           # Verified addresses, domains, clusters, env parsing
 │   ├── magicblock/       # Typed client for the Private Payments API
 │   ├── cctp/             # Hook-data encoding, fee quotes, depositForBurnWithHook
 │   ├── hyperliquid/      # Info API client — account existence preflight
-│   └── core/             # Flow orchestration: shield → hop → unshield → bridge
+│   └── core/             # Pipeline sequencing, guardrails, typed errors
 ├── spikes/               # Throwaway scripts that resolve one open question each
 ├── docs/                 # Architecture, privacy model, ADRs, runbooks
 └── .github/              # CI, PR template, issue templates
@@ -139,7 +153,8 @@ This repository is in **preparation phase**. What exists today:
 - ✅ Typed MagicBlock Private Payments client covering the endpoints we need
 - ✅ Circle's fee-response shape verified against the live API (both environments)
 - 🚧 Solana `depositForBurnWithHook` transaction builder — needs the Anchor IDL wired up
-- 🚧 End-to-end flow orchestration
+- 🚧 End-to-end pipeline — the orchestrator service is specced, not written
+  ([apps/orchestrator](apps/orchestrator/README.md))
 - ⬜ Demo UI
 - ❓ Four open questions that require network experiments to settle — see [docs/03-open-questions.md](docs/03-open-questions.md)
 
@@ -159,12 +174,13 @@ not to slow anyone down.
 SilentRail is a composition of other people's infrastructure. We own the orchestration,
 the safety rails, and the UX; we own none of the cryptography.
 
-| Dependency                           | Role                                   | Trust assumption                                         |
-| ------------------------------------ | -------------------------------------- | -------------------------------------------------------- |
-| MagicBlock Private Ephemeral Rollups | Confidential execution of the hop      | Intel TDX attestation; MagicBlock operates the validator |
-| Circle CCTP V2                       | Native USDC burn/mint across domains   | Circle's attestation service and forwarding relayer      |
-| Hyperliquid HyperCore                | Destination account and balance credit | Hyperliquid protocol                                     |
-| Solana                               | Settlement layer for legs 1, 3, 4      | —                                                        |
+| Dependency                           | Role                                    | Trust assumption                                                                                         |
+| ------------------------------------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| MagicBlock Private Ephemeral Rollups | Confidential execution of step 3        | Intel TDX attestation; MagicBlock operates the validator                                                 |
+| Circle CCTP V2                       | Native USDC burn/mint across domains    | Circle's attestation service and forwarding relayer                                                      |
+| Hyperliquid HyperCore                | Destination account and balance credit  | Hyperliquid protocol                                                                                     |
+| Solana                               | Settlement layer for steps 1, 3, 4, 5   | —                                                                                                        |
+| **Our orchestrator**                 | Steps 2 and 4–7; holds the fresh wallet | **A trusted server, not an enclave. The weakest link in the design, and we say so rather than bury it.** |
 
 Every claim we make about these is sourced in
 [docs/06-external-references.md](docs/06-external-references.md), with the exact page

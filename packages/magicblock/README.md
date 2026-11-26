@@ -1,7 +1,7 @@
-# @silentrail/magicblock
+﻿# @silentrail/magicblock
 
-**LEGS 1–3.** Typed client for the MagicBlock Private Payments API — SHIELD, HOP, and
-UNSHIELD.
+**STEPS 1, 3 and 4.** Typed client for the MagicBlock Private Payments API — DEPOSIT,
+REDISTRIBUTE and UNSHIELD. The user signs 1 and 3; the orchestrator signs 4.
 
 ## The model
 

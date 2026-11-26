@@ -1,11 +1,23 @@
 # ADR-0007 · Reach the final destination with a HyperCore-internal transfer
 
-**Status:** Proposed — needs OQ-5 before acceptance
+**Status:** Superseded by [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md)
 **Date:** 2026-11-26
 
-> Supersedes nothing yet. If accepted, this amends
-> [ADR-0003](0003-cctp-v2-hook-for-hyperliquid-leg.md) rather than replacing it: the
-> bridge mechanism stays CCTP V2; only the hook's recipient changes.
+> **Kept for the record, not for guidance.** The two-hop destination is now part of the
+> pipeline (steps 5–7 of ADR-0008), so the _conclusion_ survives — but the reasoning
+> below is wrong in one important way, and the record of being wrong is more useful than
+> a quiet edit.
+>
+> This ADR argued that the relay was needed because **the user's destination might not
+> exist on HyperCore**. It does exist: the user is funding the account they already trade
+> from. See ADR-0008's premise.
+>
+> The relay survives for a different and narrower reason — it stops an observer from
+> learning that a specific HyperCore account was funded through the pool — and it is now
+> needed for the _intermediate_ account rather than the destination, which is the exact
+> inverse of the problem stated here.
+>
+> Read [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md) instead.
 
 ## Context
 
