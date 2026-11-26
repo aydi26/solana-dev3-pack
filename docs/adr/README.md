@@ -3,18 +3,24 @@
 Short documents recording **why** a decision was made, so nobody re-litigates it at 2
 a.m. on day two.
 
-| #                                                | Decision                                                          | Status   |
-| ------------------------------------------------ | ----------------------------------------------------------------- | -------- |
-| [0001](0001-record-architecture-decisions.md)    | Record architecture decisions                                     | Accepted |
-| [0002](0002-magicblock-per-for-private-leg.md)   | Use MagicBlock Private Ephemeral Rollups for the confidential hop | Accepted |
-| [0003](0003-cctp-v2-hook-for-hyperliquid-leg.md) | Use CCTP V2 with a `cctp-forward` hook for the Hyperliquid leg    | Accepted |
-| [0004](0004-fresh-recipient-wallet-strategy.md)  | **Wallet B is fresh, unfunded, and sponsor-paid**                 | Accepted |
-| [0005](0005-typescript-monorepo.md)              | TypeScript pnpm monorepo, no custom on-chain program              | Accepted |
-| [0006](0006-preflight-is-mandatory.md)           | PREFLIGHT is a type-level requirement, not a convention           | Accepted |
+| #                                                          | Decision                                                          | Status                       |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------- |
+| [0001](0001-record-architecture-decisions.md)              | Record architecture decisions                                     | Accepted                     |
+| [0002](0002-magicblock-per-for-private-leg.md)             | Use MagicBlock Private Ephemeral Rollups for the confidential hop | Accepted                     |
+| [0003](0003-cctp-v2-hook-for-hyperliquid-leg.md)           | Use CCTP V2 with a `cctp-forward` hook for the Hyperliquid leg    | Accepted                     |
+| [0004](0004-fresh-recipient-wallet-strategy.md)            | **Wallet B is fresh, unfunded, and sponsor-paid**                 | Accepted                     |
+| [0005](0005-typescript-monorepo.md)                        | TypeScript pnpm monorepo, no custom on-chain program              | Accepted                     |
+| [0006](0006-preflight-is-mandatory.md)                     | PREFLIGHT is a type-level requirement, not a convention           | Accepted                     |
+| [0007](0007-two-hop-destination-via-hypercore-transfer.md) | Reach the final destination with a HyperCore-internal transfer    | **Proposed** — gated on OQ-5 |
 
 **Start with [0004](0004-fresh-recipient-wallet-strategy.md).** It is the decision the
 whole product hinges on, and the one most likely to be accidentally undone by a
 well-meaning change.
+
+**Then read [0007](0007-two-hop-destination-via-hypercore-transfer.md).** It is the only
+open decision, it would amend 0003, and it is worth settling on day 1 — among other
+things it would close a privacy gap we currently have: the user's destination address is
+encoded in `hookData` inside a public Solana transaction.
 
 ## When to write one
 

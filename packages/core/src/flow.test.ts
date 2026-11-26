@@ -46,7 +46,7 @@ describe("checkGuardrails", () => {
     expect(() =>
       checkGuardrails(
         config({ gasless: false, feePayerKeypairPath: "/tmp/sponsor.json" }),
-        usdcToBaseUnits("1"),
+        usdcToBaseUnits("5"),
       ),
     ).not.toThrow();
   });
@@ -55,6 +55,21 @@ describe("checkGuardrails", () => {
     expect(() => checkGuardrails(config({ gasless: true }), usdcToBaseUnits("0.1"))).toThrow(
       /Gasless mode requires at least 0.5 USDC/,
     );
-    expect(() => checkGuardrails(config({ gasless: true }), usdcToBaseUnits("0.5"))).not.toThrow();
+  });
+
+  it("refuses an amount the fee stack would swallow", () => {
+    // ~1.84 USDC of fees across four legs. 2 USDC "works" and delivers crumbs,
+    // which reads as a bug to the user.
+    expect(() => checkGuardrails(config(), usdcToBaseUnits("2"))).toThrow(
+      /below the 5 USDC minimum/,
+    );
+    expect(() => checkGuardrails(config(), usdcToBaseUnits("5"))).not.toThrow();
+  });
+
+  it("spells out the fee arithmetic in the refusal", () => {
+    // The message has to teach, not just refuse — the floor is non-obvious.
+    expect(() => checkGuardrails(config(), usdcToBaseUnits("1"))).toThrow(
+      /gasless relay.*CCTP.*activation/s,
+    );
   });
 });

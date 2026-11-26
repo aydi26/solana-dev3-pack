@@ -10,12 +10,13 @@ risk; retiring one is worth more than a feature.
 
 Cheapest first. Each one unblocks real work.
 
-| #   | Spike                                                                    | Answers  | Cost           | Needs                       |
-| --- | ------------------------------------------------------------------------ | -------- | -------------- | --------------------------- |
-| 1   | [`01-magicblock-devnet-roundtrip.ts`](01-magicblock-devnet-roundtrip.ts) | **OQ-1** | ~5 devnet USDC | devnet SOL + USDC           |
-| 2   | [`02-cctp-fees-quote.ts`](02-cctp-fees-quote.ts)                         | **OQ-4** | free           | nothing                     |
-| 3   | [`03-verify-forwarder.ts`](03-verify-forwarder.ts)                       | **OQ-3** | free           | nothing                     |
-| 4   | [`04-solana-to-hypercore.ts`](04-solana-to-hypercore.ts)                 | **OQ-2** | ~2 USDC        | a preflight-green recipient |
+| #   | Spike                                                                    | Answers  | Cost           | Needs                             |
+| --- | ------------------------------------------------------------------------ | -------- | -------------- | --------------------------------- |
+| 1   | [`01-magicblock-devnet-roundtrip.ts`](01-magicblock-devnet-roundtrip.ts) | **OQ-1** | ~5 devnet USDC | devnet SOL + USDC                 |
+| 2   | [`02-cctp-fees-quote.ts`](02-cctp-fees-quote.ts)                         | **OQ-4** | free           | nothing                           |
+| 3   | [`03-verify-forwarder.ts`](03-verify-forwarder.ts)                       | **OQ-3** | free           | nothing                           |
+| 4   | [`04-solana-to-hypercore.ts`](04-solana-to-hypercore.ts)                 | **OQ-2** | ~2 USDC        | a preflight-green recipient       |
+| 5   | [`05-hypercore-usdsend.ts`](05-hypercore-usdsend.ts)                     | **OQ-5** | ~2 USDC        | an EVM key with HyperCore balance |
 
 Actually run **2 and 3 first** — they are free and take two minutes between them. Then
 1 and 4, which can go in parallel if there are two of you; they do not interact.
@@ -62,6 +63,17 @@ cp .env.example .env     # fill it in
 pnpm install
 pnpm cli doctor          # confirm connectivity before blaming a spike
 ```
+
+Spike 05 additionally needs an **EVM** key (secp256k1) whose HyperCore testnet account
+holds ~2 USDC, for the EIP-712 signature:
+
+```bash
+HYPERCORE_EVM_PRIVATE_KEY=0x...   # spike-only, not in .env.example
+```
+
+It is deliberately absent from `.env.example`: CI asserts that every variable there is
+read by `packages/config`, and this one is read only by a spike. If ADR-0007 is accepted
+it graduates into real config, and _then_ it belongs in both places.
 
 Devnet funds:
 

@@ -114,7 +114,15 @@ Things that have already cost us time or would have. Check this list before debu
 - **`hyperCoreDestinationDex` defaults to `0` = perps balance.** Spot is `4294967295`.
   Depositing to the wrong one is recoverable but confusing in a live demo.
 - **Wallet B needs a fee payer for the bridge transaction.** Solana lets a different
-  account pay, which is the whole trick — see ADR-0004.
+  account pay, which is the whole trick — see ADR-0004. Note the distinction: the sponsor
+  is the **fee payer on B's transaction**, it does not _send SOL to_ B. Sending SOL works
+  but costs an extra public transaction and leaves dust.
+- **The user's HyperCore destination is currently PUBLIC on Solana.** It is encoded in
+  `hookData` inside the burn transaction. The A↔B link is hidden; the destination is not.
+  Do not describe the destination as private. ADR-0007 would fix this — it is the only
+  open architectural decision, gated on OQ-5.
+- **Minimum transfer is 5 USDC** (`MIN_FLOW_AMOUNT`). The four-leg fee stack floors out
+  near 1.84 USDC, so smaller transfers "work" and deliver crumbs, which reads as a bug.
 
 ## Conventions
 
