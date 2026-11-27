@@ -113,7 +113,7 @@ const docsTree = [
               title: "What it checks",
               items: [
                 "userExists — whether the account is known to HyperCore at all. A refusal here is a hard stop.",
-                "isSanctioned — Hyperliquid's own screening. Also a hard stop. This is a self-custody privacy tool, not regulatory cover.",
+                "isSanctioned — Hyperliquid's own screening. Also a hard stop. This is a privacy tool, not regulatory cover.",
                 "userHasSentTx — an account that exists but has never transacted still owes Hyperliquid a one-time 1 USDC activation fee, so the fee breakdown adds it.",
               ],
             },
@@ -321,7 +321,7 @@ const docsTree = [
           items: [
             "Solana: find your deposit into the pool. It is public, and it is identifiable as a Lethe deposit. That is expected.",
             "Solana: find the withdrawal out of the pool. It goes to a wallet with no prior history and no funding transaction from you. There is no transfer between your wallet and that one, because that transfer happened inside the enclave.",
-            "Solana: open the burn transaction from that fresh wallet. mintRecipient and destinationCaller are both the forwarder contract on HyperEVM. Your HyperCore address is inside hookData and nowhere else — which also means it is public. We do not claim otherwise.",
+            "Solana: open the burn transaction from that fresh wallet. mintRecipient and destinationCaller are both the forwarder contract on HyperEVM. The HyperCore address inside hookData is the orchestrator's relay account, not yours — your own destination never reaches Solana at all.",
             "Solana: check the fee payer on the burn. It is the sponsor, not your wallet, and the sponsor is linked to every fresh wallet it has ever sponsored — which is the point. Being linked to all of them reveals nothing about which one is yours.",
             "Hyperliquid: the relay account was credited, then sent the balance to your account. The relay is shared, so a credit into it says nothing about who deposited.",
           ],
