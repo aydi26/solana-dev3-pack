@@ -7,17 +7,21 @@
  * our own orchestrator, which sends SOL and USDC out of a shared devnet
  * treasury.
  *
- * ```
- * POST {VITE_LETHE_ORCHESTRATOR_URL}/v1/faucet
- *   body  { "address": "<solana pubkey base58>" }
- *   200   { "sol": "0.1", "usdc": "25",
- *           "solSignature": "...", "usdcSignature": "...", "remaining": "475" }
- *   429   { "error": "rate_limited", "retryAfterSeconds": 3600 }
- *   503   { "error": "treasury_empty" }
- * ```
+ * The wire contract lives in `../lib/orchestrator.ts`; this file renders it.
  *
  * The treasury is a shared pot, so `remaining` is rendered next to the button.
- * People should be able to watch it drain and take only what they need.
+ * People should be able to watch it drain and take only what they need. The
+ * number comes from the response — including on a refusal, where it is often
+ * *not* zero, because the faucet also gives up when it runs out of SOL to pay
+ * fees with and hundreds of USDC can be sitting there unspendable.
+ *
+ * ## The SOL leg usually does not run, and that is not a failure
+ *
+ * Two of the three SOL outcomes deliver no SOL: the wallet already had enough,
+ * or devnet refused the airdrop (the public RPC always does). Both are fine —
+ * the USDC is what the claim is for — but silence would read as a bug, so
+ * `solNote` is shown and left on screen after the success state resets. It is
+ * the only place a user finds out which of the two happened.
  *
  * Transaction signatures are returned by the endpoint but deliberately not
  * logged — a signature is a permanent public handle on the wallet that received
@@ -27,7 +31,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, useAnimation } from "motion/react";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { formatRetryAfter, requestFaucet, type FaucetSuccess } from "../lib/orchestrator.js";
+import {
+  formatRetryAfter,
+  requestFaucet,
+  type FaucetEmptyReason,
+  type FaucetSuccess,
+} from "../lib/orchestrator.js";
 import "./FaucetButton.css";
 
 const DropletIcon = ({ size = 16 }: { size?: number }) => {
@@ -79,14 +88,57 @@ type Status =
   | { kind: "pending" }
   | { kind: "granted"; data: FaucetSuccess }
   | { kind: "rate_limited"; retryAfterSeconds: number }
-  | { kind: "treasury_empty" }
+  /** The pot ran out. `reason` says which balance, when the endpoint said. */
+  | { kind: "treasury_empty"; reason: FaucetEmptyReason | null }
+  /** No treasury key on this deployment — an operator problem, not a dry pot. */
+  | { kind: "treasury_unconfigured" }
+  /** Not a devnet build. The faucet does not exist here at all. */
+  | { kind: "faucet_disabled" }
+  /** The transfer was attempted and did not land. Retrying costs nothing. */
+  | { kind: "transfer_failed" }
+  | { kind: "invalid_address" }
   | { kind: "error"; message: string };
+
+/**
+ * The one line under the button, per state.
+ *
+ * Each 503 gets its own sentence because each needs a different reaction: top
+ * the pot up, fix the deployment, go somewhere else, or just press the button
+ * again. "Shared treasury is empty" for all four is wrong three times out of
+ * four and sends people to ask the wrong person.
+ */
+function noteFor(status: Status): string | null {
+  switch (status.kind) {
+    case "rate_limited":
+      return `Already funded. Try again in ${formatRetryAfter(status.retryAfterSeconds)}.`;
+    case "treasury_empty":
+      return status.reason === "sol"
+        ? "Shared treasury is out of SOL for fees — ask us to top it up."
+        : status.reason === "usdc"
+          ? "Shared treasury is out of USDC — ask us to top it up."
+          : "Shared treasury is empty — ask us to top it up.";
+    case "treasury_unconfigured":
+      return "Faucet has no treasury configured on this deployment.";
+    case "faucet_disabled":
+      return "Faucet is devnet-only and this deployment is not on devnet.";
+    case "transfer_failed":
+      return "The transfer did not land. Nothing was spent — try again.";
+    case "invalid_address":
+      return "The faucet did not accept this wallet address.";
+    case "error":
+      return status.message;
+    default:
+      return null;
+  }
+}
 
 export default function FaucetButton() {
   const { publicKey, connected } = useWallet();
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   /** Last known treasury balance, kept after the success state resets. */
   const [remaining, setRemaining] = useState<string | null>(null);
+  /** Why the SOL leg did not run. Outlives the success state on purpose. */
+  const [solNote, setSolNote] = useState<string | null>(null);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -100,12 +152,14 @@ export default function FaucetButton() {
     if (!publicKey) return;
     if (resetTimer.current) clearTimeout(resetTimer.current);
     setStatus({ kind: "pending" });
+    setSolNote(null);
 
     const result = await requestFaucet(publicKey.toBase58());
 
     switch (result.kind) {
       case "ok":
         setRemaining(result.data.remaining);
+        setSolNote(result.data.solNote ?? null);
         setStatus({ kind: "granted", data: result.data });
         resetTimer.current = setTimeout(() => setStatus({ kind: "idle" }), 3000);
         break;
@@ -113,8 +167,15 @@ export default function FaucetButton() {
         setStatus({ kind: "rate_limited", retryAfterSeconds: result.retryAfterSeconds });
         break;
       case "treasury_empty":
-        setRemaining("0");
-        setStatus({ kind: "treasury_empty" });
+        // Not necessarily zero: an out-of-SOL refusal leaves the USDC behind.
+        if (result.remaining !== null) setRemaining(result.remaining);
+        setStatus({ kind: "treasury_empty", reason: result.reason });
+        break;
+      case "treasury_unconfigured":
+      case "faucet_disabled":
+      case "transfer_failed":
+      case "invalid_address":
+        setStatus({ kind: result.kind });
         break;
       case "error":
         setStatus({ kind: "error", message: result.message });
@@ -126,6 +187,7 @@ export default function FaucetButton() {
 
   const loading = status.kind === "pending";
   const success = status.kind === "granted";
+  const warning = noteFor(status);
 
   return (
     <div className="faucet-group">
@@ -153,14 +215,8 @@ export default function FaucetButton() {
       </button>
 
       <span className="faucet-note">
-        {status.kind === "rate_limited" ? (
-          <span className="faucet-note-warn">
-            Already funded. Try again in {formatRetryAfter(status.retryAfterSeconds)}.
-          </span>
-        ) : status.kind === "treasury_empty" ? (
-          <span className="faucet-note-warn">Shared treasury is empty — ask us to top it up.</span>
-        ) : status.kind === "error" ? (
-          <span className="faucet-note-warn">{status.message}</span>
+        {warning !== null ? (
+          <span className="faucet-note-warn">{warning}</span>
         ) : remaining !== null ? (
           <>
             treasury <strong>{remaining}</strong> USDC
@@ -169,6 +225,12 @@ export default function FaucetButton() {
           "shared devnet pot"
         )}
       </span>
+
+      {solNote !== null && (
+        <span className="faucet-note faucet-note-sol" title={solNote}>
+          SOL: {solNote}
+        </span>
+      )}
     </div>
   );
 }

@@ -23,8 +23,10 @@ import {
   associatedTokenAddress,
   createAtaIdempotentInstruction,
   createFaucetHandler,
+  decideReservation,
   formatSol,
   parseFaucetAddress,
+  registerFaucetRoutes,
   transferCheckedInstruction,
   wholeUsdc,
   type FaucetDeps,
@@ -32,6 +34,7 @@ import {
   type FaucetResult,
   type FaucetSuccessBody,
 } from "./faucet.js";
+import { buildRouter, type ServerDeps } from "./server.js";
 
 const USDC_DEVNET_MINT = new PublicKey(USDC_MINT.devnet);
 
@@ -148,7 +151,67 @@ function expectSuccess(result: FaucetResult): FaucetSuccessBody {
   return result.body;
 }
 
+/**
+ * Enough of `ServerDeps` to build the router.
+ *
+ * `buildRouter` only closes over its dependencies — nothing is dereferenced
+ * until a request arrives, and this test never sends one through a route other
+ * than the faucet's. The cast is the honest way to say that.
+ */
+function routerDeps(): ServerDeps {
+  return {} as unknown as ServerDeps;
+}
+
 // ---------------------------------------------------------------------------
+
+describe("registerFaucetRoutes", () => {
+  it("adds POST /v1/faucet to the router the server builds", () => {
+    const router = buildRouter(routerDeps());
+    // The defect: the module exported no registrar, so the hook in server.ts
+    // warned and this route never existed. The button rendered a red 404.
+    expect(router.describeRoutes()).not.toContain("POST /v1/faucet");
+
+    registerFaucetRoutes(router, {
+      config: { network: "devnet", solanaRpcUrl: "http://127.0.0.1:8899" },
+    });
+
+    expect(router.describeRoutes()).toContain("POST /v1/faucet");
+  });
+
+  it("routes a POST through to a structured body rather than a 404", async () => {
+    const router = buildRouter(routerDeps());
+    registerFaucetRoutes(router, {
+      config: { network: "devnet", solanaRpcUrl: "http://127.0.0.1:8899" },
+    });
+
+    const matched = router.match("POST", "/v1/faucet");
+    expect(matched).not.toBeNull();
+
+    // A bad address is answered before the treasury, the store or the RPC is
+    // touched, so this asserts the wiring without depending on the environment.
+    const result = await matched?.route.handler({
+      params: {},
+      body: { address: "not a pubkey" },
+      url: new URL("http://localhost/v1/faucet"),
+    });
+    expect(result).toEqual({ status: 400, body: { error: "invalid_address" } });
+  });
+
+  it("still registers the route off devnet, so the UI gets faucet_disabled not a 404", async () => {
+    const router = buildRouter(routerDeps());
+    registerFaucetRoutes(router, {
+      config: { network: "mainnet", solanaRpcUrl: "http://127.0.0.1:8899" },
+    });
+
+    const matched = router.match("POST", "/v1/faucet");
+    const result = await matched?.route.handler({
+      params: {},
+      body: { address: RECIPIENT },
+      url: new URL("http://localhost/v1/faucet"),
+    });
+    expect(result).toEqual({ status: 503, body: { error: "faucet_disabled" } });
+  });
+});
 
 describe("parseFaucetAddress", () => {
   it("accepts a real base58 pubkey", () => {
@@ -347,6 +410,107 @@ describe("POST /v1/faucet — rate limiting", () => {
 
     expect((await h.claim()).status).toBe(200);
     expect((await h.claim(other)).status).toBe(200);
+  });
+});
+
+describe("decideReservation", () => {
+  const previous = { at: 2_000_000, count: 1, usdc: "25000000" };
+
+  it("grants a first claim and reports no previous record", () => {
+    expect(decideReservation(null, 3_600_000, 5_000_000)).toEqual({
+      granted: true,
+      previous: null,
+      at: 5_000_000,
+    });
+  });
+
+  it("grants once the window has passed and carries the previous record back", () => {
+    expect(decideReservation(previous, 3_600_000, 2_000_000 + 3_600_000)).toEqual({
+      granted: true,
+      previous,
+      at: 5_600_000,
+    });
+  });
+
+  it("refuses inside the window, rounding the wait up", () => {
+    expect(decideReservation(previous, 3_600_000, 2_000_500)).toEqual({
+      granted: false,
+      retryAfterSeconds: 3600,
+    });
+    expect(decideReservation(previous, 3_600_000, 5_599_999)).toEqual({
+      granted: false,
+      retryAfterSeconds: 1,
+    });
+  });
+
+  it("clamps a backwards clock instead of granting a free claim", () => {
+    // The old guard was `elapsed >= 0 && elapsed < cooldownMs`, so a negative
+    // elapsed fell straight through the rate limit. Clamped, it refuses.
+    expect(decideReservation(previous, 3_600_000, 1_000_000)).toEqual({
+      granted: false,
+      retryAfterSeconds: 3600,
+    });
+    expect(decideReservation(previous, 3_600_000, 0)).toEqual({
+      granted: false,
+      retryAfterSeconds: 3600,
+    });
+  });
+
+  it("grants everything when the cooldown is zero", () => {
+    expect(decideReservation(previous, 0, 2_000_000)).toMatchObject({ granted: true });
+  });
+});
+
+describe("POST /v1/faucet — the reservation", () => {
+  it("serves exactly one of eight concurrent claims for the same address", async () => {
+    const h = harness();
+
+    const results = await Promise.all(Array.from({ length: 8 }, () => h.claim()));
+
+    // Before `reserve`, all eight read "no claim yet" during the two RPC round
+    // trips that followed, all passed the cooldown, and all eight were served.
+    expect(results.filter((result) => result.status === 200)).toHaveLength(1);
+    expect(results.filter((result) => result.status === 429)).toHaveLength(7);
+    expect(h.rpc.sentTransactions).toHaveLength(1);
+    expect(await h.store.read(RECIPIENT)).toMatchObject({ count: 1 });
+  });
+
+  it("does not serialise claims from different addresses", async () => {
+    const h = harness();
+    const others = Array.from({ length: 4 }, () => Keypair.generate().publicKey.toBase58());
+
+    const results = await Promise.all(others.map((address) => h.claim(address)));
+
+    expect(results.map((result) => result.status)).toEqual([200, 200, 200, 200]);
+  });
+
+  it("refuses a second claim when the clock has moved backwards", async () => {
+    const h = harness();
+    expect((await h.claim()).status).toBe(200);
+
+    h.clock.now -= FAUCET.COOLDOWN_SECONDS * 2_000;
+    expect((await h.claim()).status).toBe(429);
+    expect(h.rpc.sentTransactions).toHaveLength(1);
+  });
+
+  it("hands the reservation back when the treasury refuses, so retrying is free", async () => {
+    const h = harness();
+    h.rpc.tokenBalances.set(h.treasuryAta.toBase58(), 0n);
+
+    expect(await h.claim()).toMatchObject({ status: 503, body: { error: "treasury_empty" } });
+    expect(await h.store.read(RECIPIENT)).toBeNull();
+
+    // Same clock: the refusal must not have burned the cooldown.
+    h.rpc.tokenBalances.set(h.treasuryAta.toBase58(), 500_000_000n);
+    expect((await h.claim()).status).toBe(200);
+  });
+
+  it("hands the reservation back when the treasury has no SOL", async () => {
+    const h = harness();
+    h.rpc.balances.set(h.treasury.publicKey.toBase58(), Number(CLAIM_SOL_COST_LAMPORTS - 1n));
+
+    expect(await h.claim()).toMatchObject({ status: 503, body: { reason: "sol" } });
+    expect(await h.store.read(RECIPIENT)).toBeNull();
   });
 });
 
@@ -626,6 +790,28 @@ describe("POST /v1/faucet — guards", () => {
     }
   });
 
+  it("never writes the claimant address to the log, abbreviated or whole", async () => {
+    const h = harness();
+    h.rpc.sendError = new Error("blockhash not found");
+    await h.claim();
+
+    h.rpc.sendError = null;
+    h.rpc.tokenBalances.set(h.treasuryAta.toBase58(), 0n);
+    await h.claim();
+
+    h.rpc.tokenBalances.set(h.treasuryAta.toBase58(), 500_000_000n);
+    await h.claim();
+
+    const written = h.logs.join("\n");
+    expect(written).not.toContain(RECIPIENT);
+    // The old four-and-four tag. `redact` does not strip base58, so a claimant
+    // tag plus a timestamp is a wallet-to-session mapping in the log file.
+    expect(written).not.toContain(`${RECIPIENT.slice(0, 4)}…`);
+    expect(written).not.toContain(`…${RECIPIENT.slice(-4)}`);
+    // The operator still gets the numbers they need.
+    expect(written).toContain("25 USDC");
+  });
+
   it("never serialises the treasury secret key", async () => {
     const h = harness();
     const result = await h.claim();
@@ -770,6 +956,51 @@ describe("JsonFaucetStore", () => {
       claimsServed: 12,
       usdcDispensed: 300_000_000n,
     });
+  });
+
+  it("grants exactly one of many concurrent reservations for one address", async () => {
+    const store = new JsonFaucetStore(path);
+
+    const outcomes = await Promise.all(
+      Array.from({ length: 8 }, () => store.reserve(RECIPIENT, 3_600_000, 1_700_000_000_000)),
+    );
+
+    expect(outcomes.filter((outcome) => outcome.granted)).toEqual([
+      { granted: true, previous: null, at: 1_700_000_000_000 },
+    ]);
+    expect(outcomes.filter((outcome) => !outcome.granted)).toHaveLength(7);
+    // And the winner's reservation is on disk, not merely in memory.
+    expect(await new JsonFaucetStore(path).read(RECIPIENT)).toEqual({
+      at: 1_700_000_000_000,
+      count: 1,
+      usdc: "0",
+    });
+  });
+
+  it("counts a reservation as a claim and keeps the running USDC total", async () => {
+    const store = new JsonFaucetStore(path);
+    await store.write(RECIPIENT, { at: 1_000, count: 2, usdc: "50000000" });
+
+    const outcome = await store.reserve(RECIPIENT, 3_600_000, 1_000 + 3_600_000);
+
+    expect(outcome).toEqual({
+      granted: true,
+      previous: { at: 1_000, count: 2, usdc: "50000000" },
+      at: 3_601_000,
+    });
+    expect(await store.read(RECIPIENT)).toEqual({ at: 3_601_000, count: 3, usdc: "50000000" });
+  });
+
+  it("persists nothing when a reservation is refused", async () => {
+    const store = new JsonFaucetStore(path);
+    const seeded = { at: 1_000, count: 1, usdc: "25000000" };
+    await store.write(RECIPIENT, seeded);
+
+    expect(await store.reserve(RECIPIENT, 3_600_000, 2_000)).toEqual({
+      granted: false,
+      retryAfterSeconds: 3599,
+    });
+    expect(await store.read(RECIPIENT)).toEqual(seeded);
   });
 
   it("aggregates stats over every address", async () => {

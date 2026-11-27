@@ -38,16 +38,28 @@
  * ADR-0009), never logged, and never named in an HTTP response — not even in an
  * error, where an address would be a gift to anyone looking for a wallet with a
  * balance and a known owner.
+ *
+ * ## What the log may say
+ *
+ * Everything here goes through `./log.js`, and **no log line names the
+ * claimant**. `redact` strips `0x` addresses and long hex blobs but a Solana
+ * base58 pubkey survives it, so the rule has to be kept by not writing the
+ * address in the first place — not even a four-and-four abbreviation of it. A
+ * claimant tag plus a timestamp is a mapping from a wallet to a session, which
+ * is the one thing this service exists not to record. Counts and balances are
+ * what an operator actually needs; those are logged in full.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
+  Connection,
   PublicKey,
   SystemProgram,
   Transaction,
   TransactionInstruction,
-  type Connection,
   type Keypair,
   type Signer,
 } from "@solana/web3.js";
@@ -66,6 +78,9 @@ import {
   type Network,
 } from "@lethe/config";
 import { expandPath, loadKeypair } from "@lethe/core";
+import type { OrchestratorConfig } from "./config.js";
+import { describe, logger } from "./log.js";
+import type { FaucetRegistrar, Router } from "./server.js";
 
 // ---------------------------------------------------------------------------
 // Wire contract
@@ -178,15 +193,76 @@ export interface FaucetStoreStats {
 }
 
 /**
+ * The outcome of `FaucetStore.reserve`.
+ *
+ * `granted` carries the record as it was *before* the reservation, because
+ * every failure path after this point has to put it back exactly — see the
+ * rollbacks in `handleFaucet`.
+ */
+export type FaucetReservation =
+  | { granted: true; previous: FaucetClaimRecord | null; at: number }
+  | { granted: false; retryAfterSeconds: number };
+
+/**
  * Durable claim storage.
  *
- * Three methods, because the rate limit needs exactly one fact per address and
+ * Four methods, because the rate limit needs exactly one fact per address and
  * anything richer is a schema to migrate. `write(address, null)` deletes.
+ *
+ * ## Why `reserve` exists and `read` + `write` is not enough
+ *
+ * The cooldown is a check followed by an action, and between them the handler
+ * awaits two RPC round trips. Read-then-write across an `await` is a TOCTOU
+ * race: N concurrent requests for one address all read the same "no claim yet",
+ * all pass the cooldown, and all get served. On a shared devnet treasury that
+ * is the difference between a faucet and a drain.
+ *
+ * So the compare and the write are one indivisible operation owned by the
+ * store, which is the only thing that can make them indivisible.
  */
 export interface FaucetStore {
   read(address: string): Promise<FaucetClaimRecord | null>;
+  /**
+   * Claim the cooldown slot for `address`, atomically.
+   *
+   * Compares `now` against the stored claim and, if the window has passed,
+   * writes the reservation before returning — so a second caller racing the
+   * first sees the reservation, not the state before it.
+   */
+  reserve(address: string, cooldownMs: number, now: number): Promise<FaucetReservation>;
   write(address: string, record: FaucetClaimRecord | null): Promise<void>;
   stats(): Promise<FaucetStoreStats>;
+}
+
+/**
+ * The cooldown decision, in one place, so both stores cannot disagree.
+ *
+ * `elapsed` is clamped at zero. An unclamped subtraction turns a clock that
+ * moved backwards — an NTP correction, a container resumed from a snapshot, a
+ * hand-edited claim file — into a *negative* elapsed time, and `negative <
+ * cooldownMs` is true, so the old `elapsed >= 0 &&` guard let that case fall
+ * through the rate limit and grant a free claim. Clamped, a backwards clock
+ * reads as "no time has passed", which refuses. Refusing on a broken clock is
+ * the safe direction: the user waits, the treasury does not drain.
+ */
+export function decideReservation(
+  previous: FaucetClaimRecord | null,
+  cooldownMs: number,
+  now: number,
+): FaucetReservation {
+  if (previous) {
+    const elapsed = Math.max(0, now - previous.at);
+    if (elapsed < cooldownMs) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((cooldownMs - elapsed) / 1000));
+      return { granted: false, retryAfterSeconds };
+    }
+  }
+  return { granted: true, previous, at: now };
+}
+
+/** The record a granted reservation writes: the claim is counted before it is served. */
+function reservedRecord(previous: FaucetClaimRecord | null, at: number): FaucetClaimRecord {
+  return { at, count: (previous?.count ?? 0) + 1, usdc: previous?.usdc ?? "0" };
 }
 
 export interface FaucetDeps {
@@ -217,7 +293,7 @@ export interface FaucetDeps {
   solFallback?: boolean;
   /** Injected for tests. Defaults to `Date.now`. */
   now?: () => number;
-  /** Injected for tests. Defaults to `console`. */
+  /** Injected for tests. Defaults to `logger.info` from `./log.js`. */
   log?: (message: string) => void;
 }
 
@@ -372,7 +448,7 @@ export const CLAIM_SOL_COST_LAMPORTS =
  * the response; it owns nothing else.
  */
 export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
-  const log = deps.log ?? ((message: string) => console.log(message));
+  const log = deps.log ?? ((message: string) => logger.info(message));
   const now = deps.now ?? (() => Date.now());
   const cooldownMs = (deps.cooldownSeconds ?? FAUCET.COOLDOWN_SECONDS) * 1000;
 
@@ -398,7 +474,6 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
       return { status: 400, body: { error: "invalid_address" } };
     }
     const address = recipient.toBase58();
-    const tag = `${address.slice(0, 4)}…${address.slice(-4)}`;
 
     let treasuryKeypair: Keypair;
     try {
@@ -409,20 +484,34 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
       return { status: 503, body: { error: "treasury_unconfigured" } };
     }
 
-    const previous = await deps.store.read(address);
-    if (previous) {
-      const elapsed = now() - previous.at;
-      if (elapsed >= 0 && elapsed < cooldownMs) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((cooldownMs - elapsed) / 1000));
-        return { status: 429, body: { error: "rate_limited", retryAfterSeconds } };
-      }
+    // Reserve first, read balances second. The reservation is the only thing
+    // standing between one address and N concurrent claims, and it has to be
+    // taken before the first `await` that follows the cooldown decision —
+    // otherwise the window between the check and the write is exactly as wide
+    // as two RPC round trips. Every refusal below therefore has to hand the
+    // reservation back, which is what `release` is for.
+    const reservation = await deps.store.reserve(address, cooldownMs, now());
+    if (!reservation.granted) {
+      return {
+        status: 429,
+        body: { error: "rate_limited", retryAfterSeconds: reservation.retryAfterSeconds },
+      };
     }
+    const { previous, at: reservedAt } = reservation;
+
+    /**
+     * Give the claim back. Restores the previous record *exactly* — wiping it
+     * would also wipe an older legitimate claim, and `null` is a real value
+     * here meaning "this address has never claimed".
+     */
+    const release = () => deps.store.write(address, previous);
 
     const treasuryAta = associatedTokenAddress(treasuryKeypair.publicKey, mint);
     const treasuryUsdc = await readTokenBalance(deps.rpc, treasuryAta, log);
     if (treasuryUsdc < FAUCET.USDC_AMOUNT) {
+      await release();
       log(
-        `[faucet] refused ${tag}: treasury holds ${baseUnitsToUsdc(treasuryUsdc)} USDC, ` +
+        `[faucet] refused a claim: treasury holds ${baseUnitsToUsdc(treasuryUsdc)} USDC, ` +
           `a claim needs ${baseUnitsToUsdc(FAUCET.USDC_AMOUNT)}. Top it up at https://faucet.circle.com.`,
       );
       return {
@@ -436,8 +525,9 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
     // and far more confusing when it surfaces as a failed transaction.
     const treasurySol = BigInt(await deps.rpc.getBalance(treasuryKeypair.publicKey));
     if (treasurySol < CLAIM_SOL_COST_LAMPORTS) {
+      await release();
       log(
-        `[faucet] refused ${tag}: treasury holds ${formatSol(treasurySol)} SOL, ` +
+        `[faucet] refused a claim: treasury holds ${formatSol(treasurySol)} SOL, ` +
           `a claim needs at least ${formatSol(CLAIM_SOL_COST_LAMPORTS)}. ` +
           `Top it up at https://faucet.solana.com.`,
       );
@@ -446,16 +536,6 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
         body: { error: "treasury_empty", remaining: wholeUsdc(treasuryUsdc), reason: "sol" },
       };
     }
-
-    // Persist before acting. Two requests for the same address racing each other
-    // must not both pass the cooldown check, and a crash mid-claim must not hand
-    // out a second one on restart.
-    const reservedAt = now();
-    await deps.store.write(address, {
-      at: reservedAt,
-      count: (previous?.count ?? 0) + 1,
-      usdc: previous?.usdc ?? "0",
-    });
 
     // Decided before the transaction is built, because a fallback top-up rides
     // along inside it rather than costing a second signature.
@@ -481,12 +561,11 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
       usdcSignature = transfer.signature;
       ataCreated = transfer.ataCreated;
     } catch (cause) {
-      // The user got nothing they asked for, so they keep their claim. Restore
-      // the previous record exactly — wiping it would also wipe an older
-      // legitimate claim. A successful airdrop above is not rolled back; it
-      // cost the treasury nothing and the next attempt will skip it.
-      await deps.store.write(address, previous);
-      log(`[faucet] USDC transfer failed for ${tag} — ${describe(cause)}`);
+      // The user got nothing they asked for, so they keep their claim. A
+      // successful airdrop above is not rolled back; it cost the treasury
+      // nothing and the next attempt will skip it.
+      await release();
+      log(`[faucet] a USDC transfer failed — ${describe(cause)}`);
       return {
         status: 503,
         body: { error: "transfer_failed", remaining: wholeUsdc(treasuryUsdc) },
@@ -505,7 +584,7 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
 
     const remaining = treasuryUsdc - FAUCET.USDC_AMOUNT;
     log(
-      `[faucet] served ${tag}: ${baseUnitsToUsdc(FAUCET.USDC_AMOUNT)} USDC` +
+      `[faucet] served a claim: ${baseUnitsToUsdc(FAUCET.USDC_AMOUNT)} USDC` +
         `${solLeg.signature ? ` + ${formatSol(solLeg.sent)} SOL` : " (no SOL)"}` +
         `${ataCreated ? " + new token account" : ""}. ${wholeUsdc(remaining)} USDC left.`,
     );
@@ -701,10 +780,6 @@ async function readTokenBalance(
   }
 }
 
-function describe(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
 // ---------------------------------------------------------------------------
 // Durable claim store
 // ---------------------------------------------------------------------------
@@ -717,11 +792,17 @@ interface StoreFile {
 /**
  * Claim store backed by a JSON file with atomic writes.
  *
- * Same approach as the flow store: write a temporary file, `rename` it over the
- * target. `rename` is atomic on POSIX and replaces the destination on Windows,
- * so a crash mid-write leaves the previous file intact rather than a truncated
- * one. Writes are serialised through a promise chain so two concurrent claims
- * cannot read-modify-write over each other.
+ * Same approach as the flow store: write a temporary file, **fsync it**, then
+ * `rename` it over the target. `rename` is atomic on POSIX and replaces the
+ * destination on Windows, so a crash mid-write leaves the previous file intact
+ * rather than a truncated one — and the `fsync` is the half people skip,
+ * without which `rename` can land before the data does and a power loss leaves
+ * a correctly-named empty file. An empty claim file reads as "nobody has ever
+ * claimed", which hands every address a second claim.
+ *
+ * Writes are serialised through a promise chain so two concurrent claims cannot
+ * read-modify-write over each other. `reserve` runs its compare *inside* that
+ * chain, which is what makes the cooldown race-free.
  *
  * SQLite would be better and is not needed. The requirement is *durable*, not
  * *scalable* — and a faucet whose entire state is one readable JSON file is a
@@ -737,17 +818,53 @@ export class JsonFaucetStore implements FaucetStore {
     return this.load().claims[address] ?? null;
   }
 
+  /**
+   * Compare-and-set the cooldown slot, inside the serialising chain.
+   *
+   * The whole read-decide-write runs as one link, so a concurrent `reserve` for
+   * the same address is queued behind the completed write rather than racing
+   * the read. A refusal still joins the queue — it just does not persist
+   * anything — because answering 429 before the winner's write has landed would
+   * reintroduce the race it exists to close.
+   */
+  async reserve(address: string, cooldownMs: number, now: number): Promise<FaucetReservation> {
+    return this.enqueue(async () => {
+      const file = this.load();
+      const decision = decideReservation(file.claims[address] ?? null, cooldownMs, now);
+      if (!decision.granted) return decision;
+
+      file.claims[address] = reservedRecord(decision.previous, decision.at);
+      await this.persist(file);
+      return decision;
+    });
+  }
+
   async write(address: string, record: FaucetClaimRecord | null): Promise<void> {
-    this.queue = this.queue.then(() => {
+    return this.enqueue(async () => {
       const file = this.load();
       if (record) {
         file.claims[address] = record;
       } else {
         delete file.claims[address];
       }
-      this.persist(file);
+      await this.persist(file);
     });
-    return this.queue;
+  }
+
+  /**
+   * Append one unit of work to the serialising chain and hand back its result.
+   *
+   * The chain itself is kept `void` and failure-free: a rejected write must not
+   * poison every later one, so the error goes to the caller and the queue
+   * continues.
+   */
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work, work);
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   async stats(): Promise<FaucetStoreStats> {
@@ -774,12 +891,33 @@ export class JsonFaucetStore implements FaucetStore {
     return this.cache;
   }
 
-  private persist(file: StoreFile): void {
+  /**
+   * Write to a temporary file, `fsync`, `rename`.
+   *
+   * The temporary name carries a UUID as well as the pid, so two processes
+   * pointed at the same store path cannot collide on it. `0o600` is kept: the
+   * file is a list of addresses and the amounts they received, which is nobody
+   * else's business on a shared host.
+   */
+  private async persist(file: StoreFile): Promise<void> {
     const resolved = expandPath(this.path);
-    mkdirSync(dirname(resolved), { recursive: true });
-    const temporary = `${resolved}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, resolved);
+    await mkdir(dirname(resolved), { recursive: true });
+
+    const temporary = `${resolved}.${process.pid}.${randomUUID()}.tmp`;
+    const handle = await open(temporary, "w", 0o600);
+    try {
+      await handle.writeFile(`${JSON.stringify(file, null, 2)}\n`, "utf-8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+
+    try {
+      await rename(temporary, resolved);
+    } catch (cause) {
+      await unlink(temporary).catch(() => undefined);
+      throw cause;
+    }
     this.cache = file;
   }
 }
@@ -790,6 +928,21 @@ export class MemoryFaucetStore implements FaucetStore {
 
   async read(address: string): Promise<FaucetClaimRecord | null> {
     return this.claims.get(address) ?? null;
+  }
+
+  /**
+   * Compare-and-set, trivially atomic.
+   *
+   * There is no `await` between the read and the write, so the whole body runs
+   * in one turn of the event loop and nothing can interleave with it. That is
+   * the property `JsonFaucetStore.reserve` has to work for, not a shortcut.
+   */
+  async reserve(address: string, cooldownMs: number, now: number): Promise<FaucetReservation> {
+    const decision = decideReservation(this.claims.get(address) ?? null, cooldownMs, now);
+    if (decision.granted) {
+      this.claims.set(address, reservedRecord(decision.previous, decision.at));
+    }
+    return decision;
   }
 
   async write(address: string, record: FaucetClaimRecord | null): Promise<void> {
@@ -857,7 +1010,7 @@ export interface DevnetFaucetOptions {
 export function createDevnetFaucet(options: DevnetFaucetOptions): FaucetHandler {
   const config = loadFaucetConfig(options.env);
   const network = options.network ?? "devnet";
-  const log = options.log ?? ((message: string) => console.log(message));
+  const log = options.log ?? ((message: string) => logger.info(message));
 
   if (network === "devnet" && !config.treasuryKeypairPath) {
     log(
@@ -888,3 +1041,66 @@ export function createDevnetFaucet(options: DevnetFaucetOptions): FaucetHandler 
     log,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Route registration
+// ---------------------------------------------------------------------------
+
+/**
+ * What the registrar needs out of the server's `ServerDeps`.
+ *
+ * Narrower than the real thing on purpose. The faucet has no business with the
+ * flow store, the engine or the enclave keys, and naming only the two fields it
+ * reads means a unit test can register the route with one object literal
+ * instead of five fakes. Parameter contravariance makes the narrow signature
+ * assignable to `FaucetRegistrar` all the same —
+ * `FaucetRegistrarIsSatisfiedByThisModule` below is the compile-time proof.
+ */
+export interface FaucetRouteDeps {
+  config: Pick<OrchestratorConfig, "network" | "solanaRpcUrl">;
+}
+
+/**
+ * Register `POST /v1/faucet` on the server's router.
+ *
+ * This is the name `server.ts` probes for. It is deliberately the only thing
+ * either file needs to know about the other: the server owns routing and JSON,
+ * this module owns everything that can move a token.
+ *
+ * The `Connection` is built here rather than passed in because the faucet is
+ * the only part of the orchestrator that talks to the base layer directly — the
+ * money path goes through MagicBlock — so there is no shared client to borrow.
+ * Constructing one is free and opens no socket.
+ *
+ * **A broken faucet must not stop the orchestrator.** A malformed
+ * `LETHE_FAUCET_*` variable throws out of `loadFaucetConfig`, and letting that
+ * propagate would take down `/v1/intent` — the actual product — over a devnet
+ * convenience. So the failure is logged loudly and the route is still
+ * registered, answering `503 treasury_unconfigured`, which is both true and
+ * the code an operator already knows how to fix.
+ */
+export function registerFaucetRoutes(router: Router, deps: FaucetRouteDeps): void {
+  const handle = buildFaucetHandler(deps);
+  router.post("/v1/faucet", async (ctx) => handle(ctx.body));
+}
+
+function buildFaucetHandler(deps: FaucetRouteDeps): FaucetHandler {
+  try {
+    return createDevnetFaucet({
+      rpc: new Connection(deps.config.solanaRpcUrl, "confirmed"),
+      network: deps.config.network,
+    });
+  } catch (cause) {
+    logger.warn(
+      `[faucet] POST /v1/faucet is registered but cannot serve: ${describe(cause)} ` +
+        "Fix the LETHE_FAUCET_* environment and restart; `pnpm faucet:status` diagnoses it.",
+    );
+    return async () => ({ status: 503, body: { error: "treasury_unconfigured" } });
+  }
+}
+
+/** Compile-time assertion: this module satisfies the hook `server.ts` looks for. */
+export type FaucetRegistrarIsSatisfiedByThisModule = AssertAssignable<
+  typeof registerFaucetRoutes,
+  FaucetRegistrar
+>;

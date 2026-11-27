@@ -86,3 +86,19 @@
 .faucet-note-warn {
   color: #FC007B;
 }
+
+/*
+ * Why the SOL leg did not run. The usual case, not an error — so it is dimmer
+ * than `.faucet-note-warn` and does not compete with the USDC result. The text
+ * is orchestrator prose and can run long (a 410 body, a URL), so it wraps,
+ * breaks mid-token rather than widening the column, and caps at four lines.
+ * The full string is in the `title` attribute.
+ */
+.faucet-note-sol {
+  color: #8a8a8e;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
