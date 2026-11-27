@@ -23,9 +23,22 @@ Rules:
 4. **Report partial results as partial.** A spike that half-worked gets ⏳, not ✅.
 5. **Update this file in the same PR as the spike.**
 
-Status as of **2026-11-26**: **six ❓, one ✅.**
+Status as of **2026-11-27**: **four ❓, two ⏳, one ✅.**
 
 OQ-4 is retired — see [Resolved](#resolved).
+
+**What the wiring work of 2026-11-27 changed, and what it did not.** The orchestrator now
+drives steps 4–7 for real: step 5 assembles and submits the burn, step 7 calls `usdSend`
+statically, and the pre-burn gate reads the Solana base layer instead of the rollup's
+private balance. None of that promotes a ❓ on its own — **code is not evidence**
+([CONTEXT.md](../CONTEXT.md) rule 6). What it changed is _which_ unknown blocks what:
+
+| Question | Moved to       | Because                                                                            |
+| -------- | -------------- | ---------------------------------------------------------------------------------- |
+| OQ-1     | ❓ (re-scoped) | Its auth sub-question left the money path entirely; the round trip itself did not. |
+| OQ-2     | ⏳             | A devnet `simulateTransaction` of the real instruction passed. No burn has landed. |
+| OQ-5     | ⏳             | The signature is server-confirmed. No transfer has been accepted.                  |
+| OQ-3     | ❓             | Worse than before: a live check was attempted on 2026-11-27 and **could not run**. |
 
 The list grew as the design got more faithful, which is the system working rather than
 failing: OQ-5 came from studying how this problem was solved before, OQ-6 from
@@ -36,6 +49,10 @@ that orchestrator in an enclave.
 Day-1 work, cheapest first: **OQ-3** and **OQ-7** are free and take minutes. **OQ-5** needs
 ~2 USDC. **OQ-1** and **OQ-2** need devnet funds and are the two that can reshape the plan.
 **OQ-6** is not a spike at all — it is a design decision, and it blocks any mainnet run.
+
+Every remaining item is now a **run**, not a feature. There is no unwritten function
+behind any of them; what is missing is a transaction on a ledger and the output pasted
+below it.
 
 ---
 
@@ -49,18 +66,41 @@ private cluster is mainnet-only in practice, or devnet USDC is not supported by 
 PER, the entire devnet development path collapses and we are forced onto mainnet for all
 testing.
 
-**Sub-questions, all unanswered:**
+**Re-scoped 2026-11-27.** The question is unchanged; what changed is that **one of its
+sub-questions left the money path.** The orchestrator used to verify step 3 by reading
+the rollup-side private balance, which needs the challenge → sign → login handshake, so
+the pipeline's only auth-gated call sat on the critical path of every transfer. That check
+is gone: `assertFreshWalletFunded` in
+[`apps/orchestrator/src/engine.ts`](../apps/orchestrator/src/engine.ts) reads
+`getTokenAccountBalance` on the **Solana base layer** instead — the same account the burn
+debits, derived with the same `associatedTokenAddress` the instruction builder uses.
+
+So be precise about what the login 422 blocks and what it does not:
+
+| Still blocked by the handshake                                             | Not blocked                                          |
+| -------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `getPrivateBalance` — the only way to **show a user their rollup balance** | Steps 1, 3 and 4 (`deposit`, `transfer`, `withdraw`) |
+| The anonymity-set number in [privacy model §3.4](02-privacy-model.md)      | The pre-burn gate, which is a Solana RPC call        |
+| A `rescue` command that needs to read a stranded private balance first     | Everything in steps 5–7                              |
+
+`packages/magicblock/src/client.ts` attaches an authorization header only when a bearer
+token exists, and `getPrivateBalance` is the single call that hard-requires one. **No
+money-moving call in the pipeline needs a token.** That is a structural claim about which
+calls carry a header — not evidence that steps 1–4 work.
+
+**Sub-questions. The first four still block the first end-to-end run:**
 
 - Does `cluster: "devnet-private"` accept devnet USDC
   (`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`)?
 - Where do transactions with `sendTo: "ephemeral"` actually go? The API returns the
   field but we have not confirmed the rollup RPC endpoint. **This blocks the submission
-  path in `apps/cli/src/commands/run.ts`.**
+  path in `apps/cli/src/commands/run.ts`**, and the orchestrator's own submit path makes
+  the same assumption in `apps/orchestrator/src/user-transactions.ts`.
 - Does `gasless: true` work on devnet, and is the 0.2 USDC relay fee charged in devnet
   USDC?
-- Does the challenge → sign → login handshake work, and what exactly do we sign — raw
-  bytes or a UTF-8 string?
 - What are the real SOL costs, versus the documented ~0.00454 SOL on devnet?
+- _(off the money path, see above)_ Does the challenge → sign → login handshake work, and
+  what exactly do we sign — raw bytes or a UTF-8 string?
 - **How many other participants are in the pool?** This is the anonymity-set number
   from [privacy model §3.4](02-privacy-model.md). Without it we cannot honestly
   describe how private the hop is.
@@ -70,11 +110,20 @@ testing.
 **Fallback if ❌.** Run everything on mainnet with small amounts. Expensive and slow to
 iterate; would reshape the whole plan. Know this early.
 
-**Result.** _Not yet run._
+**Result.** _Round trip not yet run._ One fragment of evidence, from the orchestrator
+work on 2026-11-27: `POST /v1/spl/login` answered **HTTP 422** against the live API. That
+is why the handshake was taken off the money path rather than debugged. It says nothing
+about whether the round trip works.
+
+**Nothing to decide here was downgraded.** The handshake question remains ❓ because
+nobody has made it succeed; it has simply stopped being able to stop a transfer.
 
 ---
 
-## OQ-2 · Can we build and land `depositForBurnWithHook` from Solana? ❓
+## OQ-2 · Can we build and land `depositForBurnWithHook` from Solana? ⏳
+
+**Partial as of 2026-11-27.** The _build_ half is answered by a network experiment. The
+_land_ half is not, and it is the half that moves money.
 
 **Question.** Can we construct a valid CCTP V2 `depositForBurnWithHook` instruction on
 Solana, with a `cctp-forward` hook, that actually credits a HyperCore account?
@@ -86,15 +135,53 @@ private transfer between two wallets.
 hook layout, and the parameters. `buildBridgePlan` implements all of the validated
 logic, and `hook-data.test.ts` asserts the byte layout against Circle's spec.
 
-**What we do not know.** Whether the assembled instruction works. Specifically:
+### Answered — devnet `simulateTransaction`, 2026-11-27
 
-- The exact PDA seeds for `remote_token_messenger` at destination domain 19.
-- Whether the IDL on chain matches what Circle's example repo expects.
-- Whether a **sponsor fee payer** can pay for a transaction whose burn authority is the
-  fresh wallet. (Standard on Solana, but untested in this instruction's account layout —
-  and it is non-negotiable for us, see [ADR-0004](adr/0004-fresh-recipient-wallet-strategy.md).)
-- Whether `maxFee` computed from the Iris quote is accepted in practice.
-- End-to-end latency: Circle claims 15–30 seconds for a fast transfer.
+`buildDepositForBurnWithHookInstruction` in `packages/cctp/src/bridge.ts` is implemented,
+and a read-only simulation of the real instruction (`sigVerify: false` — nothing signed,
+nothing burned) returned:
+
+```
+burn authority (owner) 75AjMdh7Gn1TLigfze541AVJGJ4TyqBEaRZk3pozfBza
+fee payer / sponsor    GxVQ1n7DXnb1iU94CvWuxZQFM56Cj5bk5UpWg7T3Xu2d  <- A DIFFERENT ACCOUNT
+amount / maxFee        2_000_000 / 216_309 base units
+err                    null
+units consumed         44232
+
+  Program CCTPV2vPZJS…invoke [1]
+  Program log: Instruction: DepositForBurnWithHook
+  Program Tokenkeg… invoke [2]                 <- the burn
+  Program CCTPV2Sm4Ad… invoke [2]
+  Program log: Instruction: SendMessage
+  Program 1111111111… invoke [3]               <- MessageSent allocation
+  Program CCTPV2vPZJS… invoke [2]              <- #[event_cpi] self-CPI
+  Program CCTPV2vPZJS… consumed 44232 of 200000 compute units
+  Program CCTPV2vPZJS… success
+```
+
+That settles four of the five sub-questions below: the 18-account layout is accepted,
+every PDA resolves (including `remote_token_messenger` at domain 19), the Borsh payload
+decodes, the Iris-quoted `maxFee` clears the on-chain `min_fee`, and — the one that
+matters most for [ADR-0004](adr/0004-fresh-recipient-wallet-strategy.md) — **a sponsor fee
+payer distinct from the burn authority is accepted by this account layout.**
+
+### Still unanswered — nothing has been burned
+
+- **No burn has been submitted.** `FlowEngine.submitBridge` assembles the transaction
+  (legacy message, sponsor as fee payer, signed by sponsor + fresh wallet +
+  `messageSentEventData`) and sends it. It is **wired, not live-verified**: every
+  assertion on it runs against an injected fake RPC.
+- Whether the real 18-account legacy message fits the transaction size limit in practice.
+- Whether the `cctp-forward` hook actually credits HyperCore, which is the question the
+  whole step exists to answer.
+- Whether the Iris attestation arrives, and the end-to-end latency: Circle claims 15–30
+  seconds for a fast transfer.
+- The testnet forwarder the message points at is **OQ-3**, which got worse rather than
+  better.
+
+**What would close it.** One landed burn on devnet: a signature, its compute usage, and
+the HyperCore balance before and after, pasted here. Fund a devnet sponsor keypair, set
+`LETHE_SPONSOR_KEYPAIR` / `LETHE_SPONSOR_KEYPAIR_PATH`, and run a real step 5.
 
 **Spike.** [`spikes/04-solana-to-hypercore.ts`](../spikes/README.md)
 
@@ -104,7 +191,8 @@ example. Costs an extra hop and an EVM wallet, and adds a visible intermediate s
 but it preserves the privacy property, because the hop happens before the bridge either
 way.
 
-**Result.** _Not yet run._
+**Result.** ⏳ Instruction simulated clean on devnet 2026-11-27, evidence above. **No burn
+landed.**
 
 ---
 
@@ -112,6 +200,29 @@ way.
 
 **Question.** Is `0x02e39ECb8368b41bF68FF99ff351aC9864e5E2a2` the `CctpForwarder` on
 HyperEVM **testnet**?
+
+**2026-11-27: an attempt was made and it failed to run.** Not refuted, not confirmed —
+unreachable. The check needs a HyperEVM testnet JSON-RPC, and
+`https://rpc.hyperliquid-testnet.xyz/evm` returned **HTTP 000** (no response at all: no
+status line, so this is a connection or DNS failure, not a 4xx from the node) from the
+machine that tried. So:
+
+> **The testnet HyperEVM side of this route is doc-sourced and has never been confirmed
+> against a live chain.** That covers the testnet `CctpForwarder` in
+> `packages/config/src/addresses.ts` (`@confidence testnet UNVERIFIED`) and the
+> `CoreDepositWallet` it calls, which we hold no constant for at all — we take Circle's
+> word that the forwarder reaches it. Reading a documentation page more carefully does not
+> change this, and the last attempt could not read the chain at all.
+
+Record it as what it is: an **open operational risk**, not a paperwork item. It is the
+cheapest unknown on this list and the only one whose failure mode is _unrecoverable loss_
+rather than a retry, and it is still open after an attempt. Treat the next attempt as
+blocking, and budget for the RPC itself being the problem:
+
+- try an alternative HyperEVM testnet RPC, or a block explorer's API;
+- if nothing answers, **do not run a testnet bridge at all** — a burn aimed at a
+  forwarder address nobody has verified is the single most expensive mistake available in
+  this repo.
 
 **Why it matters disproportionately.** A wrong forwarder address means
 `mintRecipient` and `destinationCaller` point somewhere that cannot handle the hook,
@@ -131,17 +242,23 @@ HyperEVM testnet explorer.
 
 **Do not run any testnet bridge until this is ✅.**
 
-**Result.** _Not yet run._
+**Result.** ❓ Attempted 2026-11-27, **could not reach**
+`rpc.hyperliquid-testnet.xyz/evm` (HTTP 000). The testnet HyperEVM addressing remains
+doc-sourced.
 
 ---
 
-## OQ-5 · Does `usdSend` work from our relay to the user's destination? ❓
+## OQ-5 · Does `usdSend` work from our relay to the user's destination? ⏳
+
+**Partial as of 2026-11-27.** The hard part — the hand-rolled EIP-712 digest — is
+confirmed by Hyperliquid's own server. The transfer itself has never been accepted.
 
 **Re-scoped 2026-11-26.** This question used to ask whether `usdSend` could reach an
 address that _does not exist_. That scenario was retired: under
 [ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md)'s premise the
-destination is the user's own trading account, so it exists. What remains is the plumbing
-for step 7, which is still unverified and still on the critical path.
+destination is the user's own trading account, so it exists. What remained was the plumbing
+for step 7 — which has since been written, and is still on the critical path because it
+has never moved money.
 
 **Question.** Can the orchestrator's relay account perform a `usdSend` to the user's
 existing HyperCore account, and what are the mechanics?
@@ -149,17 +266,54 @@ existing HyperCore account, and what are the mechanics?
 **Why it matters.** Step 7 of the pipeline. Without it the flow stops at the relay with
 the user's USDC in it — the worst possible place.
 
-**Sub-questions:**
+### Answered — the signature, server-confirmed
 
-- Does the EIP-712 payload below produce an accepted signature? (This is the fiddly part;
-  a malformed typed-data hash fails opaquely.)
-- What is the EIP-712 domain for **mainnet**? `chainId` 421614 and
-  `signatureChainId: "0x66eee"` are the testnet values, and `hyperliquidChain` switches
-  between `"Testnet"` and `"Mainnet"`. **Do not guess the mainnet pair.**
-- Is there a fee on `usdSend`? `preTransferCheck` returns a `fee` field — what is it in
-  practice, and does it come out of the transferred amount?
-- Is there a minimum transfer, or a rate limit we would hit while rotating a relay pool?
+`packages/hyperliquid/src/usdsend.ts` exists (706 lines, exported as `usdSend`, with
+`usdsend.test.ts` beside it) and the orchestrator calls it at step 7 through a **static
+import**, with two exported type assertions pinning our request shape to the real
+`UsdSendOptions`. The digest is pinned three ways offline — against Hyperliquid's
+published `test_sign_usd_transfer_action` vector from their Python SDK (same key, same
+`r`, `s`, `v`), by recovering the signer's address from our own digest, and against the
+published `EIP712Domain` type hash.
+
+And it is confirmed by the other side. A `usdSend` signed with a random unfunded key,
+posted to testnet, came back:
+
+```
+{"status":"err","response":"Must deposit before performing actions.
+                            User: 0xc32ced09f5a5eadffa849637dd592c5235f80a67"}
+```
+
+That address is the one we derived from the key **locally**. Hyperliquid recovered our
+signer from our digest, so the domain, the type hash, the struct hash, the `0x1901`
+prefix, the 27/28 convention and the zero-padded `r`/`s` are all agreed on by the server.
+An unfunded key can only ever be refused, so this probe is free and worth repeating
+whenever the encoding is touched.
+
+**What this does not establish:** nothing about a transfer that is _accepted_. A refusal
+proves the signature parsed; it does not prove a credited destination, a fee, or a
+latency.
+
+### Still unanswered
+
+- Is there a fee on `usdSend` in practice, and does it come out of the transferred
+  amount? `preTransferCheck` returns a `fee` field; nobody has compared it to a real
+  before/after balance.
 - How quickly does the destination's `clearinghouseState` reflect the credit?
+- Is there a minimum transfer, or a rate limit we would hit while rotating a relay pool?
+- The **mainnet** EIP-712 domain. `chainId` 421614 and `signatureChainId: "0x66eee"` are
+  the **testnet** values, and `hyperliquidChain` switches between `"Testnet"` and
+  `"Mainnet"`. **Do not guess the mainnet pair.** `usdSend` refuses mainnet by design
+  until a run is recorded here, so this stays unknown on purpose rather than by accident.
+
+**What would close it.** Run `spikes/05-hypercore-usdsend.ts` with a funded testnet relay
+and paste the `/exchange` response plus the timed credit. Do it **before** the first live
+FORWARD: the orchestrator now calls `usdSend` for real, so otherwise the first real
+invocation happens with a user's money sitting in the relay.
+
+The original sub-question — _does the EIP-712 payload produce an accepted signature?_ — is
+the one that is answered. It was also the one most likely to cost a day, because a wrong
+digest fails opaquely.
 
 **Experiment.** Pure Hyperliquid, no Solana:
 
@@ -175,9 +329,12 @@ and ~2 USDC on HyperCore. Run it day 1.
 `hookData`. One-line change, no relay, no EVM signer, no second service. The cost is a
 specific, nameable leak — an observer learns that account X was funded through the pool
 and for how much — not the whole privacy property. See ADR-0008, "the relay pool, and the
-irony of it".
+irony of it". Note that this is now a code change rather than a code omission: step 5
+currently passes `record.relay` as `hyperCoreRecipient`, and the fallback is to pass
+`record.destination` instead.
 
-**Result.** _Not yet run._
+**Result.** ⏳ `usdSend` implemented and its signature server-confirmed (evidence above).
+**No transfer accepted; no fee or latency measured.**
 
 ---
 
@@ -210,10 +367,15 @@ not redeploy while flows are in flight.**
 
 **Candidate answers, cheapest first:**
 
-1. **Durable state + resume.** The orchestrator persists every flow (amount, destination,
-   step reached, flow id) before acting, and resumes on restart. Thanks to per-flow
-   derivation this no longer has to persist a key — which is what makes it cheap _and_
-   safe. Solves the crash case, not the lost-measurement case. Should exist regardless.
+1. **Durable state + resume.** ✅ **Implemented 2026-11-27** — and it is the only part of
+   OQ-6 that is. `apps/orchestrator/src/store.ts` writes a flow record (amount,
+   destination, relay, step reached, signatures) before each step, `FlowEngine.resumeAll`
+   re-drives everything left `running` at boot, and `claimStep` makes a second process
+   unable to repeat a step that already succeeded. A step that was started and never
+   recorded an outcome comes back `in-doubt` and **halts the flow for a human** rather
+   than retrying, because the alternative is burning the same USDC twice. Per-flow
+   derivation means no key is persisted. _Wired, not live-verified_ against a real crash
+   mid-burn. Solves the crash case, not the lost-measurement case.
 2. **Escrow the fresh keypair with the user.** Return the encrypted fresh secret key to
    the user at step 2 so they can always recover unilaterally. Removes the custody risk
    entirely — but hands the user a key the orchestrator also holds, which weakens the
@@ -224,14 +386,16 @@ not redeploy while flows are in flight.**
    acceptable as an explicit, user-acknowledged failure mode.
 4. **Port the vault to Anchor.** The faithful answer. Post-hackathon.
 
-(1) is mandatory. (2) versus (3) is a genuine design decision with a privacy trade-off,
-and it should be made deliberately rather than by default.
+(1) was mandatory and is now in place. **(2) versus (3) is the live question**, and it is
+a genuine design decision with a privacy trade-off that should be made deliberately
+rather than by default.
 
 **Not a spike — a design decision.** It needs no network experiment, only a choice and an
 implementation. Settle it before the first mainnet run, which per
 [the roadmap](07-roadmap.md) is day 3.
 
-**Result.** _Open._
+**Result.** _Open — narrowed._ Candidate (1) implemented; the redeploy and
+orchestrator-gone-for-good cases have no answer, so this still blocks mainnet.
 
 ---
 

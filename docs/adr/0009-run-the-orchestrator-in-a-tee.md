@@ -181,6 +181,14 @@ are part of the enclave's identity — changing one changes the key it produces.
 
 ## Sequencing — additive, not a rewrite
 
+> **Progress note, 2026-11-27.** Step 1 below has landed: the orchestrator exists, drives
+> steps 2 and 4–7, and loads every key through one interface
+> (`apps/orchestrator/src/keys.ts`), so requirement 2 holds. Steps 2–4 have **not**
+> happened — nothing has been deployed to a CVM, `isHardwareBacked` is false everywhere
+> it runs today, and the engine refuses a mainnet burn unless
+> `keys.provenance.freshWallet === "tee-derived"`. The paragraph below describes the
+> situation at the time of the decision and is kept as written.
+
 The orchestrator does not exist yet, which is the advantage. Build it TEE-ready and the
 migration is nearly free.
 

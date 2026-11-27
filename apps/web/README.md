@@ -22,7 +22,7 @@ is to show, side by side, what an observer sees versus what actually happened.
 | --------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
 | Framework | **Vite 5 + React 18**                                      | See below                                                             |
 | Routing   | `react-router-dom`                                         | Three routes, no server rendering needed                              |
-| Wallet    | `@solana/wallet-adapter-react` + Phantom/Solflare adapters | Phantom and Solflare out of the box                                   |
+| Wallet    | `@solana/wallet-adapter-react` + Phantom, Solflare, Mobile | Phantom and Solflare extensions, plus Mobile Wallet Adapter           |
 | Styling   | Plain CSS, ported design system                            | The visual identity came as hand-written CSS; Tailwind would fight it |
 | State     | React state only                                           | No store needed                                                       |
 | Animation | `motion`, `gsap`, `ogl`                                    | Came with the ported components                                       |
@@ -79,15 +79,15 @@ Hosting is still any static host. `pnpm --filter @lethe/web build` produces
 
 ## What is built
 
-| Build step                    | State  | Notes                                                                          |
-| ----------------------------- | ------ | ------------------------------------------------------------------------------ |
-| 1. Preflight input            | done   | Checks on blur, renders the verdict inline, refuses visibly                    |
-| 2. Fee breakdown              | done   | Live `quoteFees`, five lines, net amount as the headline                       |
-| 3. Observer-vs-reality view   | done   | Always on screen; a labelled dry run until a real flow takes it over           |
-| 4. Wallet connect + faucet    | done   | Phantom/Solflare, faucet posts to the orchestrator                             |
-| 5. Team, resources, nav       | done   | Ported design, Lethe content                                                   |
-| 6. Steps 1–3 from the browser | done   | One `signAllTransactions` popup, submitted through the orchestrator            |
-| Execution of steps 4–7        | **no** | The engine stops at the private-balance read (OQ-1), and step 5 cannot submit. |
+| Build step                    | State | Notes                                                                      |
+| ----------------------------- | ----- | -------------------------------------------------------------------------- |
+| 1. Preflight input            | done  | Checks on blur, renders the verdict inline, refuses visibly                |
+| 2. Fee breakdown              | done  | Live `quoteFees`, five lines, net amount as the headline                   |
+| 3. Observer-vs-reality view   | done  | Always on screen; a labelled dry run until a real flow takes it over       |
+| 4. Wallet connect + faucet    | done  | Phantom/Solflare, faucet posts to the orchestrator                         |
+| 5. Team, resources, nav       | done  | Ported design, Lethe content                                               |
+| 6. Steps 1–3 from the browser | done  | One `signAllTransactions` popup, submitted through the orchestrator        |
+| Execution of steps 4–7        | done  | Driven by the orchestrator's engine; **no flow has run on a live network** |
 
 The burn plan is built with `buildBridgePlan` — the same function the CLI uses —
 so the UI inherits every invariant: preflight proof required, EVM address
@@ -112,13 +112,23 @@ third-party base URL out of the JavaScript visitors download.
 
 Steps 4–7 are polled from `GET /v1/flows/:flowId` every 2.5 s and drive the
 same timeline the dry run drives — `stepStatuses` in `lib/pipeline.ts` maps one
-flow record onto a status per row. Today that walk does not reach the end: the
-engine's private-balance read after step 3 is blocked on the MagicBlock login
-handshake (**OQ-1**, a live 422), and `engine.submitBridge` cannot submit the
-burn. The flow is marked failed, and the UI renders the engine's own message —
-which says the USDC is in the fresh wallet, safe, and reachable only by the
-orchestrator. The banner at the top of the widget says so **before** anyone
-signs.
+flow record onto a status per row.
+
+**Whether that walk reaches the end is now an open question rather than a known
+stop.** The two blockers this file used to name are gone: the engine's pre-burn
+check reads the Solana base layer instead of the rollup's private balance, so
+the MagicBlock login 422 (**OQ-1**) is off the path, and `submitBridge` is
+implemented. What remains is that **nothing has ever run**: steps 1–4 have never
+executed on `devnet-private` (OQ-1), no burn has landed (OQ-2) and no `usdSend`
+has been accepted (OQ-5). So the UI must keep rendering failure well, because
+the first real run is also the first test.
+
+When a step does fail, the UI renders the engine's own message — which names
+where the USDC is and who can reach it — and offers a retry **only** when
+nothing was submitted (`nothingWasSubmitted`), because a retry is a new intent
+and a new intent after a submitted deposit is a second deposit. The banner at the
+top of the widget says the pipeline is unproven **before** anyone signs; keep it
+honest as the open questions close.
 
 ## Layout
 
@@ -208,9 +218,13 @@ standing on its own without a qualifier.
 
 `ObserverView` ships the caveats on the same screen as the diff, under "What
 this does not hide". A diff without them overclaims, and the caveats include the
-uncomfortable ones: the destination is public inside the CCTP hook, a live demo
-is the worst case for timing correlation, and the orchestrator is told the
-destination in the clear.
+uncomfortable ones: the deposit into the pool is public and identifiable, amounts
+are public at both ends, a live demo is the worst case for timing correlation,
+and the orchestrator is told the destination in the clear. The CCTP hook now
+names the relay rather than the user — `DIFF_CAVEATS` says so, and says that
+this keeps the edge off Solana and **not** off Hyperliquid's books. Keep that
+wording: no burn has landed yet, so the strong form of the claim is still
+forbidden by [privacy model §7](../../docs/02-privacy-model.md).
 
 ## Reuse, do not reimplement
 
@@ -233,18 +247,24 @@ against, agreed with the orchestrator author:
 POST {VITE_LETHE_ORCHESTRATOR_URL}/v1/faucet
   body   { "address": "<solana pubkey base58>" }
 
-  200    { "sol": "0.1", "usdc": "25",
-           "solSignature": "...", "usdcSignature": "...", "remaining": "475" }
+  200    { "sol": "0.1", "usdc": "10",
+           "solSignature": null, "usdcSignature": "...", "remaining": "490",
+           "ataCreated": true, "solNote": "skipped: already holds 1.4 SOL" }
   429    { "error": "rate_limited", "retryAfterSeconds": 3600 }
   503    { "error": "treasury_empty" }
 ```
 
-All amounts are decimal strings. `remaining` is the USDC left in the shared
-treasury and is rendered next to the button, so people can watch it drain and
-take only what they need. 429 renders "Already funded, try again in N"; 503
-renders "Shared treasury is empty". A network failure renders "Could not reach
-the orchestrator". The client never throws — `src/lib/orchestrator.ts` returns a
-discriminated union and the button renders a state.
+All amounts are decimal strings. **A claim is 10 USDC, not 25** — halved so a
+500 USDC pot is 50 claims rather than 20 — and `solSignature` is `null` whenever
+the SOL leg was skipped, which is the default path. `remaining` is the USDC left
+in the shared treasury and is rendered next to the button, so people can watch it
+drain and take only what they need. 429 renders "Already funded, try again in N";
+503 renders "Shared treasury is empty". A network failure renders "Could not
+reach the orchestrator". The client never throws — `src/lib/orchestrator.ts`
+returns a discriminated union and the button renders a state.
+
+The full contract, including the three distinct 503s and why each exists, is in
+[`apps/orchestrator/README.md`](../orchestrator/README.md).
 
 ## Environment
 
@@ -255,7 +275,7 @@ therefore public; never put a key or a token in it.
 | ----------------------------- | ------------------------------- | ---------------------------------- |
 | `VITE_LETHE_NETWORK`          | `devnet`                        | Devnet only; mainnet falls back    |
 | `VITE_LETHE_PRIVATE_CLUSTER`  | `true`                          | `false` runs on the public cluster |
-| `VITE_LETHE_ORCHESTRATOR_URL` | `http://localhost:8787`         | Faucet, and later INTENT           |
+| `VITE_LETHE_ORCHESTRATOR_URL` | `http://localhost:8787`         | Faucet, intent, flows, status poll |
 | `VITE_SOLANA_RPC_URL`         | `https://api.devnet.solana.com` | Wallet adapter connection          |
 | `VITE_LETHE_MAX_AMOUNT_USDC`  | `10`                            | Ceiling on a single transfer       |
 
@@ -284,5 +304,6 @@ therefore public; never put a key or a token in it.
 - Live anonymity-set size for the shared pool — the honest version of "how
   private is this?", and only once §3.4 of the privacy model is measured.
 - Coarse denominations as the default input, to blunt amount correlation.
-- Mobile layout is already a responsive single column; the Solana Mobile track
-  would want a Mobile Wallet Adapter path on top of it.
+- Mobile layout is a responsive single column and Mobile Wallet Adapter is
+  registered, so the Solana Mobile track mostly needs someone to **open it on a
+  phone** — which nobody has done.

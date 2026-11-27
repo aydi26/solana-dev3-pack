@@ -2,10 +2,10 @@
 
 Two deployables, with very different risk profiles.
 
-|                     | What                      | Where                   | State                                                                                    |
-| ------------------- | ------------------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
-| `apps/web`          | Static Vite bundle        | Vercel                  | **Ready** — `vercel.json` is committed                                                   |
-| `apps/orchestrator` | Node service holding keys | Phala Cloud (Intel TDX) | **Blocked** — see [the packaging blocker](#the-orchestrator-cannot-be-containerised-yet) |
+|                     | What                      | Where                   | State                                                                    |
+| ------------------- | ------------------------- | ----------------------- | ------------------------------------------------------------------------ |
+| `apps/web`          | Static Vite bundle        | Vercel                  | **Ready** — `vercel.json` is committed                                   |
+| `apps/orchestrator` | Node service holding keys | Phala Cloud (Intel TDX) | **Buildable, never deployed** — the image boots in CI; no CVM has run it |
 
 ---
 
@@ -94,64 +94,48 @@ If a key appears there, rotate it.
 - [ ] A sub-route tested on the deployed URL — load `/team`, then **hard-refresh it**
 - [ ] The orchestrator URL points at something that is actually running, or the faucet
       button shows a network error to every visitor
-- [ ] Opened on a phone. The money widget has no mobile breakpoint yet; know what it
-      looks like before a judge does.
+- [ ] Opened on a phone. The widget has a mobile breakpoint since #12 and is usable at
+      390×844, but **nobody has opened this app in a real browser on any device** — know
+      what it looks like before a judge does.
 
 ---
 
-## The orchestrator cannot be containerised yet
+## The packaging blocker is fixed — what it was, so it is not reintroduced
 
-`node apps/orchestrator/dist/index.js` does not start, so the `Dockerfile` `CMD`,
-`pnpm --filter @lethe/orchestrator start`, and any Phala deploy all fail at the first
-import.
+**Resolved in #9.** `node apps/orchestrator/dist/index.js` now starts, and CI boots the
+built artifact on every push. This section stays because the failure was invisible to
+`pnpm verify` and the shape of the fix is easy to undo by hand.
 
-**Cause.** All five workspace packages declare their entry point as TypeScript source:
+**What it was.** All five workspace packages declared their entry point as TypeScript
+source (`"exports": { ".": "./src/index.ts" }`), so a compiled `dist/index.js` resolved
+`@lethe/config` to a `.ts` file and Node refused it —
+`ERR_MODULE_NOT_FOUND` locally, `ERR_UNKNOWN_FILE_EXTENSION ".ts"` on the
+`node:20-alpine` the Dockerfile pins. It survived six merges because `pnpm verify`
+typechecks, lints and tests but never _executes_ a built artifact, and because `tsx`
+resolves TypeScript happily, so the service worked all day in development.
 
-```json
-"main":    "./src/index.ts",
-"exports": { ".": "./src/index.ts" }
-```
+**What the fix is**, in three parts, none individually sufficient — all three are in the
+tree now:
 
-So a compiled `dist/index.js` resolves `@lethe/config` to a `.ts` file. Node cannot load
-it:
+1. **Dual entry points** in all five `packages/*/package.json`: `import`/`default` on
+   `./dist/`, with `development` and `browser` conditions keeping `./src/index.ts` for
+   tsx, vitest and vite. Changing one of these back to source-only re-breaks the image
+   without breaking a single test.
+2. **`apps/orchestrator/Dockerfile` copies each `dist/` from the builder stage**, not
+   `packages/` from the build context — `dist/` is gitignored, so a clean clone would
+   otherwise bake sources only.
+3. **A root `.dockerignore`.** Without one, `COPY` overlays the install layer with the
+   host's `node_modules`, every entry of which is a symlink to an absolute host path, and
+   bakes whatever stray `dist/` is on the developer's disk — which also voids the build
+   determinism the enclave measurement depends on.
 
-```
-$ node apps/orchestrator/dist/index.js
-Error [ERR_MODULE_NOT_FOUND]: Cannot find module
-  '.../packages/config/src/addresses.js'
-  imported from '.../packages/config/src/index.ts'
-```
-
-On the `node:20-alpine` the Dockerfile pins it fails one step earlier, with
-`ERR_UNKNOWN_FILE_EXTENSION ".ts"` — Node 20 has no type stripping at all.
-
-**Why it survived six merges.** `pnpm verify` typechecks, lints and tests. It never
-_executes_ a built artifact, and CI never ran at all. Meanwhile `tsx` resolves TypeScript
-happily, so the service works all day in development:
-
-```bash
-npx tsx apps/orchestrator/src/index.ts   # binds :8787, healthy
-```
-
-**The fix**, in three parts, none individually sufficient:
-
-1. Dual entry points in all five `packages/*/package.json` — `import`/`types` on
-   `./dist/`, a `development` condition keeping `./src/index.ts` for tsx, vitest and vite.
-2. `apps/orchestrator/Dockerfile` must `COPY --from=builder /app/packages ./packages`. It
-   currently copies `packages/` from the **build context**, and `dist/` is gitignored, so
-   a clean clone bakes sources only.
-3. A `.dockerignore`. Without one, `COPY` overlays the install layer with the host's
-   `node_modules` — every entry of which is a symlink to an absolute host path — and
-   bakes whatever stray `dist/` happens to be on the developer's disk. That also voids
-   the build determinism the Dockerfile's own header requires for the enclave
-   measurement.
-
-**Until then, run it with `tsx`.** `docker compose -f apps/orchestrator/docker-compose.yml up`
-is the documented development path and uses the dstack simulator.
+**Still unproven:** nobody has deployed the image to Phala. "The built artifact boots in
+CI" is not "the CVM runs it", and the measurement-reproducibility requirement in
+[ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) has never been exercised.
 
 ---
 
-## Phala Cloud, when the container builds
+## Phala Cloud
 
 Per [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md):
 

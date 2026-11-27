@@ -1,9 +1,12 @@
 # @lethe/orchestrator
 
-**Steps 2 and 4–7 of the pipeline.** The component that makes this a product rather than
-a sequence of manual transactions.
+**Steps 2 and 4–7 of the pipeline**, and the builder of steps 1 and 3 for the browser.
+The component that makes this a product rather than a sequence of manual transactions.
 
-**Not built yet.** This README is the spec. Day 1–2 work, and it is on the critical path.
+**Built and wired; never run against a live network.** Every endpoint below exists, the
+engine drives steps 4–7 end to end, and no flow has moved USDC. Where this file says a
+step works, read "wired, not live-verified" — the evidence that is missing, and what would
+supply it, is in [`docs/03-open-questions.md`](../../docs/03-open-questions.md).
 
 ## What it is
 
@@ -32,7 +35,13 @@ This is that component.
                                               └──────────────────────────────┘
 ```
 
-The user signs twice. Everything else happens here.
+The user signs two transactions in **one** wallet approval — this service builds both of
+them, see `POST /v1/flows/:flowId/transactions` below. Everything else happens here.
+
+They stay two transactions on chain, and steps 4 and 5 stay two more. That is four, it is
+the floor, and
+[ADR-0010](../../docs/adr/0010-four-on-chain-transactions-is-the-floor.md) records why
+each merge is refused.
 
 ## Why it holds custody, and why that is uncomfortable
 
@@ -67,6 +76,15 @@ secret. See **OQ-7**.
 ## API
 
 Five pipeline endpoints plus a devnet-only faucet. Keep it this small.
+
+| Endpoint                              | Step          | Implementation                                         |
+| ------------------------------------- | ------------- | ------------------------------------------------------ |
+| `POST /v1/intent`                     | 2             | [`src/intent.ts`](src/intent.ts)                       |
+| `POST /v1/flows/:flowId/transactions` | builds 1 + 3  | [`src/user-transactions.ts`](src/user-transactions.ts) |
+| `POST /v1/flows/:flowId/submit`       | submits 1 + 3 | same                                                   |
+| `POST /v1/flows/:flowId/start`        | 4–7           | [`src/engine.ts`](src/engine.ts)                       |
+| `GET /v1/flows/:flowId`               | status        | [`src/store.ts`](src/store.ts)                         |
+| `POST /v1/faucet`                     | —             | [`src/faucet.ts`](src/faucet.ts)                       |
 
 ### `POST /v1/intent` — step 2
 
@@ -171,7 +189,7 @@ errand: a new wallet needs devnet SOL for fees and devnet USDC to move, and this
 endpoint is both, from one button.
 
 Implementation: [`src/faucet.ts`](src/faucet.ts). Tests:
-[`src/faucet.test.ts`](src/faucet.test.ts) — 51 of them, all offline.
+[`src/faucet.test.ts`](src/faucet.test.ts) — 68 of them, all offline.
 
 ```jsonc
 // request
@@ -671,10 +689,13 @@ UI's `remaining` counts down to `0` in front of the user.
 
 ## Non-negotiable requirements
 
-1. **Persist before you act.** Write the flow record — fresh keypair, amount,
-   destination, step reached — to durable storage _before_ each step, and resume on
-   restart. This is OQ-6 candidate (1) and it is mandatory, not optional. A crash between
-   steps 3 and 7 must be recoverable.
+1. **Persist before you act.** Write the flow record — amount, destination, relay, step
+   reached, signatures — to durable storage _before_ each step, and resume on restart.
+   This is OQ-6 candidate (1) and it is mandatory, not optional. A crash between steps 3
+   and 7 must be recoverable. _Implemented in [`src/store.ts`](src/store.ts) +
+   `FlowEngine.resumeAll`; never tested against a real crash mid-burn._ Note what is
+   **not** persisted: the fresh keypair, because it is re-derived from `(measurement,
+flowId)`.
 
 2. **Never log the mapping.** `(depositor, destination)` together in a log line defeats
    the product. Log `flowId` and the step; nothing that pairs an origin with a
@@ -697,7 +718,12 @@ UI's `remaining` counts down to `0` in front of the user.
    it is automatic rather than enforced.
 
 7. **Idempotent step execution.** `start` called twice must not bridge twice. Key every
-   external action on `flowId` + step.
+   external action on `flowId` + step. _Two independent guards implemented: an in-memory
+   driver map, so a second HTTP call joins the running flow; and the store's `claimStep`,
+   so even a second process cannot re-run a succeeded step._ The same rule governs the
+   client side of steps 1 and 3: the DEPOSIT is dropped from the rebuilt response once its
+   signature is on the record, because a retry that re-deposits is the one mistake the
+   user pays for twice.
 
 ## Stack
 
@@ -739,17 +765,22 @@ What still has no on-chain evidence is not the code but the runs: **OQ-2** (a bu
 lands, not just a clean `simulateTransaction`) and **OQ-5** (a `usdSend` Hyperliquid
 accepts). Both are spikes, not missing functions.
 
-## Build order
+## Build order — all four steps are done
 
-1. `POST /v1/intent` with PREFLIGHT and keypair generation. No funds move; testable
-   immediately, and it unblocks the UI.
-2. Durable flow store + resume. Before anything touches money.
-3. Steps 4 and 6 — both already have working client code.
-4. Steps 5 and 7, both wired. What they are waiting on is spike evidence (OQ-2, OQ-5),
-   not more code.
+1. ✅ `POST /v1/intent` with PREFLIGHT and keypair generation. No funds move.
+2. ✅ Durable flow store + resume, with `claimStep` so a second process cannot repeat a
+   step and an `in-doubt` state that halts rather than replays. This is OQ-6's candidate
+   (1).
+3. ✅ Steps 4 and 6, on the existing client code.
+4. ✅ Steps 5 and 7. What they are waiting on is spike evidence (**OQ-2**, **OQ-5**), not
+   more code.
 
-Steps 1–2 need no network and no funds, so they are the right parallel work while the
-spikes are running.
+**So the remaining work in this directory is not code.** It is: fund a sponsor, run a
+devnet flow, paste the output in
+[`docs/03-open-questions.md`](../../docs/03-open-questions.md). Until then every claim
+here is "wired, not live-verified", and the two places that would surprise you first are
+`submitBridge` (never sent a transaction to a cluster) and `stepForward` (never reached
+Hyperliquid).
 
 ## The cut line
 

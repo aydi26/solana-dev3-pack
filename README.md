@@ -41,10 +41,12 @@ flowchart LR
     Relay -- "7. usdSend" --> Dest
 ```
 
-**The diagram above is the target architecture, not what runs today.** See
-[Status](#status) — steps 2, 5, 6 and 7 are not wired end to end, there is no relay in the
-code yet, and the orchestrator is a spec plus a TEE client. Read the diagram as a design,
-and the Status table as the truth.
+**The diagram above is now what the code does and not yet what has happened.** All seven
+steps are wired: the orchestrator builds steps 1 and 3 for the browser, drives 4–7 itself,
+and names the relay in the CCTP hook. **No flow has run against a live network** — no burn
+has landed and no `usdSend` has been accepted. See [Status](#status), which separates
+"written" from "observed", because for a privacy product only the second column is a
+claim.
 
 **Privacy guarantee, as designed**: an on-chain observer sees `Pool -> FreshWallet -> Relay`
 and `Relay -> Destination`, but **cannot link** your funding wallet to your trading account.
@@ -52,15 +54,20 @@ The destination is ECIES-encrypted to a key that exists only inside the enclave,
 on the path can read it — not a proxy, not the host, not us.
 
 **Privacy guarantee, as built today**: the confidential hop is real, so the funding-wallet
-link is genuinely broken. But **your destination address is currently public.** `flow.ts`
-passes it straight into the CCTP `hookData` of a public Solana burn, exactly as the earlier
-four-step design did. An observer cannot tell _who_ funded your account; they can see _that_
-it was funded through the pool, and for how much.
+link is genuinely broken. The destination now stays out of the burn **on the orchestrator
+path** — step 5 passes the relay, and your account is reached by a HyperCore-internal
+`usdSend` at step 7. Two caveats, and neither is small:
 
-Closing that gap needs step 5 to name a relay instead of your destination. It is designed
-([ADR-0008](docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md)) and not
-implemented. [`docs/02-privacy-model.md` §7](docs/02-privacy-model.md) keeps a ledger of
-every claim and what has to ship before we are allowed to make it.
+- **Nothing has been observed on chain.** The burn is built and simulated, never
+  submitted. Until one lands, "the destination never appears on Solana" is a property of
+  the code and not of the record.
+- **`pnpm cli plan` and `pnpm cli run` still name your destination** in `hookData`. The
+  CLI uses the earlier local path, which never got a relay. If you demo from the CLI, the
+  destination is public.
+
+[`docs/02-privacy-model.md` §7](docs/02-privacy-model.md) keeps a ledger of every claim
+and the exact thing that has to happen before we are allowed to make it. The relevant row
+says: a landed burn, not a diff.
 
 ## Step-by-Step Flow
 
@@ -79,7 +86,9 @@ You (Solana)                   Orchestrator (Intel TDX)             Hyperliquid
 │     (inside TDX)     │    │                             │    │                      │
 └──────────────────────┘    └─────────────────────────────┘    └──────────────────────┘
 
-You sign twice:  step 1 and step 3.  The orchestrator does 4-7.
+You approve once:  one popup covers step 1 and step 3.  The orchestrator does 4-7.
+                   Two transactions on chain, deliberately — merging them would
+                   publish the edge this whole thing exists to hide (ADR-0010).
 
 On-chain trace:  Pool ──> FreshWallet ──> Relay      (destination never appears)
 On Hyperliquid:  Relay ──> Your Account              (shared relay, no attribution)
@@ -136,12 +145,12 @@ source there is a guess.
 ```
 lethe/
 ├── apps/
-│   ├── cli/                # doctor, preflight, quote, plan, run
-│   ├── orchestrator/       # steps 2 and 4-7 + the TDX client
+│   ├── cli/                # doctor, preflight, quote, plan, run (run stops at step 5)
+│   ├── orchestrator/       # steps 2 and 4-7, builds 1 and 3 + the TDX client
 │   │   ├── Dockerfile
 │   │   ├── docker-compose.yml    # local dstack simulator
 │   │   └── dstack-compose.yml    # Phala Cloud deployment
-│   └── web/                # demo UI (spec only)
+│   └── web/                # demo UI — one-popup deposit, live pipeline view
 ├── packages/
 │   ├── config/             # verified addresses, env, money math
 │   ├── magicblock/         # Private Payments client (steps 1, 3, 4)
@@ -165,6 +174,18 @@ pnpm cli quote --amount 10
 pnpm cli plan --recipient 0xYourHyperliquidAddress --amount 10   # dry run
 ```
 
+The actual flow runs through the orchestrator and the UI, not `cli run` — one wallet
+popup covers steps 1 and 3, and the orchestrator drives 4–7:
+
+```bash
+pnpm orchestrator              # :8787  (needs LETHE_TEE_MODE=mock + LETHE_TEE_MOCK_SEED)
+pnpm --filter @lethe/web dev   # :5173  talks to the above
+```
+
+`pnpm cli run` still stops at step 5: it uses the earlier local path in
+`packages/core`, whose bridge submission is a stub. See
+[`apps/cli/README.md`](apps/cli/README.md).
+
 Orchestrator, against the local dstack simulator:
 
 ```bash
@@ -180,25 +201,29 @@ phala verify <cvm-id>
 
 ## Status
 
-Preparation phase. **The pipeline does not yet run end to end** — this is a scaffold with
-the dangerous parts built and tested first.
+**Written ≠ observed.** The pipeline is wired end to end and **has never completed a run
+against a live network.** Both halves of that sentence are load-bearing.
 
-|     |                                                                              |
-| --- | ---------------------------------------------------------------------------- |
-| ✅  | Verified constants for every external contract, program and endpoint         |
-| ✅  | `cctp-forward` hook encoder, asserted offset-by-offset against Circle's spec |
-| ✅  | Preflight gate, typed so the burn path cannot compile without it             |
-| ✅  | Fee quoting and `maxFee` math, verified against the live Circle API          |
-| ✅  | HyperCore credit polling                                                     |
-| ✅  | TDX client — key derivation, intent decryption, attestation                  |
-| 🚧  | `depositForBurnWithHook` instruction assembly (**OQ-2**)                     |
-| 🚧  | Orchestrator service (steps 2, 4–7)                                          |
-| ⬜  | Demo UI                                                                      |
-| ❓  | Five open questions needing network experiments                              |
+| Written                                                                     | Observed on a live network                                |
+| --------------------------------------------------------------------------- | --------------------------------------------------------- |
+| ✅ Verified constants for every external contract, program and endpoint     | ✅ Circle's fee API, both environments (**OQ-4**)         |
+| ✅ `cctp-forward` hook encoder, asserted offset-by-offset against the spec  | —                                                         |
+| ✅ Preflight gate, typed so the burn path cannot compile without it         | —                                                         |
+| ✅ Fee quoting and `maxFee` math                                            | ✅ matched live quotes to within 4 base units             |
+| ✅ `depositForBurnWithHook` instruction assembly                            | ⏳ devnet simulation clean, **no burn landed** (**OQ-2**) |
+| ✅ Orchestrator service — steps 2 and 4–7, durable flow store, resume       | ⬜ no flow has run (**OQ-1**)                             |
+| ✅ `usdSend` for step 7, called statically, contract pinned by the compiler | ⏳ signature server-confirmed, **no transfer** (**OQ-5**) |
+| ✅ HyperCore credit polling                                                 | ⬜ nothing to poll yet                                    |
+| ✅ TDX client — key derivation, intent decryption, attestation              | ⬜ never run on real hardware                             |
+| ✅ Demo UI — one-popup deposit, live pipeline view, devnet faucet           | ⬜ nobody has opened it in a real browser                 |
+| —                                                                           | ❓ **four open questions** need a network experiment      |
 
-Anything ❓ is **not** a known quantity. It does not go in a pitch until the matching
-spike has run and [docs/03-open-questions.md](docs/03-open-questions.md) records the
-result.
+Anything ❓ or ⏳ is **not** a known quantity. It does not go in a pitch until the matching
+spike has run and [docs/03-open-questions.md](docs/03-open-questions.md) records the raw
+output. A merged pull request is not a result.
+
+The one that would move everything: **a single completed devnet flow with a landed burn.**
+It is what OQ-1, OQ-2 and OQ-5 are all waiting on.
 
 ## What Lethe Is Not
 
@@ -210,8 +235,10 @@ A privacy product that overclaims is worse than one that underdelivers, so:
 - **Not trustless.** MagicBlock, Circle, Intel and our own orchestrator are all inside
   the trust boundary.
 - **Not custody-free.** The orchestrator holds your funds between steps 3 and 7.
-- **Not destination-private, yet.** Your Hyperliquid address is currently public in the
-  bridge transaction. The relay that fixes it is designed, not built.
+- **Not proven destination-private.** The orchestrator's burn names a relay rather than
+  your address, so the leak is closed _in the code_ — but no burn has landed, and the CLI
+  path still puts your address in the hook. Claim the code, not the chain.
+- **Not demonstrated.** Nothing in this repo has moved USDC through all seven steps.
 
 The full version, including the side channels that can undo the flow and the exact
 sentences we are allowed to say, is in

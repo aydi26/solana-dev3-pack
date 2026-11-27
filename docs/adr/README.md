@@ -14,6 +14,7 @@ a.m. on day two.
 | [0007](0007-two-hop-destination-via-hypercore-transfer.md) | Reach the final destination with a HyperCore-internal transfer    | Superseded by 0008            |
 | [0008](0008-adopt-the-orchestrated-seven-step-pipeline.md) | **Adopt the orchestrated seven-step pipeline**                    | Accepted                      |
 | [0009](0009-run-the-orchestrator-in-a-tee.md)              | Run the orchestrator in a TDX confidential VM, attested on Solana | Accepted, **not yet shipped** |
+| [0010](0010-four-on-chain-transactions-is-the-floor.md)    | **Four on-chain transactions is the floor; one wallet approval**  | Accepted                      |
 
 ¹ ADR-0008 changed _who performs the steps_. 0003, 0004 and 0006 remain accurate about
 their mechanism and their rule; their flow descriptions do not. Each carries a banner
@@ -39,10 +40,17 @@ from the enclave measurement would orphan a funded account on every code change.
 its **Amendment**: the destination is ECIES-encrypted to an enclave-derived key, which
 supersedes the original TLS-terminates-in-the-CVM requirement.
 
-**0009 is accepted, not deployed.** The decision is made and the TDX client exists; the
-orchestrator does not yet run in an enclave. Read
-[privacy model §2](../02-privacy-model.md) before describing anything as
+**0009 is accepted, not deployed.** The decision is made, the TDX client exists, and the
+orchestrator service it describes now exists too — but it does not yet run in an enclave.
+Read [privacy model §2](../02-privacy-model.md) before describing anything as
 hardware-protected.
+
+**Read [0010](0010-four-on-chain-transactions-is-the-floor.md) before you try to make the
+flow cheaper.** It records why the pipeline puts four transactions on Solana and why
+neither of the two obvious merges is allowed: merging steps 1 and 3 publishes the A→F edge
+the product exists to hide, and merging steps 4 and 5 spends MagicBlock's fee budget on
+our burn. It also records how the user-facing count went from two signatures to one
+approval without touching either.
 
 ## Vocabulary: four legs became seven steps
 

@@ -49,9 +49,21 @@ Plus the gate that precedes the burn:
 
 | **PREFLIGHT** | Verify the HyperCore recipient exists | `packages/hyperliquid` |
 
-**The user signs exactly twice** — steps 1 and 3. Everything after is the orchestrator's.
-If you find yourself making the user sign a fourth time, you have drifted back to the old
-four-leg design; stop and re-read ADR-0008.
+**The user signs exactly two transactions — steps 1 and 3 — in exactly one wallet
+approval.** The orchestrator builds both, the browser signs them with
+`signAllTransactions`, and they are submitted in order. Everything after is the
+orchestrator's. If you find yourself adding a third approval, you have drifted back to the
+old four-leg design; stop and re-read ADR-0008.
+
+**Four on-chain transactions is the floor and it is not negotiable.** Steps 1 and 3 stay
+two separate Solana transactions: merging them puts the A→F edge in one transaction, and
+that edge is the entire product. Steps 4 and 5 stay separate too: the withdraw is built
+and fee-paid by MagicBlock's gasless relay, so appending our burn would spend their fee
+budget and take the burn's fee payer out of our control — voiding what the
+`mustNotPayFees` guard in `apps/orchestrator/src/solana.ts` exists to protect. Both
+refusals are recorded in
+`docs/adr/0010-four-on-chain-transactions-is-the-floor.md`. Read it before proposing any
+reduction.
 
 **UNSHIELD has no counterpart in the original design.** It exists because a confidential
 rollup balance must reach the base layer before CCTP can burn it. A platform tax, not a
@@ -93,10 +105,13 @@ design choice.
 TypeScript pnpm monorepo. `packages/config` holds verified constants and env parsing and
 depends on nothing. `packages/magicblock`, `packages/cctp`, and `packages/hyperliquid`
 are thin, independently testable clients over one external system each, and depend only
-on `config`. `packages/core` orchestrates them into the four-leg flow and owns all
-sequencing, retry, and safety logic. `apps/cli` is the human and demo entry point.
-`apps/web` is the judge-facing UI. Dependencies point inward only — a client package
-must never import `core`.
+on `config`. `packages/core` owns the shared vocabulary — typed errors, funds locations,
+guardrails — and an earlier local `runFlow` that still sequences PREFLIGHT and steps 1,
+3, 4 and 5 for the CLI. **`apps/orchestrator` is where the pipeline actually lives**: it
+builds steps 1 and 3 for the browser, drives 4–7 in `src/engine.ts`, and persists every
+flow before acting. `apps/cli` is the diagnostic entry point (`doctor`, `preflight`,
+`quote`, `plan`); `apps/web` is the judge-facing UI and the one place a complete flow
+starts. Dependencies point inward only — a client package must never import `core`.
 
 ## Where to look first
 
@@ -124,9 +139,14 @@ Things that have already cost us time or would have. Check this list before debu
 - **`cluster` must be `devnet-private` / `mainnet-private`, not `devnet` / `mainnet`,
   for anything confidential.** The plain clusters run on a public ER — same API, no
   privacy. This is a silent downgrade, not an error.
-- **Private-balance reads need a bearer token.** `GET /v1/spl/private-balance` requires
-  the challenge → sign → login handshake. A 401 here means you skipped it, not that the
-  balance is zero.
+- **Private-balance reads need a bearer token, and nothing else does.**
+  `GET /v1/spl/private-balance` requires the challenge → sign → login handshake; a 401
+  there means you skipped it, not that the balance is zero. **`POST /v1/spl/login`
+  answered 422 against the live API on 2026-11-27** (OQ-1), which is why the pipeline no
+  longer reads a private balance anywhere on the money path: the pre-burn gate in
+  `engine.ts` reads the fresh wallet's **base-layer** token account instead. Do not put
+  an authenticated call back on the path to a transfer. What the 422 still blocks is
+  showing a user their rollup balance, and the anonymity-set number.
 - **Testnet HyperCore recipients must already exist on Hyperliquid _mainnet_.** Circle's
   sandbox quote endpoint rejects addresses it cannot find on mainnet, and caps testnet
   transfers at 1000 USDC. A fresh address therefore cannot be demoed on testnet. This is
@@ -142,10 +162,13 @@ Things that have already cost us time or would have. Check this list before debu
   account pay, which is the whole trick — see ADR-0004. Note the distinction: the sponsor
   is the **fee payer on B's transaction**, it does not _send SOL to_ B. Sending SOL works
   but costs an extra public transaction and leaves dust.
-- **The user's HyperCore destination is currently PUBLIC on Solana.** It is encoded in
-  `hookData` inside the burn transaction. The A↔B link is hidden; the destination is not.
-  Do not describe the destination as private. ADR-0007 would fix this — it is the only
-  open architectural decision, gated on OQ-5.
+- **Which address lands in `hookData` depends on which path you ran.** The orchestrator
+  passes `record.relay` and preflights the relay, so the destination stays off Solana
+  there. `packages/core`'s `runFlow` and `apps/cli/src/commands/plan.ts` still pass the
+  **user's** destination, so anything you demo from the CLI publishes it. And no burn has
+  landed on either path, so neither value has ever been observed on chain — do not
+  describe the destination as private yet. `docs/02-privacy-model.md` §7 holds the exact
+  wording that is allowed.
 - **Minimum transfer is 5 USDC** (`MIN_FLOW_AMOUNT`). The four-leg fee stack floors out
   near 1.84 USDC, so smaller transfers "work" and deliver crumbs, which reads as a bug.
 
