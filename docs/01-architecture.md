@@ -1,9 +1,9 @@
-﻿# Architecture
+# Architecture
 
 ## The idea in one paragraph
 
 Funding a Hyperliquid account from Solana is a public act: the bridge transaction
-permanently links your funding wallet to your trading address. SilentRail inserts a
+permanently links your funding wallet to your trading address. Lethe inserts a
 **confidential hop** before the bridge. USDC enters a MagicBlock Private Ephemeral
 Rollup — a rollup whose execution happens inside an Intel TDX enclave — moves to a
 different wallet _inside_ that enclave, and exits from the new wallet. The wallet that
@@ -197,10 +197,10 @@ the point: being linked to all of them says nothing about which A maps to which 
 A "network" is three things chosen together, because mixing them produces transfers
 that silently go nowhere:
 
-| `SILENTRAIL_NETWORK` | Solana       | Circle             | Hyperliquid |
-| -------------------- | ------------ | ------------------ | ----------- |
-| `devnet`             | devnet       | `iris-api-sandbox` | testnet     |
-| `mainnet`            | mainnet-beta | `iris-api`         | mainnet     |
+| `LETHE_NETWORK` | Solana       | Circle             | Hyperliquid |
+| --------------- | ------------ | ------------------ | ----------- |
+| `devnet`        | devnet       | `iris-api-sandbox` | testnet     |
+| `mainnet`       | mainnet-beta | `iris-api`         | mainnet     |
 
 **One deliberate exception:** PREFLIGHT always queries Hyperliquid **mainnet**, even on
 a devnet run, because Circle's sandbox refuses recipients that do not exist on mainnet.

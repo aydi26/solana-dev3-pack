@@ -1,4 +1,4 @@
-﻿# @silentrail/hyperliquid
+# @lethe/hyperliquid
 
 **PREFLIGHT.** The safety check that gates every burn.
 
@@ -37,7 +37,7 @@ measure testnet behaviour directly. **Never set it in the product flow.**
 ## API
 
 ```ts
-import { preflightRecipient, tryPreflightRecipient } from "@silentrail/hyperliquid";
+import { preflightRecipient, tryPreflightRecipient } from "@lethe/hyperliquid";
 
 // Throws PreflightFailedError if the recipient cannot safely receive.
 const proof = await preflightRecipient({
@@ -51,7 +51,7 @@ proof.checkedAgainst; // "mainnet" — what was actually queried
 proof.raw; // the full preTransferCheck response
 ```
 
-`proof` is a `PreflightProof`, and `@silentrail/cctp`'s `buildBridgePlan` **requires**
+`proof` is a `PreflightProof`, and `@lethe/cctp`'s `buildBridgePlan` **requires**
 one. `recipientExists` is typed as the literal `true` rather than `boolean`, so you
 cannot satisfy the requirement with an arbitrary boolean you happen to have. The type
 system carries the "I checked" guarantee into the burn path.
@@ -69,12 +69,12 @@ Never feed the failure branch into a bridge plan.
 
 Via the `preTransferCheck` info endpoint:
 
-| Field           | Our use                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `userExists`    | **The gate.** False → throw, no proof, no burn.                                                                           |
-| `isSanctioned`  | Hard stop.                                                                                                                |
-| `userHasSentTx` | False → account is fresh → it owes the 1 USDC activation fee, which `@silentrail/cctp` deducts from the displayed credit. |
-| `fee`           | Informational.                                                                                                            |
+| Field           | Our use                                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `userExists`    | **The gate.** False → throw, no proof, no burn.                                                                      |
+| `isSanctioned`  | Hard stop.                                                                                                           |
+| `userHasSentTx` | False → account is fresh → it owes the 1 USDC activation fee, which `@lethe/cctp` deducts from the displayed credit. |
+| `fee`           | Informational.                                                                                                       |
 
 A response missing `userExists` is an error, not a default. Defaulting to `false` would
 be a confusing refusal; defaulting to `true` would be fund loss.
@@ -92,7 +92,7 @@ burned and a Circle attestation in flight; whether HyperCore credits the recipie
 separate question, answered 15–30 seconds later by polling.
 
 ```ts
-import { getAccountValue, waitForCredit } from "@silentrail/hyperliquid";
+import { getAccountValue, waitForCredit } from "@lethe/hyperliquid";
 
 const baseline = await getAccountValue(recipient, { network });
 // ... run the bridge leg ...

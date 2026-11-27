@@ -1,4 +1,4 @@
-﻿# External references
+# External references
 
 Where every claim in this repository comes from.
 

@@ -1,4 +1,4 @@
-# Contributing to SilentRail
+# Contributing to Lethe
 
 This is a hackathon build with a hard deadline, moving real USDC. The process below is
 deliberately light but non-optional: every rule here exists to prevent a specific class

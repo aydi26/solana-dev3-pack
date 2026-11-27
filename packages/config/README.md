@@ -1,4 +1,4 @@
-# @silentrail/config
+# @lethe/config
 
 Verified external constants and environment parsing. **Depends on nothing.**
 
@@ -6,7 +6,7 @@ Verified external constants and environment parsing. **Depends on nothing.**
 
 - Every address, program ID, domain ID, endpoint, and fee constant we rely on —
   each with a `@source` comment and a confidence level (`addresses.ts`).
-- Parsing and validating the environment into a `SilentRailConfig` (`env.ts`).
+- Parsing and validating the environment into a `LetheConfig` (`env.ts`).
 - Exact integer conversion between whole USDC and base units.
 
 ## What it deliberately does not do
@@ -42,7 +42,7 @@ Amounts are always `bigint` in base units. USDC has 6 decimals, so 1 USDC is
 `1_000_000n`.
 
 ```ts
-import { usdcToBaseUnits, baseUnitsToUsdc } from "@silentrail/config";
+import { usdcToBaseUnits, baseUnitsToUsdc } from "@lethe/config";
 
 usdcToBaseUnits("10.5"); // 10_500_000n
 baseUnitsToUsdc(10_500_000n); // "10.5"
@@ -59,7 +59,7 @@ Hyperliquid environment (testnet vs mainnet API). They are bundled because mixin
 them produces transfers that silently go nowhere.
 
 ```ts
-import { loadConfig, USDC_MINT, IRIS_API_URL, HYPERLIQUID_API_URL } from "@silentrail/config";
+import { loadConfig, USDC_MINT, IRIS_API_URL, HYPERLIQUID_API_URL } from "@lethe/config";
 
 const cfg = loadConfig();
 USDC_MINT[cfg.network];
@@ -69,9 +69,9 @@ HYPERLIQUID_API_URL[cfg.network];
 
 ## Mainnet is double-locked
 
-`SILENTRAIL_NETWORK=mainnet` is not sufficient. `SILENTRAIL_ALLOW_MAINNET=true`
+`LETHE_NETWORK=mainnet` is not sufficient. `LETHE_ALLOW_MAINNET=true`
 is also required, and `loadConfig` throws without it. Two switches, because one
 is too easy to leave flipped from a previous session.
 
-`SILENTRAIL_MAX_AMOUNT_USDC` is a third guard: a hard ceiling on any single
+`LETHE_MAX_AMOUNT_USDC` is a third guard: a hard ceiling on any single
 transfer, so a misplaced decimal cannot drain the demo wallet.

@@ -21,7 +21,7 @@
  * @source https://developers.circle.com/cctp/howtos/transfer-usdc-from-arbitrum-to-hypercore
  */
 
-import { CCTP_FORWARD_MAGIC, HYPERCORE_DEX } from "@silentrail/config";
+import { CCTP_FORWARD_MAGIC, HYPERCORE_DEX } from "@lethe/config";
 
 export class HookDataError extends Error {
   override readonly name = "HookDataError";
@@ -47,7 +47,7 @@ export interface ForwardHookOptions {
    *
    * Omit to produce a bare forward hook, which lets the forwarder fall back to
    * the message's own mint recipient. We always pass it explicitly — the bare
-   * form is supported for completeness, not used by SilentRail.
+   * form is supported for completeness, not used by Lethe.
    */
   hyperCoreMintRecipient?: string;
   /**

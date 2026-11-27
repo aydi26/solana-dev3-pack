@@ -44,8 +44,8 @@
  */
 
 import "dotenv/config";
-import { HYPERLIQUID_API_URL } from "@silentrail/config";
-import { getAccountValue, preTransferCheck, tryPreflightRecipient } from "@silentrail/hyperliquid";
+import { HYPERLIQUID_API_URL } from "@lethe/config";
+import { getAccountValue, preTransferCheck, tryPreflightRecipient } from "@lethe/hyperliquid";
 
 const NETWORK = "devnet" as const; // Hyperliquid testnet
 const AMOUNT_USD = "1";
@@ -84,7 +84,7 @@ const pubUncompressed = secp256k1.getPublicKey(privBytes, false).slice(1);
 const sender = `0x${Buffer.from(keccak_256(pubUncompressed)).subarray(12).toString("hex")}`;
 
 // A destination Hyperliquid has certainly never seen.
-const fresh = `0x${Buffer.from(keccak_256(Buffer.from(`silentrail-spike-05-${sender}`)))
+const fresh = `0x${Buffer.from(keccak_256(Buffer.from(`lethe-spike-05-${sender}`)))
   .subarray(12)
   .toString("hex")}`;
 

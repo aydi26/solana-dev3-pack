@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 
 /**
- * A SilentRail network is a *triple*: a Solana cluster, a Circle environment,
+ * A Lethe network is a *triple*: a Solana cluster, a Circle environment,
  * and a Hyperliquid environment. They are selected together because mixing them
  * silently produces transfers that go nowhere.
  */

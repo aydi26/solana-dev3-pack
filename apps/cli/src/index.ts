@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * SilentRail CLI — the primary entry point for the demo and for debugging.
+ * Lethe CLI — the primary entry point for the demo and for debugging.
  *
  * Deliberately dependency-free argument parsing. One fewer install to go wrong
  * at 3 a.m., and the surface is small enough that a framework would be noise.
@@ -15,7 +15,7 @@
  */
 
 import "dotenv/config";
-import { loadConfig, baseUnitsToUsdc, usdcToBaseUnits } from "@silentrail/config";
+import { loadConfig, baseUnitsToUsdc, usdcToBaseUnits } from "@lethe/config";
 import { doctor } from "./commands/doctor.js";
 import { plan } from "./commands/plan.js";
 import { preflight } from "./commands/preflight.js";
@@ -24,7 +24,7 @@ import { run } from "./commands/run.js";
 import { fail, heading } from "./ui.js";
 
 const USAGE = `
-SilentRail — private USDC deposits from Solana to Hyperliquid
+Lethe — private USDC deposits from Solana to Hyperliquid
 
 Usage: pnpm cli <command> [options]
 
@@ -40,7 +40,7 @@ Commands
 Options
   --recipient <0x...>   Destination HyperCore account (or HYPERLIQUID_RECIPIENT)
   --amount <usdc>       Amount in whole USDC, e.g. 5 or 2.5
-  --network <net>       devnet | mainnet (or SILENTRAIL_NETWORK)
+  --network <net>       devnet | mainnet (or LETHE_NETWORK)
   --yes                 Skip the confirmation prompt
   --json                Machine-readable output
   -h, --help            This message
@@ -111,12 +111,12 @@ async function main(): Promise<void> {
 
   // --network on the command line wins over .env, so a demo operator can switch
   // without editing a file mid-presentation.
-  if (args.network) process.env.SILENTRAIL_NETWORK = args.network;
+  if (args.network) process.env.LETHE_NETWORK = args.network;
 
   const config = loadConfig();
 
   if (!args.json) {
-    heading(`SilentRail · ${config.network}`);
+    heading(`Lethe · ${config.network}`);
     if (config.network === "mainnet") {
       console.log("  ⚠  MAINNET — this moves real money.");
       console.log(`  ⚠  Per-transfer ceiling: ${baseUnitsToUsdc(config.maxAmount)} USDC\n`);

@@ -44,12 +44,11 @@ describe("loadConfig", () => {
   });
 
   it("requires an explicit opt-in for mainnet", () => {
-    expect(() => loadConfig({ ...baseEnv, SILENTRAIL_NETWORK: "mainnet" })).toThrow(
-      /SILENTRAIL_ALLOW_MAINNET/,
+    expect(() => loadConfig({ ...baseEnv, LETHE_NETWORK: "mainnet" })).toThrow(
+      /LETHE_ALLOW_MAINNET/,
     );
     expect(
-      loadConfig({ ...baseEnv, SILENTRAIL_NETWORK: "mainnet", SILENTRAIL_ALLOW_MAINNET: "true" })
-        .network,
+      loadConfig({ ...baseEnv, LETHE_NETWORK: "mainnet", LETHE_ALLOW_MAINNET: "true" }).network,
     ).toBe("mainnet");
   });
 

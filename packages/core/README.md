@@ -1,4 +1,4 @@
-# @silentrail/core
+# @lethe/core
 
 Flow orchestration. The client packages each know how to talk to one external system;
 this package knows **the order and the rules**.
@@ -76,9 +76,9 @@ to which B. See
 `checkGuardrails(config, amount)` runs before anything moves:
 
 1. Amount is positive.
-2. Amount is within `SILENTRAIL_MAX_AMOUNT_USDC` — stops a misplaced decimal from
+2. Amount is within `LETHE_MAX_AMOUNT_USDC` — stops a misplaced decimal from
    draining the demo wallet.
-3. Mainnet requires `SILENTRAIL_ALLOW_MAINNET=true`.
+3. Mainnet requires `LETHE_ALLOW_MAINNET=true`.
 4. Either gasless mode or a sponsor fee payer is configured.
 5. Gasless mode's 0.5 USDC minimum is respected.
 
@@ -119,7 +119,7 @@ rollup RPC — getting it wrong sends the transaction nowhere.
 ## What is not implemented
 
 `BRIDGE` throws. `buildDepositForBurnWithHookInstruction` in
-[`@silentrail/cctp`](../cctp/README.md) needs the Anchor plumbing, and `submitBridge`
+[`@lethe/cctp`](../cctp/README.md) needs the Anchor plumbing, and `submitBridge`
 here needs to assemble a transaction with the **sponsor** as fee payer and wallet B as
 burn authority.
 

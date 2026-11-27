@@ -1,5 +1,5 @@
 {
-  "name": "@silentrail/cctp",
+  "name": "@lethe/cctp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "build": "tsc --build"
   },
   "dependencies": {
-    "@silentrail/config": "workspace:*",
+    "@lethe/config": "workspace:*",
     "@solana/web3.js": "^1.95.4"
   }
 }

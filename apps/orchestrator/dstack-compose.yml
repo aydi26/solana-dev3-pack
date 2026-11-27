@@ -1,0 +1,43 @@
+# Production deployment: Intel TDX confidential VM on Phala Cloud.
+#
+#   phala deploy -n lethe-orchestrator \
+#     -c apps/orchestrator/dstack-compose.yml \
+#     -e apps/orchestrator/.env.sealed --wait
+#
+#   phala cvms attestation          # fetch the proof
+#   phala verify <cvm-id>           # automated check
+#
+# ---------------------------------------------------------------------------
+# THE RULES, both of which silently void the privacy if broken
+#
+# 1. NO environment variable here may contain a secret. Everything in this file
+#    is covered by the compose hash and therefore public. Secrets go through
+#    dstack's encrypted env management, which seals them TO the enclave.
+#
+# 2. The RELAY key is a SEALED SECRET, never a derived key. dstack derivation
+#    binds to the enclave measurement, so a code change would change the key and
+#    orphan a pre-activated, funded HyperCore account. The per-flow Solana
+#    keypair is the opposite case and *should* be derived. See ADR-0009 and OQ-7.
+#
+# Do not redeploy while flows are in flight: a new measurement re-derives every
+# per-flow key, and anything mid-pipeline becomes unreachable. Drain first.
+services:
+  orchestrator:
+    build:
+      context: ../..
+      dockerfile: apps/orchestrator/Dockerfile
+    environment:
+      LETHE_TEE_MODE: dstack
+      LETHE_NETWORK: mainnet
+      # Injected as dstack encrypted secrets, NOT written here:
+      #   LETHE_RELAY_EVM_KEY_SEALED   relay signer for step 7 (usdSend)
+      #   SOLANA_RPC_URL               paid endpoint; a key is a secret
+      #   LETHE_SPONSOR_KEYPAIR        fee payer for steps 4-5
+      #
+      # Derived inside the enclave, never supplied:
+      #   per-flow Solana keypair      lethe/orchestrator/fresh-wallet/<flowId>
+      #   intent encryption key        lethe/orchestrator/intent-encryption
+      #   flow id secret               lethe/orchestrator/flow-id-secret
+    ports:
+      - "8787:8787"
+    restart: unless-stopped

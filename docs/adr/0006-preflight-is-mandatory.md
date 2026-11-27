@@ -84,8 +84,8 @@ it does fail explains _why_, including the baffling testnet-needs-mainnet rule.
 - If Hyperliquid's info API is down, we refuse to bridge. **Correct behaviour** — we
   cannot verify the recipient, so we must not burn. Degrading to "probably fine" would
   defeat the whole design, and `infoRequest` throws rather than defaulting.
-- `@silentrail/cctp` defines its own minimal `PreflightProof` shape rather than importing
-  `@silentrail/hyperliquid`, to keep the dependency graph inward-only. The two are
+- `@lethe/cctp` defines its own minimal `PreflightProof` shape rather than importing
+  `@lethe/hyperliquid`, to keep the dependency graph inward-only. The two are
   structurally compatible by design; the hyperliquid version carries extra fields. A
   slight duplication, deliberately chosen over a sideways dependency.
 

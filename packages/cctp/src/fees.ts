@@ -20,7 +20,7 @@
  * @source https://developers.circle.com/cctp/howtos/transfer-usdc-from-arbitrum-to-hypercore
  */
 
-import { CCTP_DOMAIN, CCTP_FINALITY, IRIS_API_URL, type Network } from "@silentrail/config";
+import { CCTP_DOMAIN, CCTP_FINALITY, IRIS_API_URL, type Network } from "@lethe/config";
 
 export class CctpFeeError extends Error {
   override readonly name = "CctpFeeError";

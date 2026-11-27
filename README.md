@@ -1,192 +1,223 @@
-﻿<div align="center">
+# {Lethe}
 
-# SilentRail
+Private USDC deposits from Solana to Hyperliquid, via MagicBlock TDX + Circle CCTP V2.
 
-**Private USDC deposits from Solana to Hyperliquid.**
+> Cross the river. The link doesn't follow.
 
-Fund the Hyperliquid account you already trade from, without the funding wallet becoming
-publicly attached to it. You sign twice; an orchestrator does the rest.
-
-[Architecture](docs/01-architecture.md) · [Privacy model](docs/02-privacy-model.md) · [Open questions](docs/03-open-questions.md) · [Demo runbook](docs/04-demo-runbook.md) · [Contributing](CONTRIBUTING.md)
-
-</div>
-
----
-
-## The problem
-
-Funding your own Hyperliquid account is a public act. You bridge USDC from Solana, and
-the deposit transaction permanently links your funding wallet to your trading address.
-Anyone can read it: your position sizes, your entry timing, your total exposure — all
-attributable to the wallet that paid for them.
-
-This matters to real users:
-
-- **Traders** get front-run and copy-traded the moment their address is identified.
-- **Funds and market makers** leak strategy and size to competitors.
-- **Payroll and treasury operations** expose counterparties and amounts.
-
-The usual answer — "use a CEX in the middle" — trades privacy for custody, KYC, and a
-withdrawal queue. We remove the KYC and the queue. Custody is the honest caveat: the
-orchestrator holds your funds for the few minutes between steps 3 and 7.
-
-## What SilentRail does
-
-SilentRail moves USDC through a **hardware-isolated private rollup** on Solana before it
-ever touches the bridge. The wallet you fund from and the wallet that bridges to
-Hyperliquid are different keys, and the transfer between them happens inside an Intel TDX
-enclave where neither the amount nor the recipient is published.
-
-You tell an **orchestrator** where the money should land — off-chain, so the destination
-never enters a transaction — and it drives everything after the confidential transfer.
+## How It Works
 
 ```mermaid
 flowchart LR
-    A["Your wallet"] -->|"1 · DEPOSIT"| PER
-    A -.->|"2 · INTENT<br/>destination, off-chain"| O["Orchestrator"]
-    subgraph PER["Private Ephemeral Rollup — Intel TDX enclave"]
-        direction LR
-        PA["your private balance"] -->|"3 · REDISTRIBUTE<br/>confidential"| PB["fresh wallet's<br/>private balance"]
+    classDef sol fill:#2D3748,stroke:#9945FF,stroke-width:2px,color:white
+    classDef tee fill:#1A202C,stroke:#F59E0B,stroke-width:2px,stroke-dasharray: 5 5,color:white
+    classDef hl fill:#064E3B,stroke:#10B981,stroke-width:2px,color:white
+    classDef user fill:#4A5568,stroke:white,color:white
+
+    subgraph Solana [Solana]
+        User(Your Wallet):::user
+        Pool[Private Ephemeral Rollup]:::sol
+        Fresh[Fresh Wallet]:::sol
     end
-    PER -->|"4 · UNSHIELD"| F["Fresh wallet<br/>(orchestrator-held)"]
-    F -->|"5 · BRIDGE<br/>CCTP V2 + hook"| R["Relay<br/>(HyperCore)"]
-    R -->|"7 · FORWARD<br/>usdSend"| HC["Your HyperCore<br/>account"]
-    O -.-> F
-    O -.-> R
+
+    subgraph Enclave [Intel TDX Enclave]
+        Intent(Encrypted Intent):::tee
+        Logic{Orchestrator}:::tee
+        Keys[Derived Keys]:::tee
+    end
+
+    subgraph Hyperliquid [Hyperliquid]
+        Relay[Relay Account]:::hl
+        Dest(Your HL Account):::hl
+    end
+
+    User -- "1. Deposit USDC" --> Pool
+    User -. "2. Encrypted Intent" .-> Intent
+
+    Intent --> Logic
+    Logic -- "derive" --> Keys
+    Keys -- "3. Redistribute" --> Fresh
+
+    Fresh -- "5. CCTP + hook" --> Relay
+    Relay -- "7. usdSend" --> Dest
 ```
 
-|   # | Step                                                   | Who acts     | Public on-chain?                  |
-| --: | ------------------------------------------------------ | ------------ | --------------------------------- |
-|   1 | **Deposit** USDC into the private rollup               | you          | Yes — amount and your wallet      |
-|   2 | **Intent**: tell the orchestrator where the money goes | you          | **No** — never in a transaction   |
-|   3 | **Redistribute** to a fresh wallet, inside the enclave | you          | **No** — only a state commitment  |
-|   4 | **Unshield** the fresh wallet to the Solana base layer | orchestrator | Yes — amount and the fresh wallet |
-|   5 | **Bridge** via CCTP V2 to a relay on HyperCore         | orchestrator | Yes — fresh wallet → relay        |
-|   6 | **Poll** until the relay is credited                   | orchestrator | —                                 |
-|   7 | **Forward** from the relay to your account             | orchestrator | HyperCore-internal                |
+**Privacy guarantee**: an on-chain observer sees `Pool -> FreshWallet -> Relay` and
+`Relay -> Destination`, but **cannot link** your funding wallet to your trading account.
+The destination is ECIES-encrypted to a key that exists only inside the enclave — it never
+appears in any transaction, and nobody on the path can read it. Not a proxy, not the host,
+not us.
 
-**You sign twice** — steps 1 and 3. The rest is the orchestrator's job.
-
-The chain of custody is public at each end and **broken in the middle**. An observer sees
-"someone put 500 USDC into a shared pool" and "a relay credited an account 500 USDC",
-with no on-chain edge connecting them. Your destination address never appears in a Solana
-transaction at all.
-
-The strength of that break depends on the pool's anonymity set and on a handful of side
-channels we take seriously — read [the privacy model](docs/02-privacy-model.md) before
-claiming anything stronger.
-
-## Why this is non-trivial
-
-**1. The fresh wallet has no gas.** A brand-new keypair with zero SOL has to sign two
-transactions. If your wallet funds it, we have re-created the public link the whole flow
-exists to break. The orchestrator owns the fresh wallet and pays for it, which dissolves
-the problem — see [ADR-0004](docs/adr/0004-fresh-recipient-wallet-strategy.md).
-
-**2. CCTP deposits to a HyperCore account that does not exist fail silently.** No revert,
-no event, no refund. Your own account exists, so this is a typo catcher rather than a
-blocker — but a typo is exactly the input that triggers it, so `preflight` is a hard
-requirement on every path to a burn. The account that _is_ new is the **relay**, which is
-why it is pre-activated.
-
-**3. The orchestrator holds your funds between steps 3 and 7.** This is the real cost of
-the design, and it is not hidden: see
-[ADR-0008](docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) and
-**OQ-6**, which has to answer what happens if it dies mid-flow.
-
-## Repository layout
+## Step-by-Step Flow
 
 ```
-silentrail/
+You (Solana)                   Orchestrator (Intel TDX)             Hyperliquid
+┌──────────────────────┐    ┌─────────────────────────────┐    ┌──────────────────────┐
+│                      │    │                             │    │                      │
+│  1. Deposit to pool  │───>│  2. Decrypt intent          │    │                      │
+│     (public)         │    │     Derive fresh keypair    │    │                      │
+│                      │    │                             │    │                      │
+│  2. Submit intent    │    │  4. Unshield to base layer  │    │                      │
+│     (ECIES-encrypted │    │  5. depositForBurnWithHook  │───>│  6. Relay credited   │
+│      destination)    │    │     domain 19 + hook        │    │                      │
+│                      │    │                             │    │                      │
+│  3. Redistribute     │───>│  7. usdSend ───────────────────── │> Your HL account    │
+│     (inside TDX)     │    │                             │    │                      │
+└──────────────────────┘    └─────────────────────────────┘    └──────────────────────┘
+
+You sign twice:  step 1 and step 3.  The orchestrator does 4-7.
+
+On-chain trace:  Pool ──> FreshWallet ──> Relay      (destination never appears)
+On Hyperliquid:  Relay ──> Your Account              (shared relay, no attribution)
+```
+
+The fresh wallet is derived inside the enclave from `(measurement, flowId)` and never
+reused. Every flow gets a different wallet, so deposits cannot be correlated with
+destinations — and because derivation is deterministic, a crashed orchestrator re-derives
+the same key on restart instead of losing your funds.
+
+## Architecture
+
+| Component        | Stack                                                        |
+| ---------------- | ------------------------------------------------------------ |
+| Confidential hop | MagicBlock Private Ephemeral Rollup, Intel TDX               |
+| Orchestrator     | Node 20 + TypeScript, Phala dstack CVM (Intel TDX)           |
+| Intent privacy   | ECIES to an enclave-derived secp256k1 key (`eciesjs`)        |
+| Bridge           | Circle CCTP V2 `depositForBurnWithHook`, `cctp-forward` hook |
+| Final hop        | Hyperliquid `usdSend`, EIP-712                               |
+| Attestation      | `@phala/dstack-sdk` TDX quote + Solana on-chain verifier     |
+| CLI              | Dependency-free arg parsing, `tsx`                           |
+
+No custom on-chain program. Lethe composes existing infrastructure and owns the
+orchestration, the safety rails, and the UX — see
+[ADR-0005](docs/adr/0005-typescript-monorepo.md).
+
+## External Contracts
+
+| Contract                      | Network          | Address                                                   |
+| ----------------------------- | ---------------- | --------------------------------------------------------- |
+| USDC                          | Solana mainnet   | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`            |
+| USDC                          | Solana devnet    | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`            |
+| TokenMessengerMinterV2        | Solana           | `CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe`            |
+| MessageTransmitterV2          | Solana           | `CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC`            |
+| CctpForwarder                 | HyperEVM mainnet | `0xb21D281DEdb17AE5B501F6AA8256fe38C4e45757`              |
+| CctpForwarder                 | HyperEVM testnet | `0x02e39ECb8368b41bF68FF99ff351aC9864e5E2a2` ⚠ unverified |
+| Confidential Compute verifier | Solana devnet    | `EKfHCTnsbRQfURsdmzkmuoxUx7DVt8WsQ5X7t49ZZZh`             |
+
+Every address carries its source and a confidence level in
+[`packages/config/src/addresses.ts`](packages/config/src/addresses.ts). A number with no
+source there is a guess.
+
+## Features
+
+- **Unlinkable HL deposits** — deposit to the pool, the enclave redistributes to a fresh wallet, bridges via CCTP, and forwards internally on HyperCore
+- **Encrypted intent** — the destination is ECIES-encrypted to an enclave-only key, so it never enters a transaction or a log
+- **Hardware-backed orchestration** — Intel TDX via Phala dstack; keys derived in-enclave, relay key supplied as a sealed secret
+- **On-chain attestation** — the TDX measurement is verifiable on Solana, so the privacy claim is checkable rather than asserted
+- **Silent-failure guard** — CCTP deposits to a non-existent HyperCore account are unrecoverable, so `preflight` is a compile-time requirement on the burn path, not a convention
+- **Three TEE modes** — `mock` for unit tests, `simulator` for local dev, `dstack` for production, all on one code path
+
+## Project Structure
+
+```
+lethe/
 ├── apps/
-│   ├── cli/              # Driver for the demo and the spikes
-│   ├── orchestrator/     # Steps 2 and 4-7 — the service (see its README)
-│   └── web/              # Demo UI (Day 2 — see apps/web/README.md)
+│   ├── cli/                # doctor, preflight, quote, plan, run
+│   ├── orchestrator/       # steps 2 and 4-7 + the TDX client
+│   │   ├── Dockerfile
+│   │   ├── docker-compose.yml    # local dstack simulator
+│   │   └── dstack-compose.yml    # Phala Cloud deployment
+│   └── web/                # demo UI (spec only)
 ├── packages/
-│   ├── config/           # Verified addresses, domains, clusters, env parsing
-│   ├── magicblock/       # Typed client for the Private Payments API
-│   ├── cctp/             # Hook-data encoding, fee quotes, depositForBurnWithHook
-│   ├── hyperliquid/      # Info API client — account existence preflight
-│   └── core/             # Pipeline sequencing, guardrails, typed errors
-├── spikes/               # Throwaway scripts that resolve one open question each
-├── docs/                 # Architecture, privacy model, ADRs, runbooks
-└── .github/              # CI, PR template, issue templates
+│   ├── config/             # verified addresses, env, money math
+│   ├── magicblock/         # Private Payments client (steps 1, 3, 4)
+│   ├── cctp/               # hook encoding, fee quotes, bridge plan (step 5)
+│   ├── hyperliquid/        # preflight + credit polling (steps 6, 7)
+│   └── core/               # pipeline sequencing, guardrails, typed errors
+├── spikes/                 # one network experiment per open question
+└── docs/                   # architecture, privacy model, ADRs, runbook
 ```
 
-Every package has its own README explaining what it owns and what it deliberately
-does not. Start with [`packages/core`](packages/core/README.md) to see the flow,
-[`packages/cctp`](packages/cctp/README.md) for the trickiest code.
-
-## Getting started
-
-Requirements: **Node 20+**, **pnpm 9+**, and a Solana keypair with devnet SOL.
+## Quick Start
 
 ```bash
 pnpm install
-cp .env.example .env     # then fill it in — see the comments in that file
-pnpm typecheck
-pnpm test
+cp .env.example .env        # every variable is documented inline
+pnpm verify                 # typecheck + lint + offline tests
+
+pnpm cli doctor             # can we reach every external system?
+pnpm cli preflight --recipient 0xYourHyperliquidAddress
+pnpm cli quote --amount 10
+pnpm cli plan --recipient 0xYourHyperliquidAddress --amount 10   # dry run
 ```
 
-Check that your environment can reach every external dependency:
+Orchestrator, against the local dstack simulator:
 
 ```bash
-pnpm cli doctor
+docker compose -f apps/orchestrator/docker-compose.yml up --build
 ```
 
-Then run the preflight guardrail against a Hyperliquid address:
+Deploy to a real Intel TDX enclave:
 
 ```bash
-pnpm cli preflight --recipient 0xYourHyperliquidAddress --network testnet
+phala deploy -n lethe-orchestrator -c apps/orchestrator/dstack-compose.yml --wait
+phala verify <cvm-id>
 ```
-
-`doctor` and `preflight` are the two commands that must work before anything else
-does. If they pass, the rest of the flow is a matter of plumbing.
 
 ## Status
 
-This repository is in **preparation phase**. What exists today:
+Preparation phase. **The pipeline does not yet run end to end** — this is a scaffold with
+the dangerous parts built and tested first.
 
-- ✅ Verified constants for every external contract, program, and endpoint
-- ✅ Hook-data encoder for the HyperCore forward hook, with tests against Circle's spec
-- ✅ Hyperliquid account-existence preflight
-- ✅ Typed MagicBlock Private Payments client covering the endpoints we need
-- ✅ Circle's fee-response shape verified against the live API (both environments)
-- 🚧 Solana `depositForBurnWithHook` transaction builder — needs the Anchor IDL wired up
-- 🚧 End-to-end pipeline — the orchestrator service is specced, not written
-  ([apps/orchestrator](apps/orchestrator/README.md))
-- ⬜ Demo UI
-- ❓ Four open questions that require network experiments to settle — see [docs/03-open-questions.md](docs/03-open-questions.md)
+|     |                                                                              |
+| --- | ---------------------------------------------------------------------------- |
+| ✅  | Verified constants for every external contract, program and endpoint         |
+| ✅  | `cctp-forward` hook encoder, asserted offset-by-offset against Circle's spec |
+| ✅  | Preflight gate, typed so the burn path cannot compile without it             |
+| ✅  | Fee quoting and `maxFee` math, verified against the live Circle API          |
+| ✅  | HyperCore credit polling                                                     |
+| ✅  | TDX client — key derivation, intent decryption, attestation                  |
+| 🚧  | `depositForBurnWithHook` instruction assembly (**OQ-2**)                     |
+| 🚧  | Orchestrator service (steps 2, 4–7)                                          |
+| ⬜  | Demo UI                                                                      |
+| ❓  | Five open questions needing network experiments                              |
 
-Anything marked ❓ is **not** a known quantity. Do not write it into a pitch deck
-until the matching spike in [`spikes/`](spikes/README.md) has run and the open-questions
-doc has been updated with the result.
+Anything ❓ is **not** a known quantity. It does not go in a pitch until the matching
+spike has run and [docs/03-open-questions.md](docs/03-open-questions.md) records the
+result.
 
-## Working on this
+## What Lethe Is Not
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). Short version: branch, small PR, green CI,
-one reviewer. Nobody pushes to `main`. During the hackathon the review SLA is
-15 minutes, not a day — the process is there to catch mistakes under time pressure,
-not to slow anyone down.
+A privacy product that overclaims is worse than one that underdelivers, so:
 
-## External dependencies
+- **Not anonymity.** Using Lethe is itself public.
+- **Not zero-knowledge.** It is a TEE — hardware isolation, a different and weaker
+  guarantee than a proof.
+- **Not trustless.** MagicBlock, Circle, Intel and our own orchestrator are all inside
+  the trust boundary.
+- **Not custody-free.** The orchestrator holds your funds between steps 3 and 7.
 
-SilentRail is a composition of other people's infrastructure. We own the orchestration,
-the safety rails, and the UX; we own none of the cryptography.
+The full version, including the side channels that can undo the flow and the exact
+sentences we are allowed to say, is in
+[docs/02-privacy-model.md](docs/02-privacy-model.md). Read it before making any claim.
 
-| Dependency                           | Role                                    | Trust assumption                                                                                         |
-| ------------------------------------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| MagicBlock Private Ephemeral Rollups | Confidential execution of step 3        | Intel TDX attestation; MagicBlock operates the validator                                                 |
-| Circle CCTP V2                       | Native USDC burn/mint across domains    | Circle's attestation service and forwarding relayer                                                      |
-| Hyperliquid HyperCore                | Destination account and balance credit  | Hyperliquid protocol                                                                                     |
-| Solana                               | Settlement layer for steps 1, 3, 4, 5   | —                                                                                                        |
-| **Our orchestrator**                 | Steps 2 and 4–7; holds the fresh wallet | **A trusted server, not an enclave. The weakest link in the design, and we say so rather than bury it.** |
+## Docs
 
-Every claim we make about these is sourced in
-[docs/06-external-references.md](docs/06-external-references.md), with the exact page
-it came from and our confidence level. If a number in this repo has no source there,
-treat it as a guess.
+| Doc                                                   | Read it when                               |
+| ----------------------------------------------------- | ------------------------------------------ |
+| [Architecture](docs/01-architecture.md)               | You need the seven steps and how they fit  |
+| [Privacy model](docs/02-privacy-model.md)             | **Before claiming anything about privacy** |
+| [Open questions](docs/03-open-questions.md)           | **Before planning work**                   |
+| [Demo runbook](docs/04-demo-runbook.md)               | Before any mainnet run                     |
+| [Glossary](docs/05-glossary.md)                       | A term is unfamiliar                       |
+| [External references](docs/06-external-references.md) | You need a number's source                 |
+| [Roadmap](docs/07-roadmap.md)                         | Deciding what to build next                |
+| [ADRs](docs/adr/)                                     | Wondering why a decision was made          |
+| [Contributing](CONTRIBUTING.md)                       | Branching, PRs, spikes                     |
 
-## License
+## Team
 
-MIT — see [LICENSE](LICENSE).
+- _TBD_
+
+---
+
+Built for the Dev3pack Global Hackathon.

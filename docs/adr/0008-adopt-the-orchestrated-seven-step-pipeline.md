@@ -1,4 +1,4 @@
-﻿# ADR-0008 · Adopt the orchestrated seven-step pipeline
+# ADR-0008 · Adopt the orchestrated seven-step pipeline
 
 **Status:** Accepted
 **Date:** 2026-11-26

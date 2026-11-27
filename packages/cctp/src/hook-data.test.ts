@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HYPERCORE_DEX } from "@silentrail/config";
+import { HYPERCORE_DEX } from "@lethe/config";
 import {
   HOOK_DATA_LAYOUT,
   HOOK_DATA_LENGTH_BARE,

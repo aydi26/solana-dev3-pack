@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PublicKey } from "@solana/web3.js";
-import { CCTP_DOMAIN, CCTP_FORWARDER_HYPEREVM, HYPERCORE_DEX } from "@silentrail/config";
+import { CCTP_DOMAIN, CCTP_FORWARDER_HYPEREVM, HYPERCORE_DEX } from "@lethe/config";
 import { solanaPubkeyToEvmAddress } from "./address.js";
 import { buildBridgePlan, type BridgePlanInput, type PreflightProof } from "./bridge.js";
 import { decodeForwardHookData } from "./hook-data.js";
