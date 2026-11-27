@@ -4,6 +4,8 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "include": ["src/**/*.ts"],
+  // src/idl/*.json is Circle's vendored TokenMessengerMinterV2 IDL. `tsc` needs
+  // it listed explicitly or `resolveJsonModule` reports TS6307.
+  "include": ["src/**/*.ts", "src/**/*.json"],
   "references": [{ "path": "../config" }]
 }
