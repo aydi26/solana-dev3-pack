@@ -34,7 +34,15 @@ and the only defence is being able to re-check where a number came from at 2 a.m
   Every `UNVERIFIED` constant has a matching ❓ in
   [`docs/03-open-questions.md`](../../docs/03-open-questions.md).
 
-Currently `UNVERIFIED`: the **testnet** `CctpForwarder` address on HyperEVM.
+Currently `UNVERIFIED`: the **testnet** `CctpForwarder` address on HyperEVM (**OQ-3**).
+
+**Currently missing entirely:** the constants
+[ADR-0009](../../docs/adr/0009-run-the-orchestrator-in-a-tee.md) introduces — the Solana
+confidential-compute verifier program id, the attestation mode, the dstack simulator
+endpoint. They are quoted in the ADR and the root README but are not in `addresses.ts`,
+which by the rule above makes them guesses. Add them here, with sources, before any code
+depends on them. Tracked in
+[external references](../../docs/06-external-references.md#orchestrator-tee).
 
 ## Money handling
 
@@ -69,9 +77,15 @@ HYPERLIQUID_API_URL[cfg.network];
 
 ## Mainnet is double-locked
 
+`devnet` is the default and, for now, the only supported target — mainnet is out of scope
+until **OQ-6** has an answer. The locks exist anyway:
+
 `LETHE_NETWORK=mainnet` is not sufficient. `LETHE_ALLOW_MAINNET=true`
 is also required, and `loadConfig` throws without it. Two switches, because one
 is too easy to leave flipped from a previous session.
 
 `LETHE_MAX_AMOUNT_USDC` is a third guard: a hard ceiling on any single
-transfer, so a misplaced decimal cannot drain the demo wallet.
+transfer, so a misplaced decimal cannot drain the demo wallet. It defaults to 10 USDC.
+
+`MIN_FLOW_AMOUNT` is the floor: 5 USDC, because the fee stack takes roughly 1.84 USDC and
+a smaller transfer delivers crumbs that read as a bug.

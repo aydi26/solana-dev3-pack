@@ -12,48 +12,65 @@ it does not remove us from the trust boundary._
 
 ## 1. What we actually hide
 
-| Fact                                    | Before     | After      |
-| --------------------------------------- | ---------- | ---------- |
-| Wallet A funded a Hyperliquid deposit   | public     | public     |
-| Wallet B deposited to Hyperliquid       | public     | public     |
-| **A and B are the same person**         | **public** | **hidden** |
-| Amount of the A→B transfer              | public     | hidden     |
-| Timing of the A→B transfer              | public     | hidden     |
-| Existence of a transfer between A and B | public     | hidden     |
+| Fact                                           | Before     | After                        |
+| ---------------------------------------------- | ---------- | ---------------------------- |
+| Wallet A funded a Hyperliquid deposit          | public     | public                       |
+| A fresh wallet bridged to Hyperliquid          | public     | public                       |
+| **A and the fresh wallet are the same person** | **public** | **hidden**                   |
+| Amount of the A→fresh transfer                 | public     | hidden                       |
+| Timing of the A→fresh transfer                 | public     | hidden                       |
+| Existence of a transfer between A and fresh    | public     | hidden                       |
+| **The destination HyperCore account**          | **public** | **hidden — by design only⚠** |
 
-The deposit (leg 1) and the withdrawal (leg 3) are both public, by necessity — they
-cross the boundary between Solana and the rollup. What is hidden is the **edge** between
-them.
+⚠ **The last row is not true of the code today.** It is what
+[ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) buys _once the relay
+exists_: the destination travels in an encrypted intent and in a HyperCore-internal
+`usdSend`, appearing in no Solana transaction. But there is no relay in the
+implementation — `packages/core/src/flow.ts` and `apps/cli/src/commands/plan.ts` both
+pass the **user's own** destination as `hyperCoreRecipient`, so it is still encoded in
+`hookData` inside a public Solana burn, exactly as in the four-leg flow. Until step 5
+names a relay, **do not describe the destination as hidden.** Tracked in §7's third list.
+
+Even once it is hidden on Solana, it remains visible to Hyperliquid and to us — see §2.
+
+DEPOSIT (step 1) and UNSHIELD (step 4) are both public, by necessity — they cross the
+boundary between Solana and the rollup. What is hidden is the **edge** between them.
 
 ```
-Observer's view:                     Reality:
+What an observer sees:                  What happened:
 
-  A ──deposit──▶ [ pool ]              A ──deposit──▶ [ pool ]
-                                                        │
-                 [ pool ] ──withdraw──▶ B               └──▶ B
-                                        │
-                                        └──bridge──▶ HyperCore
+  A ──deposit──▶ [ pool ]                A ──deposit──▶ [ pool ]
+                                                           │
+                 [ pool ] ──withdraw──▶ F                  └──▶ F
+                                         │                      │
+                                         └──bridge──▶ relay     └──bridge──▶ relay
+                                                                              │
+  "Someone put 500 in. Someone else                            usdSend ───────┘
+   took 500 out and bridged it to a                              │
+   relay that serves everybody."                                 ▼
+                                                           A's own account
 
-  "Someone put 500 in.                "A put 500 in and
-   Someone took 500 out.               took it out as B."
-   No way to connect them."
+                                       "A funded the account they trade from."
 ```
+
+The `usdSend` is HyperCore-internal, so it is invisible on Solana — but not to
+Hyperliquid, who see both sides of it. §6 says exactly who can see what.
 
 ## 2. Trust assumptions
 
 We own the orchestration and the safety rails. We own **none** of the cryptography.
-We own the orchestration and the safety rails. We own **none** of the cryptography.
 Every privacy property rests on someone else's system behaving as documented — and, now,
 on our own orchestrator behaving.
 
-| We trust             | For                                                                | If it fails                                                                                         |
-| -------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| **Our orchestrator** | Steps 2 and 4-7; holding the fresh wallet; not logging the mapping | **It can link every depositor to every destination, and it holds the funds between steps 3 and 7.** |
-| **Intel TDX**        | Hardware confidentiality of the enclave                            | Step 3 is visible to whoever broke it. Full linkability.                                            |
-| **MagicBlock**       | Operating the PER honestly; not logging plaintext state            | They can link every depositor to its fresh wallet.                                                  |
-| **Circle**           | Attestation and forwarding                                         | Transfers stall or are censored. The link is unaffected.                                            |
-| **Hyperliquid**      | Crediting the right account                                        | Funds misrouted. Privacy unaffected.                                                                |
-| **Solana**           | Settlement                                                         | Everything stops.                                                                                   |
+| We trust             | For                                                                                     | If it fails                                                                                         |
+| -------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Our orchestrator** | Steps 2 and 4–7; holding the fresh wallet; not logging the mapping                      | **It can link every depositor to every destination, and it holds the funds between steps 3 and 7.** |
+| **Intel TDX**        | Hardware confidentiality of the rollup, and of our CVM once it ships                    | Step 3 is visible to whoever broke it. Full linkability.                                            |
+| **MagicBlock**       | Operating the PER honestly; not logging plaintext state                                 | They can link every depositor to its fresh wallet.                                                  |
+| **Phala**            | Operating the TDX host once [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) ships | They cannot read the enclave, but they can refuse to run it. Liveness, not confidentiality.         |
+| **Circle**           | Attestation and forwarding                                                              | Transfers stall or are censored. The link is unaffected.                                            |
+| **Hyperliquid**      | Crediting the right account                                                             | Funds misrouted. Privacy unaffected.                                                                |
+| **Solana**           | Settlement                                                                              | Everything stops.                                                                                   |
 
 ### Our orchestrator is the weakest link, and it is ours
 
@@ -65,38 +82,64 @@ wallet's key through step 7. It therefore **knows exactly what the chain does no
 depositor corresponds to which Hyperliquid account.
 
 The design this project derives from solved that — its orchestrator ran inside an SGX
-enclave, so even its own operator could not read the mapping. **Ours does not.** MagicBlock's
-TDX protects the rollup's execution, not our Node process, and no Solana-ecosystem
-equivalent of an arbitrary key-holding enclave service was found on this timeline.
+enclave, so even its own operator could not read the mapping. **Ours does not yet.**
+MagicBlock's TDX protects the rollup's execution, not our Node process.
 
-So the honest statement is: _you are trusting us not to log the mapping, and not to lose
-your funds in the few minutes we hold them._ The mitigations are policy, not cryptography
-— no mapping in logs, no telemetry, no error-reporting SaaS, a fresh keypair per flow
-discarded afterwards. Real, and weaker than a proof.
+So the honest statement today is: _you are trusting us not to log the mapping, and not to
+lose your funds in the few minutes we hold them._ The mitigations are policy, not
+cryptography — no mapping in logs, no telemetry, no error-reporting SaaS, a per-flow
+keypair discarded afterwards. Real, and weaker than a proof.
 
-[ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) closes this, and is **accepted**:
+[ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) closes this and is **accepted**:
 ship the orchestrator as a container to an Intel TDX confidential VM (Phala Cloud /
-dstack), terminate TLS **inside** the enclave so the destination is confidential in
-transit as well as at rest, derive the per-flow keypair in-enclave, supply the relay key
-as a sealed secret, and publish an on-chain attestation of the measurement with the Solana
-Foundation's confidential-compute verifier. Roughly a day, and it turns this section from
-"trust us" into "check the measurement".
+dstack), have the client **ECIES-encrypt the destination** to a secp256k1 key derived at
+`lethe/orchestrator/intent-encryption` and existing nowhere else, derive the per-flow
+keypair in-enclave, supply the relay key as a sealed secret, and publish an on-chain
+attestation of the measurement with the Solana Foundation's confidential-compute verifier.
 
-**Until it ships, this paragraph is the truth and nothing in a pitch may contradict it.**
-When it ships, rewrite this section — do not simply delete it: a TEE moves the trust, it
-does not remove it. The honest version afterwards is "the mapping is hardware-protected
+Accepted is not shipped. Where it stands:
+
+| Piece                                 | State                                                    |
+| ------------------------------------- | -------------------------------------------------------- |
+| TDX client — derivation, ECIES, quote | ✅ `apps/orchestrator/src/tee.ts`, three modes           |
+| Orchestrator service that uses it     | 🚧 does not exist                                        |
+| Deployed to a real TDX CVM            | ⬜ not deployed; `isHardwareBacked` is false in dev      |
+| On-chain attestation (Mode A)         | ⬜ devnet-only verifier, explicitly not production-ready |
+
+**Until the orchestrator actually runs in `dstack` mode on real hardware, the paragraph
+above is the truth and nothing in a pitch, README, or demo script may contradict it.** A
+privacy product that is silently not private is the worst failure mode available to us,
+and two of the three TEE modes provide no privacy at all.
+
+When it does ship, rewrite this section — do not simply delete it: a TEE moves the trust,
+it does not remove it. The honest version afterwards is "the mapping is hardware-protected
 and the code holding it is verifiable on chain", with the side-channel and
-published-build caveats intact.
+published-build caveats intact, and with Phala added as the host we depend on for
+liveness.
+
+Note what ECIES buys over the TLS-terminates-in-the-CVM construction the first draft of
+ADR-0009 specified: the ciphertext can cross any number of untrusted hops, so the
+guarantee no longer depends on deployment topology. One load balancer added later cannot
+quietly put the destination in plaintext outside the enclave.
 
 ### Custody
 
 **Between steps 3 and 7 the funds sit in a wallet only the orchestrator holds.** The user
 cannot recover them alone. If the orchestrator dies mid-flow, they need us.
 
-That is a regression against both the earlier four-step design (self-custodial throughout)
-and the original this derives from (a vault contract with an `emergencyWithdraw()` the
-user could always call). We have neither. **OQ-6** has to answer it, and a mainnet run
-without an answer is irresponsible.
+That is a regression against both the retired four-leg flow (self-custodial throughout)
+and the earlier implementation this derives from (a vault contract with an
+`emergencyWithdraw()` the user could always call). We have neither. **OQ-6** has to answer
+it, and a mainnet run without an answer is irresponsible.
+
+Per-flow key derivation (ADR-0009) removes the worst version of the problem — a crash
+re-derives the identical fresh keypair instead of losing it — but not the case where the
+enclave measurement changes or the orchestrator is gone for good. **Do not redeploy while
+flows are in flight.**
+
+Nothing in this repo may describe Lethe as self-custodial, and
+`packages/core`'s `PartialFlowError.userCanRecover` is true for exactly two of six funds
+locations: `wallet-a` and `pool`.
 
 Two of the remaining assumptions deserve emphasis:
 
@@ -117,26 +160,35 @@ The cryptography is not the weak point. These are.
 
 ### 3.1 The gas leak — **the big one**
 
-Wallet B is a fresh keypair with zero SOL. It must sign two transactions. If wallet A
-sends it SOL, there is now a permanent, public `A → B` transaction and **every other
-privacy measure in this project is void**.
+The fresh wallet has zero SOL and must sign two transactions (UNSHIELD and BRIDGE). If
+the user's wallet sends it SOL, there is now a permanent, public `A → fresh` transaction
+and **every other privacy measure in this project is void**.
 
 This is not a hypothetical. It is the single most natural thing for a developer to do,
 and it silently destroys the product.
 
 **Mitigation, implemented:**
 
-- Legs 1–3 use MagicBlock's gasless relay. The sponsor pays; B never holds SOL.
-- Leg 4 uses a dedicated sponsor as Solana fee payer. B signs; the sponsor pays.
+- Steps 1, 3 and 4 use MagicBlock's gasless relay. The sponsor pays; the fresh wallet
+  never holds SOL.
+- Step 5 uses a dedicated sponsor as Solana fee payer. The fresh wallet signs; the
+  sponsor pays.
 - `checkGuardrails` refuses to start if neither is configured.
-- `assertWalletBUnfunded` throws if B has any SOL balance at all — catching a manual
-  `solana transfer` by a tired human.
+- `assertWalletBUnfunded` throws if the fresh wallet has any SOL balance at all —
+  catching a manual `solana transfer` by a tired human.
 
-The sponsor is publicly linked to _every_ B it sponsors. That is intentional: being
-linked to all of them reveals nothing about which A corresponds to which B. The sponsor
-is an anonymity set, not a leak.
+ADR-0008 made this structurally easier rather than harder: the orchestrator owns the
+fresh wallet, so paying its fees is no longer a privacy question at all. The rule that
+survives is narrower and absolute — **the user's wallet never funds the fresh wallet, and
+never funds the sponsor either.** An `A → sponsor → fresh` chain is just a slower
+`A → fresh`.
 
-See [ADR-0004](adr/0004-fresh-recipient-wallet-strategy.md).
+The sponsor is publicly linked to _every_ fresh wallet it sponsors. That is intentional:
+being linked to all of them reveals nothing about which depositor corresponds to which
+fresh wallet. The sponsor is an anonymity set, not a leak.
+
+See [ADR-0004](adr/0004-fresh-recipient-wallet-strategy.md), whose four-leg fee table
+predates the seven steps but whose rule is unchanged.
 
 ### 3.2 Amount correlation
 
@@ -182,7 +234,7 @@ better demo than a vague privacy claim.
 ### 3.5 Metadata at the API layer
 
 The MagicBlock Private Payments API sees both sides of the hop. The request that builds
-the private transfer names wallet A and wallet B in plaintext HTTP, and the IP address
+the private transfer names wallet A and the fresh wallet in plaintext HTTP, and the IP address
 making both requests is the same.
 
 TDX protects the on-chain state. It does not protect the API request that precedes it.
@@ -218,41 +270,54 @@ property the user came for.
 Say these plainly rather than letting anyone infer otherwise.
 
 - **Not anonymity.** Wallet A is still publicly known to have used a privacy tool.
+- **Not custody-free.** The orchestrator holds the funds between steps 3 and 7, and the
+  user cannot recover them alone from step 3 onward. See §2 and **OQ-6**.
+- **Not protection from us.** We are told the destination at step 2. Until ADR-0009
+  ships, that is policy-protected, not hardware-protected.
 - **Not protection from Hyperliquid.** Hyperliquid sees the HyperCore account, its
-  balance, and every trade it makes.
+  balance, every trade it makes, and both sides of the `usdSend` from the relay.
 - **Not protection from a compromised TEE.** See §2.
 - **Not protection from MagicBlock.** They are inside the trust boundary.
 - **Not plausible deniability about using Lethe.** The deposit into the pool is
   public and identifiable as such.
-- **Not regulatory cover.** This is a self-custody privacy tool, not a compliance
-  product. Hyperliquid's own sanctions screening still applies — and our preflight
-  checks `isSanctioned` and refuses.
+- **Not regulatory cover.** This is a privacy tool, not a compliance product.
+  Hyperliquid's own sanctions screening still applies — and our preflight checks
+  `isSanctioned` and refuses.
 - **Not amount privacy end to end.** Deposit and withdrawal amounts are public; only
   the hop between them is hidden.
+- **Not a working end-to-end pipeline.** Step 5's instruction assembly and step 7 are
+  unimplemented, and six open questions are unresolved.
 
 ## 6. Threat model summary
 
-| Adversary                                                      | Can they link the depositor to the destination?  |
-| -------------------------------------------------------------- | ------------------------------------------------ |
-| Blockchain observer, chain-analysis firm                       | **No**, absent amount or timing correlation      |
-| Hyperliquid                                                    | No — they see the relay and your account         |
-| Circle                                                         | No — they see the fresh wallet to the relay only |
-| MagicBlock (the API operator)                                  | **Yes** — both wallets are in the request        |
-| **Us, the orchestrator operator**                              | **Yes** — we are told the destination in step 2  |
-| An attacker who breaks Intel TDX                               | **Yes**                                          |
-| Someone who notices 487.23 in and 487.23 out, 11 seconds apart | **Yes**                                          |
+| Adversary                                                      | Can they link the depositor to the destination?                 |
+| -------------------------------------------------------------- | --------------------------------------------------------------- |
+| Blockchain observer, chain-analysis firm                       | **No**, absent amount or timing correlation                     |
+| Hyperliquid                                                    | No — they see the relay and your account, not the depositor     |
+| Circle                                                         | No — they see the fresh wallet to the relay only                |
+| Phala (the TDX host, once ADR-0009 ships)                      | No — but they see that the enclave called Hyperliquid, and when |
+| MagicBlock (the API operator)                                  | **Yes** — both wallets are in the request                       |
+| **Us, the orchestrator operator**                              | **Yes** — we are told the destination in step 2                 |
+| An attacker who breaks Intel TDX                               | **Yes**                                                         |
+| Someone who notices 487.23 in and 487.23 out, 11 seconds apart | **Yes**                                                         |
 
-The bottom three rows are the real risk surface. Two of them are addressable by us
-(stealth handles, amount rounding, delay) and one is not.
+The bottom four rows are the real risk surface. Two are addressable by us (stealth
+handles, amount rounding, delay), one becomes hardware-protected when ADR-0009 ships,
+and one is not addressable at all.
 
 ## 7. Claims we are allowed to make
+
+This section is the authority. Every other doc, slide, and demo script is checked
+against it.
 
 **Fine:**
 
 - "Removes the on-chain link between your funding wallet and your Hyperliquid deposit."
 - "The transfer between your two wallets executes inside an Intel TDX enclave and is not
   published on chain."
-- "The destination address never appears in a Solana transaction."
+- "The orchestrator holds your funds between steps 3 and 7." — say this before anyone
+  asks.
+- "A TEE is hardware isolation, not a proof."
 
 **Not fine:**
 
@@ -262,5 +327,30 @@ The bottom three rows are the real risk surface. Two of them are addressable by 
 - "Private" without qualification. ✗
 - Any claim about anonymity-set size before §3.4 is measured. ✗
 
-If a sentence in this repo, a slide, or a demo script violates the second list, fix the
-sentence.
+**Not fine _yet_** — true only after the matching work ships, and forbidden until then:
+
+| Sentence                                                              | Unlocked by                                                                         |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **"The destination address never appears in a Solana transaction."**  | **Step 5 naming a relay instead of the user's destination. The code does not yet.** |
+| "The mapping is hardware-protected; we cannot read it."               | The orchestrator running in `dstack` mode on real TDX                               |
+| "Nobody on the path can read the destination — not the host, not us." | The same, plus ECIES intents in the live flow                                       |
+| "You can verify the measurement on Solana."                           | Attestation Mode A, shipped and devnet-verified                                     |
+| "It works end to end."                                                | **OQ-2** and **OQ-5** resolved, and a successful run                                |
+| "Deposits are unlinkable in practice."                                | **OQ-1**'s anonymity-set measurement                                                |
+
+### One carve-out: the product name and tagline
+
+"Lethe — private USDC deposits from Solana to Hyperliquid" uses "private" without
+qualification, which the rule above forbids everywhere else. That is deliberate and it is
+the only exemption: a product name cannot carry a disclaimer, and "private deposits" names
+a category the reader already understands.
+
+**The exemption covers the name and the one-line tagline. Nothing else.** Body copy, UI
+strings, slide text and spoken narration are all bound by the lists above. If you find
+yourself wanting a second exemption, you are about to overclaim.
+The first row was in the "fine" list until 2026-11-27 and is the one most likely to be
+said by accident, because ADR-0008 and the root README both describe it as a property of
+the design. It is a property of the design. It is not yet a property of the software.
+
+If a sentence in this repo, a slide, or a demo script violates the second or third list,
+fix the sentence.

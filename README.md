@@ -41,11 +41,26 @@ flowchart LR
     Relay -- "7. usdSend" --> Dest
 ```
 
-**Privacy guarantee**: an on-chain observer sees `Pool -> FreshWallet -> Relay` and
-`Relay -> Destination`, but **cannot link** your funding wallet to your trading account.
-The destination is ECIES-encrypted to a key that exists only inside the enclave — it never
-appears in any transaction, and nobody on the path can read it. Not a proxy, not the host,
-not us.
+**The diagram above is the target architecture, not what runs today.** See
+[Status](#status) — steps 2, 5, 6 and 7 are not wired end to end, there is no relay in the
+code yet, and the orchestrator is a spec plus a TEE client. Read the diagram as a design,
+and the Status table as the truth.
+
+**Privacy guarantee, as designed**: an on-chain observer sees `Pool -> FreshWallet -> Relay`
+and `Relay -> Destination`, but **cannot link** your funding wallet to your trading account.
+The destination is ECIES-encrypted to a key that exists only inside the enclave, so nobody
+on the path can read it — not a proxy, not the host, not us.
+
+**Privacy guarantee, as built today**: the confidential hop is real, so the funding-wallet
+link is genuinely broken. But **your destination address is currently public.** `flow.ts`
+passes it straight into the CCTP `hookData` of a public Solana burn, exactly as the earlier
+four-step design did. An observer cannot tell _who_ funded your account; they can see _that_
+it was funded through the pool, and for how much.
+
+Closing that gap needs step 5 to name a relay instead of your destination. It is designed
+([ADR-0008](docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md)) and not
+implemented. [`docs/02-privacy-model.md` §7](docs/02-privacy-model.md) keeps a ledger of
+every claim and what has to ship before we are allowed to make it.
 
 ## Step-by-Step Flow
 
@@ -195,6 +210,8 @@ A privacy product that overclaims is worse than one that underdelivers, so:
 - **Not trustless.** MagicBlock, Circle, Intel and our own orchestrator are all inside
   the trust boundary.
 - **Not custody-free.** The orchestrator holds your funds between steps 3 and 7.
+- **Not destination-private, yet.** Your Hyperliquid address is currently public in the
+  bridge transaction. The relay that fixes it is designed, not built.
 
 The full version, including the side channels that can undo the flow and the exact
 sentences we are allowed to say, is in
