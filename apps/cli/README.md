@@ -1,6 +1,14 @@
 # @lethe/cli
 
-The primary entry point. Drives the demo, the debugging, and the spikes.
+**The diagnostic entry point.** `doctor`, `preflight`, `quote` and `plan` are the fastest
+way to check the four external systems and to see exactly what would go on chain.
+
+**It is no longer the demo path.** A complete flow runs through
+[`apps/orchestrator`](../orchestrator/README.md) and
+[`apps/web`](../web/README.md): the browser signs steps 1 and 3 in one popup and the
+orchestrator drives 4–7. `run` here uses the earlier local sequencing in `packages/core`,
+whose bridge submission is still a stub, so **`run` cannot complete a flow** — see
+[Not implemented](#not-implemented).
 
 Dependency-free argument parsing on purpose — one fewer install to go wrong at 3 a.m.,
 and the surface is too small for a framework to earn its keep.
@@ -12,7 +20,7 @@ pnpm cli doctor                                       # 1. can we reach everythi
 pnpm cli preflight --recipient 0x...                  # 2. can the recipient receive?
 pnpm cli quote --amount 10                            # 3. what will it cost?
 pnpm cli plan --recipient 0x... --amount 10           # 4. dry run, signs nothing
-pnpm cli run --recipient 0x... --amount 10            # 5. the only one that moves money
+pnpm cli run --recipient 0x... --amount 10            # 5. moves money, stops at step 5
 ```
 
 Every command takes `--network devnet|mainnet` (overrides `.env`, so you can switch
@@ -20,9 +28,16 @@ without editing a file mid-presentation) and `--json`. **`devnet` is the default
 only supported target** — mainnet additionally needs `LETHE_ALLOW_MAINNET=true` and is
 gated on **OQ-6**. See [the runbook](../../docs/04-demo-runbook.md).
 
-The CLI drives the Solana half of the pipeline — PREFLIGHT and steps 1, 3, 4, 5. Steps 2,
-6 and 7 belong to the orchestrator, which does not exist yet, so **`run` cannot complete
-a flow today**.
+The CLI sequences the Solana half — PREFLIGHT and steps 1, 3, 4, 5 — through
+`packages/core`'s `runFlow`. Steps 2, 6 and 7 belong to the orchestrator, which now
+exists but is not called from here, and `runFlow`'s own bridge submission is a stub. So
+**`run` cannot complete a flow**, and that gap is now deliberate rather than pending: the
+orchestrator path supersedes it.
+
+One consequence worth knowing before a demo: `plan` and `run` pass the **user's own
+destination** as `hyperCoreRecipient`, so anything shown from here puts that address in
+`hookData`. The orchestrator passes the relay instead — see
+[privacy model §1](../../docs/02-privacy-model.md).
 
 ### `doctor`
 
@@ -112,11 +127,15 @@ The `wallet B` labels above are what the code still prints; the pipeline calls i
 
 ## Not implemented
 
-- `run` fails at step 5, BRIDGE — see **OQ-2**. Everything up to it is wired, and the
-  failure is clean: funds sit in the fresh wallet on Solana, nothing burned.
-- Steps 2, 6 and 7 are not driven from here at all. They are the orchestrator's, and the
-  orchestrator does not exist yet — so **no `run` can currently reach a HyperCore
-  account.**
+- **`run` fails at step 5**, and not for the reason it used to.
+  `buildDepositForBurnWithHookInstruction` in `@lethe/cctp` exists and simulates clean on
+  devnet; what is missing is `submitBridge` in `packages/core/src/flow.ts`, which still
+  throws "Bridge submission is not implemented yet." The equivalent code **does** exist in
+  `apps/orchestrator/src/engine.ts`. The failure is clean either way: funds sit in the
+  fresh wallet on Solana, nothing burned.
+- Steps 2, 6 and 7 are not driven from here at all. They are the orchestrator's, and this
+  app does not talk to it — so **no `run` can reach a HyperCore account.** Use the
+  orchestrator and the web app for a full flow.
 - `rescue` — a command to withdraw a stranded private balance back to its owner. Needed
   before any mainnet run. Tracked in [the roadmap](../../docs/07-roadmap.md).
 - `sendTo: "ephemeral"` routing. Everything currently goes to the base RPC, which is

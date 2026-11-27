@@ -16,6 +16,14 @@
 > dstack on Intel TDX, attested on Solana — and is accepted. Read it before acting on
 > either passage. It is **not yet deployed**, so the custody and trust costs listed here
 > are still the truth today.
+>
+> **One count below has been refined by
+> [ADR-0010](0010-four-on-chain-transactions-is-the-floor.md) (2026-11-27).** "The user
+> signs two things" remains exactly true of the **chain** — steps 1 and 3 are two separate
+> Solana transactions and merging them would publish the A→F edge — but the user now
+> approves them in **one** wallet popup, via `signAllTransactions`. Read "signs twice"
+> below as "two transactions, one approval". ADR-0010 also records why steps 4 and 5 may
+> not be merged, which this ADR never stated.
 
 ## Premise: the user is paying themselves
 
@@ -140,7 +148,9 @@ confidentiality, different signer.
   the `usdSend`, never in a Solana transaction. This is the single biggest privacy gain
   over the four-leg flow.
 - **The user signs twice instead of four times.** Fewer artifacts tied to their key, and
-  a far better demo.
+  a far better demo. _(Since 2026-11-27 those two signatures are collected in a single
+  wallet approval — two transactions, one popup. See
+  [ADR-0010](0010-four-on-chain-transactions-is-the-floor.md).)_
 - **The gas problem dissolves.** The orchestrator owns the fresh wallet, so funding its
   gas is not a privacy question at all — it is just the orchestrator paying for its own
   transaction. [ADR-0004](0004-fresh-recipient-wallet-strategy.md)'s rule survives in a

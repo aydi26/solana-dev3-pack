@@ -20,7 +20,7 @@ Last reviewed: **2026-11-27**. Vendor documentation moves; re-check before a mai
 | [CCTP on HyperCore](https://developers.circle.com/cctp/concepts/cctp-on-hypercore)                                             | Two-hop architecture via `CctpForwarder` → `CoreDepositWallet`. **"The recipient address must already exist on HyperCore mainnet."** **Transfers to non-existent addresses "fail silently."** Testnet cap of $1000. One-time 1 USDC activation fee. |
 | [Transfer USDC from Arbitrum to HyperCore](https://developers.circle.com/cctp/howtos/transfer-usdc-from-arbitrum-to-hypercore) | Full `hookData` byte layout table. Testnet `CctpForwarder` address (the UNVERIFIED one). The `forward=true&hyperCoreDeposit=true` query parameters.                                                                                                 |
 | [CCTP Solana programs and interfaces](https://developers.circle.com/cctp/references/solana-programs)                           | `MessageTransmitterV2` and `TokenMessengerMinterV2` program IDs, identical on mainnet and devnet. Domain IDs. `depositForBurnWithHook` parameters. Base58 ↔ hex address conversion.                                                                 |
-| [`circlefin/solana-cctp-contracts`](https://github.com/circlefin/solana-cctp-contracts)                                        | Source and the `examples/v2/solana.ts` reference implementation. **Port step 5's instruction from here; do not re-derive the PDAs.**                                                                                                                |
+| [`circlefin/solana-cctp-contracts`](https://github.com/circlefin/solana-cctp-contracts)                                        | Source and the `examples/v2/solana.ts` reference implementation. Step 5's instruction, its 18-account layout and the Borsh payload were **ported from here, not re-derived** — keep it that way.                                                    |
 | [`circlefin/hyperevm-circle-contracts`](https://github.com/circlefin/hyperevm-circle-contracts)                                | `CctpExtension` and forwarder contract source, for the Arbitrum fallback path.                                                                                                                                                                      |
 
 ### Extracted facts
@@ -120,19 +120,38 @@ That sentence is the source of [privacy model §3.2 and §3.3](02-privacy-model.
 
 ## Hyperliquid
 
-| Page                                                                                                                       | What we took from it                                                                                                |
-| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| [Hyperliquid API docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api)                                 | Info endpoint. Mainnet and testnet base URLs.                                                                       |
-| [`preTransferCheck` reference](https://www.quicknode.com/docs/hyperliquid/info-endpoints/preTransferCheck)                 | Response fields: `userExists`, `isSanctioned`, `fee`, `userHasSentTx`. **The basis of PREFLIGHT.**                  |
-| [Withdraw USDC from HyperCore to Solana](https://developers.circle.com/cctp/howtos/withdraw-usdc-from-hypercore-to-solana) | The reverse direction, for reference. Confirms HyperCore→Solana withdrawals are **not** supported by the forwarder. |
+| Page                                                                                                                                        | What we took from it                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [Hyperliquid API docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api)                                                  | Info endpoint. Mainnet and testnet base URLs.                                                                       |
+| [`preTransferCheck` reference](https://www.quicknode.com/docs/hyperliquid/info-endpoints/preTransferCheck)                                  | Response fields: `userExists`, `isSanctioned`, `fee`, `userHasSentTx`. **The basis of PREFLIGHT.**                  |
+| [Withdraw USDC from HyperCore to Solana](https://developers.circle.com/cctp/howtos/withdraw-usdc-from-hypercore-to-solana)                  | The reverse direction, for reference. Confirms HyperCore→Solana withdrawals are **not** supported by the forwarder. |
+| [Exchange endpoint](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint)                                   | `usdSend` as a user-signed action: EIP-712 typed data POSTed to `/exchange`. Step 7.                                |
+| [`hyperliquid-python-sdk` `signing.py`](https://github.com/hyperliquid-dex/hyperliquid-python-sdk/blob/master/hyperliquid/utils/signing.py) | `USD_SEND_SIGN_TYPES` field order, and the published `test_sign_usd_transfer_action` vector our digest reproduces.  |
 
-| Fact                                    | Value                                      | Confidence |
-| --------------------------------------- | ------------------------------------------ | ---------- |
-| Info API mainnet                        | `https://api.hyperliquid.xyz/info`         | VERIFIED   |
-| Info API testnet                        | `https://api.hyperliquid-testnet.xyz/info` | VERIFIED   |
-| `preTransferCheck` returns `userExists` | yes                                        | VERIFIED   |
-| Activation fee                          | 1 USDC, one-time, new accounts             | VERIFIED   |
-| `destinationDex` perps / spot           | `0` / `4294967295`                         | VERIFIED   |
+| Fact                                    | Value                                      | Confidence                      |
+| --------------------------------------- | ------------------------------------------ | ------------------------------- |
+| Info API mainnet                        | `https://api.hyperliquid.xyz/info`         | VERIFIED                        |
+| Info API testnet                        | `https://api.hyperliquid-testnet.xyz/info` | VERIFIED                        |
+| `preTransferCheck` returns `userExists` | yes                                        | VERIFIED                        |
+| Activation fee                          | 1 USDC, one-time, new accounts             | VERIFIED                        |
+| `destinationDex` perps / spot           | `0` / `4294967295`                         | VERIFIED                        |
+| **Legacy Bridge2 is deprecated**        | CCTP is the sanctioned deposit rail        | recorded 2026-11-27             |
+| `usdSend` signature, server-recovered   | testnet `/exchange` named our own signer   | VERIFIED by probe (**OQ-5**)    |
+| HyperEVM testnet RPC reachable          | `rpc.hyperliquid-testnet.xyz/evm`          | **NO — HTTP 000 on 2026-11-27** |
+
+**On Bridge2.** Hyperliquid's own legacy bridge contract is deprecated and CCTP is the
+sanctioned route for USDC deposits, which is why this project has one rail and no
+fallback. That matters most on **mainnet**: if Circle stalls or refuses, the flow waits —
+it does not reroute. Consequences for the privacy model and for what to say when asked are
+in [privacy model §2](02-privacy-model.md), "Circle is not swappable". This row records
+the fact, not a URL: re-read Hyperliquid's deposit documentation before quoting it to
+anyone, and add the page here when you do.
+
+**On the unreachable RPC.** The row above is evidence of an _absence_ and it is here
+deliberately: **OQ-3** needs a HyperEVM testnet JSON-RPC and this endpoint returned no
+response at all (no status line — a connection or DNS failure, not a node error). Anyone
+picking up OQ-3 should start by finding a different endpoint rather than retrying this
+one, and add whatever works to this table.
 
 ---
 

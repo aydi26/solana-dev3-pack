@@ -6,8 +6,9 @@
  *   6 POLL      wait for HyperCore to credit the relay
  *   7 FORWARD   `usdSend` from the relay to the user's own account
  *
- * Preceded by a verification of step 3: the user signed the redistribute, so we
- * check the funds actually arrived before we start spending on their behalf.
+ * The user signed step 3, so we cannot know it happened — we have to look. The
+ * gate sits immediately before the burn and reads the **base layer**: see
+ * `assertFreshWalletFunded`.
  *
  * ## The two rules this file is built around
  *
@@ -22,47 +23,68 @@
  * succeeded. A step that was started and never finished comes back `in-doubt`
  * and the flow halts — because the alternative is burning the same USDC twice.
  *
- * ## What is reused and what is still missing
+ * ## What is reused
  *
- * Steps 4 and 6 use `@lethe/magicblock` and `@lethe/hyperliquid` as they are.
- * Step 5's safety-critical half (`buildBridgePlan` — fees, hook encoding,
- * forwarder addressing, every fund-loss invariant) is also reused as is; only
- * the Anchor instruction assembly is outstanding, tracked as **OQ-2**. Step 7
- * needs an EIP-712 `usdSend` signer, tracked as **OQ-5**. Both are owned by
- * other packages, both are called here as if they exist, and both raise a typed
- * `StepNotImplementedError` naming the step until they land. Nothing is stubbed
- * silently: a flow that reports success for a step it did not perform would
- * leave the user's money somewhere while the UI says "done".
+ * Every step is now a call into a client package: `@lethe/magicblock` for 4,
+ * `@lethe/cctp` for 5, `@lethe/hyperliquid` for 6 and 7. All of them are
+ * imported **statically**. That is deliberate and it is the lesson of a real
+ * bug: step 7 used to resolve `usdSend` through a dynamic `import()` behind a
+ * hand-written function type, and the cast that made it compile hid a field
+ * named `privateKeyHex` being handed to a parameter named `privateKey` — a
+ * call that would have failed at run time, on the last step, with the user's
+ * USDC already sitting in the relay. A static import makes that class of drift
+ * a `pnpm typecheck` failure instead.
+ *
+ * Nothing is stubbed silently: a flow that reports success for a step it did
+ * not perform would leave the user's money somewhere while the UI says "done".
  */
 
-import { Keypair, Transaction, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  Transaction,
+  type TransactionInstruction,
+} from "@solana/web3.js";
 import { USDC_MINT, baseUnitsToUsdc, type Network } from "@lethe/config";
 import { MagicBlockClient } from "@lethe/magicblock";
-import { buildBridgePlan, quoteFees, buildDepositForBurnWithHookInstruction } from "@lethe/cctp";
+import {
+  associatedTokenAddress,
+  buildBridgePlan,
+  quoteFees,
+  buildDepositForBurnWithHookInstruction,
+} from "@lethe/cctp";
 import type { BridgePlan } from "@lethe/cctp";
-import { getAccountValue, preflightRecipient, waitForCredit } from "@lethe/hyperliquid";
+import {
+  getAccountValue,
+  preflightRecipient,
+  usdSend,
+  waitForCredit,
+  type UsdSendOptions,
+} from "@lethe/hyperliquid";
 import { LetheError, StepError, type FundsLocation, type Step } from "@lethe/core";
 import type { OrchestratorConfig } from "./config.js";
-import { StepNotImplementedError, flowConflict, flowNotFound } from "./errors.js";
+import { flowConflict, flowNotFound } from "./errors.js";
 import type { OrchestratorKeys, RelaySigner } from "./keys.js";
 import { describe, logger } from "./log.js";
-import { signBuiltTransaction, signMessageBase58 } from "./solana.js";
+import { signBuiltTransaction } from "./solana.js";
 import type { FlowRecord, FlowStore } from "./store.js";
 
+type AssertAssignable<T extends U, U> = T;
+
 /**
- * The step 7 signer contract, as the orchestrator expects to find it on
- * `@lethe/hyperliquid`.
+ * What the orchestrator hands to step 7.
  *
- * Written down here rather than guessed at the call site so the package that
- * implements it has a target: a function named `usdSend` taking this request
- * and returning a status. See OQ-5 for the open questions it has to answer —
- * the EIP-712 domain per network, whether there is a fee, and how fast the
- * destination's `clearinghouseState` reflects the credit.
+ * Kept as a named type so the field list is readable at the call site, but it
+ * is no longer a *guess* at another package's contract: the two assertions
+ * below make the compiler check it against the real `usdSend`. The field is
+ * `privateKey` because that is what `UsdSendOptions` calls it — it was
+ * `privateKeyHex` here for a while and nothing caught it.
  */
 export interface UsdSendRequest {
   network: Network;
   /** secp256k1 private key of the relay that holds the funds, hex. */
-  privateKeyHex: string;
+  privateKey: string;
   /** The user's HyperCore account. */
   destination: string;
   /** Amount in USDC base units. */
@@ -71,10 +93,46 @@ export interface UsdSendRequest {
 
 export type UsdSendFn = (request: UsdSendRequest) => Promise<{ status: string }>;
 
+/** Compile-time proof that what we build is something `usdSend` accepts. */
+export type UsdSendRequestIsAcceptedByHyperliquid = AssertAssignable<
+  UsdSendRequest,
+  UsdSendOptions
+>;
+
+/** Compile-time proof that the real `usdSend` still satisfies our contract. */
+export type UsdSendFnIsSatisfiedByHyperliquid = AssertAssignable<typeof usdSend, UsdSendFn>;
+
+/**
+ * The slice of `@solana/web3.js`'s `Connection` the engine uses.
+ *
+ * Narrow for the same reason `FaucetRpc` is: a unit test fakes four methods
+ * instead of a hundred, and the assertion below is a compile-time proof that a
+ * real `Connection` still fits. This is the only base-layer client on the
+ * money path — steps 1–4 all go through MagicBlock.
+ */
+export interface EngineRpc {
+  getLatestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }>;
+  getTokenAccountBalance(address: PublicKey): Promise<{ value: { amount: string } }>;
+  sendRawTransaction(raw: Buffer): Promise<string>;
+  confirmTransaction(strategy: {
+    signature: string;
+    blockhash: string;
+    lastValidBlockHeight: number;
+  }): Promise<{ value: { err: unknown } }>;
+}
+
+/** Compile-time assertion: a real `Connection` is an `EngineRpc`. */
+export type EngineRpcIsSatisfiedByConnection = AssertAssignable<Connection, EngineRpc>;
+
 export interface EngineDeps {
   config: OrchestratorConfig;
   keys: OrchestratorKeys;
   store: FlowStore;
+  /**
+   * Base-layer RPC. Defaults to a `Connection` on `config.solanaRpcUrl`;
+   * injected by tests, which must stay offline (CONTEXT.md, Conventions).
+   */
+  rpc?: EngineRpc;
 }
 
 export interface StartResult {
@@ -87,6 +145,7 @@ export interface StartResult {
 
 export class FlowEngine {
   private readonly drivers = new Map<string, Promise<void>>();
+  private connection: EngineRpc | null = null;
 
   constructor(private readonly deps: EngineDeps) {}
 
@@ -200,7 +259,6 @@ export class FlowEngine {
     const { store } = this.deps;
 
     try {
-      await this.verifyRedistribute(flowId);
       await this.stepUnshield(flowId);
       await this.stepBridge(flowId);
       await this.stepPoll(flowId);
@@ -219,73 +277,83 @@ export class FlowEngine {
   }
 
   /**
-   * Step 3 verification: did the redistribute actually arrive?
+   * The gate before the burn: does the fresh wallet really hold the USDC?
    *
-   * The user signs this one, so we cannot know it happened — we have to look.
-   * Spending the orchestrator's SOL and the flow's fee budget on a wallet that
-   * holds nothing is the avoidable version of a bad afternoon.
+   * Replaces a rollup-side private-balance read. That read needed the
+   * challenge → sign → login handshake, which is **OQ-1** and unresolved —
+   * `POST /v1/spl/login` answered 422 against the live API on 2026-11-27 — so
+   * it put the only auth-gated calls in the pipeline on the critical path of
+   * every transfer. Nothing else in steps 1–7 needs a bearer token.
    *
-   * A private-balance read needs a bearer token, obtained with the
-   * challenge → sign → login handshake. **What exactly gets signed is OQ-1**
-   * and unresolved; a 401 here means we guessed the encoding wrong, not that the
-   * balance is zero, and the error says so rather than reporting "funds did not
-   * arrive".
+   * Reading the base layer is better evidence anyway, not just cheaper:
+   *
+   *   - It is the **same account the burn debits**, derived with the same
+   *     `associatedTokenAddress` that `buildDepositForBurnWithHookInstruction`
+   *     uses. A rollup number can be right while the withdraw is still settling.
+   *   - It therefore catches a failed or partial UNSHIELD as well as a missing
+   *     REDISTRIBUTE, which is what the old check was really after.
+   *
+   * Called from inside `stepBridge`, after the claim, so there is no path to
+   * `depositForBurnWithHook` that skips it and so a resume that re-enters at
+   * POLL does not re-read a wallet the burn has already emptied.
+   *
+   * `protected` for the same reason `drive` is: a test reaches it without a
+   * MagicBlock server in the way.
    */
-  private async verifyRedistribute(flowId: string): Promise<void> {
-    const { store } = this.deps;
-    const record = this.requireFlow(flowId);
-
-    const claim = await store.claimStep(flowId, "redistribute");
-    if (claim.outcome !== "claimed") return;
-
-    const fresh = await this.deps.keys.freshWallet(flowId);
-    const client = this.magicblock();
-    const mint = USDC_MINT[record.network];
+  protected async assertFreshWalletFunded(
+    flowId: string,
+    record: FlowRecord,
+    fresh: Keypair,
+  ): Promise<void> {
+    const mint = new PublicKey(USDC_MINT[record.network]);
+    const ata = associatedTokenAddress(fresh.publicKey, mint);
     const amount = BigInt(record.amount);
 
-    logger.flow(flowId, "redistribute", "Checking the fresh wallet's private balance.");
+    logger.flow(flowId, "bridge", "Checking the fresh wallet's base-layer USDC before burning.");
 
     let balance: bigint;
     try {
-      await client.authenticate(fresh.publicKey.toBase58(), (challenge) =>
-        signMessageBase58(fresh, challenge),
-      );
-      const result = await client.getPrivateBalance(fresh.publicKey.toBase58(), mint);
-      balance = BigInt(result.amount);
+      const { value } = await this.rpc().getTokenAccountBalance(ata);
+      balance = BigInt(value.amount);
     } catch (cause) {
+      // An ATA that was never created makes the RPC *throw*, not return zero.
+      // That is exactly what "the withdraw never landed" looks like from here,
+      // so it must not be swallowed into a generic bridge failure.
       throw new StepError(
-        `Could not read the fresh wallet's private balance: ${describe(cause)}`,
-        "redistribute",
+        `Could not read the fresh wallet's USDC token account ${ata.toBase58()} on the ` +
+          `Solana base layer: ${describe(cause)}`,
+        "bridge",
         {
           cause,
           recoverable: true,
           hint:
-            "A 401 or 422 from /v1/spl/login means the handshake signed the wrong thing — " +
-            "that is OQ-1 and still unresolved (observed: 422 Unprocessable Entity against " +
-            "the live API on 2026-11-27, signing the challenge as UTF-8 bytes). The funds, " +
-            "if they arrived, are safe in the fresh wallet's private balance; retry once " +
-            "the handshake is settled.",
+            "Nothing has been burned. A missing token account means step 4 (UNSHIELD) did " +
+            "not deliver, usually because step 3 was never signed — submit the confidential " +
+            "transfer to the fresh wallet and start the flow again. " +
+            "Otherwise check that SOLANA_RPC_URL points at the same cluster as LETHE_NETWORK.",
         },
       );
     }
 
     if (balance < amount) {
       throw new StepError(
-        `The fresh wallet holds ${baseUnitsToUsdc(balance)} USDC but the intent was for ` +
-          `${baseUnitsToUsdc(amount)} USDC. The redistribute has not arrived.`,
-        "redistribute",
+        `The fresh wallet holds ${baseUnitsToUsdc(balance)} USDC on the base layer but the ` +
+          `intent was for ${baseUnitsToUsdc(amount)} USDC. Refusing to burn a short balance.`,
+        "bridge",
         {
           recoverable: true,
-          hint: "Submit step 3 (the confidential transfer to the fresh wallet), then start again.",
+          hint:
+            "Nothing has been burned and whatever did arrive is still in the fresh wallet. " +
+            "If step 3 (the confidential transfer to the fresh wallet) was never signed, " +
+            "submit it and start the flow again; if it was, step 4 (UNSHIELD) is still " +
+            "settling, so retry in a moment.",
         },
       );
     }
 
-    await store.completeStep(flowId, "redistribute", {
-      fundsLocation: "fresh-private",
-      detail: `private balance ${balance}`,
+    logger.flow(flowId, "bridge", "Fresh wallet is funded on the base layer.", {
+      balance: balance.toString(),
     });
-    logger.flow(flowId, "redistribute", "Funds are in the fresh wallet's private balance.");
   }
 
   /** Step 4 — UNSHIELD. Gasless, so the fresh wallet never needs SOL. */
@@ -331,6 +399,8 @@ export class FlowEngine {
    *
    * Order matters here and it is not arbitrary:
    *
+   *   0. Check the fresh wallet's **base-layer** balance. It is the account the
+   *      burn debits, and burning a short balance is not recoverable.
    *   1. PREFLIGHT the **relay**, not the destination. The relay is what goes
    *      into `hookData`, and a CCTP deposit to a HyperCore account Hyperliquid
    *      has never seen fails *silently* — no revert, no event, funds gone.
@@ -379,6 +449,8 @@ export class FlowEngine {
 
     const fresh = await keys.freshWallet(flowId);
     const amount = BigInt(record.amount);
+
+    await this.assertFreshWalletFunded(flowId, record, fresh);
 
     const proof = await preflightRecipient({ network: record.network, address: record.relay });
     const feeQuote = await quoteFees({ network: record.network });
@@ -433,37 +505,112 @@ export class FlowEngine {
   /**
    * Assemble and submit the burn transaction.
    *
-   * TODO(step:bridge): the sponsor must be the fee payer and the fresh wallet
-   * the burn authority — a different account paying is exactly the trick that
-   * lets a zero-SOL wallet transact (ADR-0004). Submission needs an RPC client
-   * against `config.solanaRpcUrl`; `buildDepositForBurnWithHookInstruction` has
-   * to land first (OQ-2) for any of this to be testable, so it is deliberately
-   * left as the single remaining gap rather than written blind.
+   * A legacy `Transaction`, not a v0 one: the burn resolves eighteen accounts
+   * and needs no address lookup table, so a legacy message carries it with room
+   * to spare, and `signBuiltTransaction` already speaks legacy for step 4.
+   *
+   * Three signers, each for a different reason:
+   *
+   *   - **sponsor** — fee payer and `event_rent_payer`. ADR-0004: the fresh
+   *     wallet holds zero SOL and must never be funded, because one SOL
+   *     transfer into it rebuilds the public A→F edge this pipeline exists to
+   *     remove. The assertion below is that rule expressed in code rather than
+   *     in a comment; if the shape of this function ever changes, it is what
+   *     breaks.
+   *   - **fresh** — the burn authority. `plan.owner` is checked against it, so
+   *     a plan built for a different wallet cannot be signed by this one.
+   *   - **messageSentEventData** — the CCTP program allocates its `MessageSent`
+   *     account at this address, so it has to co-sign its own creation.
+   *
+   * `protected` so the signer set and the fee payer can be asserted offline,
+   * which is the only way those invariants get checked without burning money.
    */
-  private async submitBridge(
-    _instruction: TransactionInstruction,
-    _plan: BridgePlan,
+  protected async submitBridge(
+    instruction: TransactionInstruction,
+    plan: BridgePlan,
     sponsor: Keypair,
     fresh: Keypair,
-    // Unused until submitBridge actually submits, but it MUST co-sign: the CCTP
-    // program allocates the MessageSent account at this address.
-    _messageSentEventData: Keypair,
+    messageSentEventData: Keypair,
   ): Promise<string> {
-    // Built so the fee-payer invariant is expressed in code rather than in a
-    // comment: if this ever changes shape, the assertion is what breaks.
     const transaction = new Transaction();
     transaction.feePayer = sponsor.publicKey;
     if (transaction.feePayer.equals(fresh.publicKey)) {
       throw new StepError("The fresh wallet cannot pay for its own burn.", "bridge");
     }
+    if (!plan.owner.equals(fresh.publicKey)) {
+      // Signing a plan built for another wallet would burn against a hook and a
+      // fee quote that were never checked for this flow.
+      throw new StepError(
+        "The bridge plan names a different burn authority than the fresh wallet this flow " +
+          "is signing with. Refusing to submit.",
+        "bridge",
+      );
+    }
+    transaction.add(instruction);
 
-    throw new StepNotImplementedError(
-      "bridge",
-      "The CCTP burn transaction cannot be submitted yet: the instruction builder in " +
-        "@lethe/cctp is not implemented (OQ-2), so there is nothing to put in a transaction.",
-      "Nothing has been burned and no USDC is at risk — the funds are in the fresh wallet " +
-        "on Solana. Retry once buildDepositForBurnWithHookInstruction lands.",
-    );
+    const rpc = this.rpc();
+    // Fetched last, so the window between "blockhash" and "submitted" is as
+    // short as the code allows.
+    const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash();
+    transaction.recentBlockhash = blockhash;
+    transaction.sign(sponsor, fresh, messageSentEventData);
+
+    let signature: string;
+    try {
+      signature = await rpc.sendRawTransaction(transaction.serialize());
+    } catch (cause) {
+      // A rejected send never reached the ledger, so the USDC is untouched.
+      // Saying so is the difference between a retry and a panic.
+      throw new StepError(`The RPC refused the burn transaction: ${describe(cause)}`, "bridge", {
+        cause,
+        recoverable: true,
+        hint:
+          "Nothing was burned — the funds are still in the fresh wallet on Solana. A " +
+          "blockhash-expired or insufficient-sponsor-SOL failure arrives this way; check " +
+          "the sponsor's balance and start the flow again.",
+      });
+    }
+
+    let confirmation: { value: { err: unknown } };
+    try {
+      confirmation = await rpc.confirmTransaction({ signature, blockhash, lastValidBlockHeight });
+    } catch (cause) {
+      // The send succeeded and only the *confirmation* is unknown, so this is
+      // the one failure in the file where the money may already have moved.
+      // `start` refuses to re-drive a failed flow, which is what keeps the
+      // retry out of a human's hands here — do not soften that to recoverable.
+      throw new StepError(
+        `Lost track of burn transaction ${signature}: ${describe(cause)}`,
+        "bridge",
+        {
+          cause,
+          // `recoverable` defaults to true, and true is wrong here: the CLI
+          // renders it as "try again", which is the one thing nobody should do.
+          recoverable: false,
+          hint:
+            "It may have landed. Look the signature up on an explorer before doing anything " +
+            "else: if it succeeded, the USDC is in flight and the flow needs resuming from " +
+            "POLL, and replaying the burn would burn the same balance twice.",
+        },
+      );
+    }
+
+    if (confirmation.value.err) {
+      // Confirmed as failed is the good kind of bad news: the transaction is on
+      // chain, it reverted, and nothing was burned.
+      throw new StepError(
+        `The burn transaction ${signature} failed on chain: ${JSON.stringify(confirmation.value.err)}`,
+        "bridge",
+        {
+          recoverable: true,
+          hint:
+            "No USDC was burned — a failed Solana transaction moves nothing but the fee, " +
+            "which the sponsor paid. Inspect the signature on an explorer before retrying.",
+        },
+      );
+    }
+
+    return signature;
   }
 
   /** Step 6 — POLL. Read-only, so safe to repeat. */
@@ -535,17 +682,19 @@ export class FlowEngine {
     const relay = keys.relays.find((candidate) => candidate.address === record.relay);
     assertRelaySigner(relay, record.relay);
 
-    const usdSend = await resolveUsdSend();
     const amount = BigInt(record.quote.netAmount);
 
     logger.flow(flowId, "forward", `Forwarding ${baseUnitsToUsdc(amount)} USDC from the relay.`);
 
-    const result = await usdSend({
+    const request: UsdSendRequest = {
       network: record.network,
-      privateKeyHex: relay.privateKeyHex,
+      // `privateKey`, not `privateKeyHex`: the field name is `usdSend`'s, and
+      // getting it wrong used to compile.
+      privateKey: relay.privateKeyHex,
       destination: record.destination,
       amount,
-    });
+    };
+    const result = await usdSend(request);
 
     await store.completeStep(flowId, "forward", {
       fundsLocation: "relay",
@@ -599,6 +748,19 @@ export class FlowEngine {
       network: this.deps.config.network,
       baseUrl: this.deps.config.magicblockPaymentsUrl,
     });
+  }
+
+  /**
+   * The base-layer RPC, built once per engine and only when first needed.
+   *
+   * Constructing a `Connection` opens no socket, but building it lazily keeps
+   * an engine that never reaches step 5 from caring whether `solanaRpcUrl` is
+   * reachable — and keeps the offline tests honest, since a test that injects
+   * `deps.rpc` never constructs one at all.
+   */
+  private rpc(): EngineRpc {
+    this.connection ??= this.deps.rpc ?? new Connection(this.deps.config.solanaRpcUrl, "confirmed");
+    return this.connection;
   }
 }
 
@@ -656,45 +818,25 @@ function buildBridgeInstruction(
       messageSentEventData,
     });
   } catch (cause) {
-    throw new StepNotImplementedError(
-      "bridge",
-      `The CCTP burn instruction cannot be built yet: ${describe(cause)}`,
-      "Funds are in the fresh wallet on Solana, fully reachable, and nothing has been " +
-        "burned. Retry once OQ-2 lands.",
+    // Not "unimplemented" — the builder landed. A throw here is a real failure
+    // in it, and saying otherwise would send the next reader to OQ-2 for a day.
+    throw new StepError(`Could not build the CCTP burn instruction: ${describe(cause)}`, "bridge", {
       cause,
-    );
+      recoverable: true,
+      hint:
+        "Funds are in the fresh wallet on Solana, fully reachable, and nothing has been " +
+        "burned. This is a bug in buildDepositForBurnWithHookInstruction or a plan it " +
+        "rejects, not a missing feature — read the cause before retrying.",
+    });
   }
-}
-
-/**
- * Look up the step 7 signer on `@lethe/hyperliquid`.
- *
- * TODO(step:forward): `usdSend` is being implemented in `packages/hyperliquid`
- * (**OQ-5**). It is resolved at call time rather than imported at the top of
- * this file so that the orchestrator builds and serves `/v1/intent` before it
- * exists — steps 1–2 need no network and no funds, and they are what unblocks
- * the UI. The contract expected is `UsdSendRequest` above.
- */
-async function resolveUsdSend(): Promise<UsdSendFn> {
-  const module = (await import("@lethe/hyperliquid")) as unknown as Record<string, unknown>;
-  const candidate = module.usdSend;
-
-  if (typeof candidate !== "function") {
-    throw new StepNotImplementedError(
-      "forward",
-      "`usdSend` is not exported by @lethe/hyperliquid yet, so the relay cannot forward to " +
-        "the user's account. The USDC is credited to the relay and is not lost.",
-      "This is OQ-5: the EIP-712 payload, the per-network signature domain, and whether " +
-        "there is a transfer fee are all still unverified. Run spikes/05-hypercore-usdsend.ts.",
-    );
-  }
-
-  return candidate as UsdSendFn;
 }
 
 /** Where the money sits when a given step fails. */
 function fundsLocationFor(step: Step): FundsLocation | undefined {
   switch (step) {
+    // No step of the pipeline fails as `redistribute` any more — the base-layer
+    // gate reports as `bridge`. Kept because a record written by an older
+    // process can still be sitting on disk at that step when it is resumed.
     case "redistribute":
       return "pool";
     case "unshield":

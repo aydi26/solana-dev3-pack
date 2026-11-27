@@ -123,6 +123,18 @@ A 401 on `getPrivateBalance` means the handshake was skipped, **not** that the b
 is zero. The client throws a clear error rather than returning zero, because "your
 money is gone" and "you forgot to log in" must never look alike.
 
+**This is the only call in the package that requires a token**, and as of 2026-11-27 it is
+the only one nothing on the money path makes. `POST /v1/spl/login` answered **422** against
+the live API (**OQ-1**, unexplained), so the orchestrator's pre-burn check was moved to a
+Solana base-layer token-account read — same account the burn debits, no bearer token. The
+client attaches an authorization header only when a token exists, so `deposit`, `transfer`,
+`withdraw` and `sendTransaction` are unaffected either way.
+
+What the 422 still blocks: **showing a user their rollup balance**, the anonymity-set
+number in [privacy model §3.4](../../docs/02-privacy-model.md), and a `rescue` command that
+would need to read a stranded private balance first. Do not put an authenticated call back
+on the path to a transfer in order to work around it.
+
 ## Gasless mode — why it matters here
 
 `gasless: true` makes MagicBlock's sponsor pay the transaction fee instead of the

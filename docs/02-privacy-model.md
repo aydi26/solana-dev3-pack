@@ -22,14 +22,25 @@ it does not remove us from the trust boundary._
 | Existence of a transfer between A and fresh    | public     | hidden                       |
 | **The destination HyperCore account**          | **public** | **hidden — by design only⚠** |
 
-⚠ **The last row is not true of the code today.** It is what
-[ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) buys _once the relay
-exists_: the destination travels in an encrypted intent and in a HyperCore-internal
-`usdSend`, appearing in no Solana transaction. But there is no relay in the
-implementation — `packages/core/src/flow.ts` and `apps/cli/src/commands/plan.ts` both
-pass the **user's own** destination as `hyperCoreRecipient`, so it is still encoded in
-`hookData` inside a public Solana burn, exactly as in the four-leg flow. Until step 5
-names a relay, **do not describe the destination as hidden.** Tracked in §7's third list.
+⚠ **The last row is written in code and not yet demonstrated on a chain.** Updated
+2026-11-27. What changed: the orchestrator's step 5 now passes the **relay** as
+`hyperCoreRecipient` and preflights the relay rather than the user's account
+(`FlowEngine.stepBridge`), so on that path the destination travels only in the intent and
+in the step 7 `usdSend`, exactly as
+[ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) intended.
+
+Two reasons that is not yet a property you may claim:
+
+1. **No burn has landed.** The burn is wired and simulated, never submitted (**OQ-2**). A
+   row in this table describes what an observer sees, and no observer has seen anything.
+2. **The other path still leaks it.** `packages/core/src/flow.ts` and
+   `apps/cli/src/commands/plan.ts` — what `cli plan` and `cli run` use — still pass the
+   **user's own** destination. Anything built or demonstrated through the CLI puts the
+   destination in `hookData`, exactly as in the four-leg flow.
+
+So: **do not describe the destination as hidden**, and when demonstrating from the CLI,
+say that it is visible. §7's third list states the exact condition that unlocks the
+sentence.
 
 Even once it is hidden on Solana, it remains visible to Hyperliquid and to us — see §2.
 
@@ -99,12 +110,19 @@ attestation of the measurement with the Solana Foundation's confidential-compute
 
 Accepted is not shipped. Where it stands:
 
-| Piece                                 | State                                                    |
-| ------------------------------------- | -------------------------------------------------------- |
-| TDX client — derivation, ECIES, quote | ✅ `apps/orchestrator/src/tee.ts`, three modes           |
-| Orchestrator service that uses it     | 🚧 does not exist                                        |
-| Deployed to a real TDX CVM            | ⬜ not deployed; `isHardwareBacked` is false in dev      |
-| On-chain attestation (Mode A)         | ⬜ devnet-only verifier, explicitly not production-ready |
+| Piece                                 | State                                                                 |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| TDX client — derivation, ECIES, quote | ✅ `apps/orchestrator/src/tee.ts`, three modes                        |
+| Orchestrator service that uses it     | ✅ exists; drives steps 2 and 4–7 (wired, not live-verified)          |
+| Deployed to a real TDX CVM            | ⬜ not deployed; `isHardwareBacked` is false everywhere it runs today |
+| On-chain attestation (Mode A)         | ⬜ devnet-only verifier, explicitly not production-ready              |
+
+The service existing makes this section **more** load-bearing, not less: there is now a
+process that really does receive destinations and really does hold fresh-wallet keys, and
+it is not in an enclave. One guard is worth naming because it is the only mechanical
+defence: `stepBridge` refuses a **mainnet** burn unless
+`keys.provenance.freshWallet === "tee-derived"`, so a mock-mode or simulator-mode process
+cannot move real money even if someone sets every other variable.
 
 **Until the orchestrator actually runs in `dstack` mode on real hardware, the paragraph
 above is the truth and nothing in a pitch, README, or demo script may contradict it.** A
@@ -121,6 +139,14 @@ Note what ECIES buys over the TLS-terminates-in-the-CVM construction the first d
 ADR-0009 specified: the ciphertext can cross any number of untrusted hops, so the
 guarantee no longer depends on deployment topology. One load balancer added later cannot
 quietly put the destination in plaintext outside the enclave.
+
+**Only half of that is in use.** The orchestrator can decrypt an ECIES intent —
+`tee.decryptDestination` and the gate in `intent.ts` that refuses a plaintext destination
+once `isHardwareBacked` is true — but **the browser does not encrypt one.** `apps/web`
+pulls in no ECIES library, so today a destination arrives as plaintext over TLS and the
+refusal does not fire, because no deployment is hardware-backed. Both halves have to be
+true at once before the §7 sentence about nobody on the path reading the destination
+unlocks; do not read the paragraph above as a description of the live flow.
 
 ### Custody
 
@@ -140,6 +166,33 @@ flows are in flight.**
 Nothing in this repo may describe Lethe as self-custodial, and
 `packages/core`'s `PartialFlowError.userCanRecover` is true for exactly two of six funds
 locations: `wallet-a` and `pool`.
+
+### Circle is not swappable, and that matters on mainnet
+
+**Hyperliquid's legacy Bridge2 is deprecated. CCTP is the sanctioned deposit rail.**
+Recorded 2026-11-27.
+
+Read that as a trust statement, not a trivium. It means there is **no second rail** to
+fall back to if Circle stalls, censors a transfer, or changes the forwarder: the row above
+that says "Circle · transfers stall or are censored · the link is unaffected" describes a
+liveness failure with no alternative route, and on **mainnet** that is the only way the
+user's money reaches HyperCore. Three consequences worth stating before someone proposes
+otherwise:
+
+- **Do not design a Bridge2 fallback.** A deprecated bridge is a worse place to put real
+  money than a stalled flow, and routing around Circle would mean a different `hookData`
+  contract and a different set of addresses, verified for neither network.
+- The **Arbitrum fallback in [OQ-2](03-open-questions.md)** is a fallback _within_ CCTP
+  (Solana → Arbitrum → HyperCore), not away from it. It changes the hop count, not the
+  trust boundary.
+- The **relay must be pre-activated on Hyperliquid mainnet** precisely because Circle's
+  forwarding service enforces mainnet existence. That requirement comes with the
+  sanctioned rail; it is not a devnet quirk we could engineer away.
+
+Privacy impact: none directly — Circle already sees the fresh wallet and the relay, and
+nothing more. The honest framing for a judge who asks "what if Circle says no?" is
+"the transfer stalls, the funds are recoverable from wherever the flow record says they
+are, and there is no alternative bridge we would be willing to use."
 
 Two of the remaining assumptions deserve emphasis:
 
@@ -176,6 +229,13 @@ and it silently destroys the product.
 - `checkGuardrails` refuses to start if neither is configured.
 - `assertWalletBUnfunded` throws if the fresh wallet has any SOL balance at all —
   catching a manual `solana transfer` by a tired human.
+- In the orchestrator, `signBuiltTransaction(..., { mustNotPayFees })` **refuses to sign**
+  any MagicBlock-built transaction whose fee payer is the fresh wallet, and
+  `submitBridge` asserts the same before the burn. Enforced at the two points where it
+  could be broken, rather than reviewed for.
+- Step 5 is a separate transaction from step 4 for this reason among others — merging
+  them would hand the burn to a fee payer we do not control. See
+  [ADR-0010](adr/0010-four-on-chain-transactions-is-the-floor.md).
 
 ADR-0008 made this structurally easier rather than harder: the orchestrator owns the
 fresh wallet, so paying its fees is no longer a privacy question at all. The rule that
@@ -285,8 +345,10 @@ Say these plainly rather than letting anyone infer otherwise.
   `isSanctioned` and refuses.
 - **Not amount privacy end to end.** Deposit and withdrawal amounts are public; only
   the hop between them is hidden.
-- **Not a working end-to-end pipeline.** Step 5's instruction assembly and step 7 are
-  unimplemented, and six open questions are unresolved.
+- **Not a demonstrated end-to-end pipeline.** Every step is wired, and **no flow has run
+  against a live network**: no burn has landed (**OQ-1**, **OQ-2**) and no `usdSend` has
+  been accepted (**OQ-5**). "The code is complete" and "it works" are different sentences
+  and only the first one is available.
 
 ## 6. Threat model summary
 
@@ -329,14 +391,21 @@ against it.
 
 **Not fine _yet_** — true only after the matching work ships, and forbidden until then:
 
-| Sentence                                                              | Unlocked by                                                                         |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| **"The destination address never appears in a Solana transaction."**  | **Step 5 naming a relay instead of the user's destination. The code does not yet.** |
-| "The mapping is hardware-protected; we cannot read it."               | The orchestrator running in `dstack` mode on real TDX                               |
-| "Nobody on the path can read the destination — not the host, not us." | The same, plus ECIES intents in the live flow                                       |
-| "You can verify the measurement on Solana."                           | Attestation Mode A, shipped and devnet-verified                                     |
-| "It works end to end."                                                | **OQ-2** and **OQ-5** resolved, and a successful run                                |
-| "Deposits are unlinkable in practice."                                | **OQ-1**'s anonymity-set measurement                                                |
+| Sentence                                                              | Unlocked by                                                                                                                                                        |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **"The destination address never appears in a Solana transaction."**  | **A landed burn whose `hookData` names the relay.** The orchestrator's code does name it; no burn exists (**OQ-2**), and the CLI path still names the destination. |
+| "The mapping is hardware-protected; we cannot read it."               | The orchestrator running in `dstack` mode on real TDX                                                                                                              |
+| "Nobody on the path can read the destination — not the host, not us." | The same, plus ECIES intents in the live flow                                                                                                                      |
+| "You can verify the measurement on Solana."                           | Attestation Mode A, shipped and devnet-verified                                                                                                                    |
+| "It works end to end."                                                | One completed devnet flow. **OQ-1**, **OQ-2** and **OQ-5** all now turn on the same missing thing — a run. Written code does not unlock this row.                  |
+| "Deposits are unlinkable in practice."                                | **OQ-1**'s anonymity-set measurement                                                                                                                               |
+
+**The first row changed character on 2026-11-27 and stays forbidden.** It used to be
+false in the code; it is now true in the code and unobserved on chain. That is exactly the
+distinction this list exists to hold: a claim about what an observer sees is settled by a
+transaction, never by a diff. The sentence that is allowed instead — "the burn is built to
+name a relay, and we have not landed one yet" — is longer, true, and survives a judge
+opening an explorer.
 
 ### One carve-out: the product name and tagline
 

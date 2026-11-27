@@ -73,7 +73,8 @@ const docsTree = [
         content: {
           title: "The Seven Steps",
           body:
-            "You sign exactly twice — DEPOSIT and REDISTRIBUTE. Everything after that is the " +
+            "You sign once. DEPOSIT and REDISTRIBUTE are built together and presented in a " +
+            "single wallet approval, so two transactions cost you one click. Everything after that is the " +
             "orchestrator's work. PREFLIGHT runs before any of it and gates the burn.",
           subsections: [
             {
@@ -346,13 +347,15 @@ const docsTree = [
         {
           title: "Read these before demoing",
           items: [
-            "You sign exactly twice. If anything asks for a third signature, something has drifted from the design.",
+            "One approval covers both transactions you sign. If the second one sits unsent long enough for its " +
+              "blockhash to expire, the app asks again — that is the documented recovery path, not a defect.",
             "The premise is that you are funding an account you already trade from, so the destination already exists. PREFLIGHT is a typo catcher, not a product blocker.",
             "A fresh HyperCore account pays Hyperliquid 1 USDC to activate. A 1.00 USDC deposit to a new account credits zero.",
             "On testnet, Circle refuses recipients that do not exist on Hyperliquid mainnet, so a genuinely fresh address cannot be demoed on testnet at all.",
             "Minimum transfer is 5 USDC. Smaller transfers work and deliver crumbs, which reads as a bug.",
             "The demo runs the whole flow in under a minute. That is the worst case for timing correlation and we say so rather than let anyone assume otherwise.",
-            "Execution of the bridge leg currently runs from the CLI. The Solana CCTP instruction builder is the last open piece.",
+            "Every step is wired, including the burn and the HyperCore forward. What is not yet proven is a run " +
+              "against a live network — see the open questions.",
           ],
         },
       ],

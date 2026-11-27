@@ -34,7 +34,11 @@ and the only defence is being able to re-check where a number came from at 2 a.m
   Every `UNVERIFIED` constant has a matching ❓ in
   [`docs/03-open-questions.md`](../../docs/03-open-questions.md).
 
-Currently `UNVERIFIED`: the **testnet** `CctpForwarder` address on HyperEVM (**OQ-3**).
+Currently `UNVERIFIED`: the **testnet** `CctpForwarder` address on HyperEVM (**OQ-3**) —
+and note that **OQ-3 was attempted on 2026-11-27 and could not be completed**, because the
+HyperEVM testnet RPC did not answer. An `UNVERIFIED` that has survived an attempt is worse
+than one nobody has tried; it needs a different route (another RPC, or an explorer API),
+not another reading of the same page.
 
 **Currently missing entirely:** the constants
 [ADR-0009](../../docs/adr/0009-run-the-orchestrator-in-a-tee.md) introduces — the Solana

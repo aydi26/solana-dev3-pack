@@ -9,17 +9,25 @@ guidance is kept at the bottom, demoted deliberately, not deleted.
 
 ## Before you plan a run at all
 
-| Gate                                   | State                                        | Consequence                                        |
-| -------------------------------------- | -------------------------------------------- | -------------------------------------------------- |
-| Step 5 instruction assembly (**OQ-2**) | 🚧 throws `NotImplementedError`              | **A live run stops at BRIDGE.** Nothing is burned. |
-| Step 7 `usdSend` (**OQ-5**)            | ⬜ unimplemented, unverified                 | The flow cannot reach the destination yet.         |
-| Orchestrator service                   | 🚧 does not exist; steps 2, 6, 7 are unwired | Steps 4–7 are not driven by anything today.        |
-| Testnet `CctpForwarder` (**OQ-3**)     | ❓ UNVERIFIED                                | **Do not run any testnet bridge until it is ✅.**  |
-| Escape hatch (**OQ-6**)                | ❓ open                                      | Blocks mainnet, full stop.                         |
+| Gate                               | State                                                       | Consequence                                                          |
+| ---------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------- |
+| Step 5 burn (**OQ-2**)             | ⏳ built and simulated clean on devnet; **never submitted** | A live run reaches BRIDGE and submits for the first time on stage.   |
+| Step 7 `usdSend` (**OQ-5**)        | ⏳ written, signature server-confirmed; **never accepted**  | The first real FORWARD would happen with a user's USDC in the relay. |
+| Private round trip (**OQ-1**)      | ❓ never run on `devnet-private`                            | Steps 1, 3 and 4 are unproven. This is most of the product.          |
+| Orchestrator service               | ✅ exists, drives 2 and 4–7, resumes on restart             | Wired, not live-verified. Nothing here has moved money.              |
+| Testnet `CctpForwarder` (**OQ-3**) | ❓ UNVERIFIED — a live check could not reach the RPC        | **Do not run any testnet bridge until it is ✅.**                    |
+| Escape hatch (**OQ-6**)            | ❓ open (durable resume done; redeploy case not)            | Blocks mainnet, full stop.                                           |
 
-So the honest plan for the 29th is: **demonstrate the steps that work on devnet, and show
-the recording for the rest.** Do not script a narration that implies a complete live run
-until one has actually happened. See [privacy model §7](02-privacy-model.md), third list.
+**The shape of the risk changed and the size of it did not.** A week ago the blockers were
+missing functions; now they are missing runs. That is better — code can be reviewed,
+whereas an unrun path cannot — but it means the first execution of `submitBridge` and of
+`usdSend` happens whenever someone presses the button, and **nobody should let that be
+during the presentation.**
+
+So the honest plan for the 29th is unchanged: **rehearse a real devnet run the day before,
+record it, and demonstrate what actually worked.** Do not script a narration that implies
+a complete live run until one has actually happened. See
+[privacy model §7](02-privacy-model.md), third list.
 
 ---
 
@@ -80,9 +88,14 @@ devnet.
       forwarder strands even test funds and wastes an afternoon. Two-minute check.
 - [ ] Dry run: `pnpm cli plan --recipient 0x… --amount 10 --network devnet`. Check the
       hook data and the credited amount.
-- [ ] Do a **full rehearsal** the day before. Not a dry run — a real devnet run, as far
-      as the pipeline currently goes.
+- [ ] Fund the sponsor and do a **full rehearsal** the day before. Not a dry run — a real
+      devnet run. Every step is wired now, so the rehearsal is the **first execution** of
+      `submitBridge` and of `usdSend` against a live network. Expect it to find something;
+      that is what it is for. Record the burn signature and the compute usage in
+      [open questions](03-open-questions.md) per [CONTEXT.md](../CONTEXT.md) rule 6.
 - [ ] Screen-record the rehearsal. If the live network fails, you still have a demo.
+- [ ] Check the demo wallet exposes `signAllTransactions`, so the one-popup narration is
+      true on the machine you present from.
 
 ### Critical: do not fund the sponsor or the relay from wallet A
 
@@ -95,18 +108,38 @@ If someone in the audience checks, this is what they will check.
 
 ### Running it
 
+Check the systems from the terminal, then run the flow in the browser. **`pnpm cli run`
+is not the demo path** — it uses the earlier local sequencing in `packages/core`, whose
+bridge submission is still a stub, so it cannot complete a flow regardless of the network.
+
 ```bash
 export LETHE_NETWORK=devnet
 export LETHE_MAX_AMOUNT_USDC=12
 
-pnpm cli doctor
-pnpm cli preflight --recipient 0xYourHyperliquidAddress
-pnpm cli plan --recipient 0xYourHyperliquidAddress --amount 10
-pnpm cli run  --recipient 0xYourHyperliquidAddress --amount 10
+pnpm cli doctor                                                   # four systems, ten seconds
+pnpm cli preflight --recipient 0xYourHyperliquidAddress           # typo catcher
+pnpm cli plan --recipient 0xYourHyperliquidAddress --amount 10    # dry run, signs nothing
 ```
 
 `--network devnet` on each command overrides `.env`, so you can switch without editing a
 file mid-presentation. `devnet` is also the default if `LETHE_NETWORK` is unset.
+
+Then the flow itself:
+
+```bash
+pnpm orchestrator              # :8787 — steps 2 and 4–7, needs LETHE_TEE_MOCK_SEED
+pnpm --filter @lethe/web dev   # :5173 — connect wallet, review the plan, deposit
+```
+
+The UI asks for **one** wallet approval covering steps 1 and 3, submits them in order, and
+then polls `GET /v1/flows/:id` while the orchestrator drives 4–7. Two things to know
+before you narrate it:
+
+- **A wallet without `signAllTransactions` will ask twice**, and the UI says so rather
+  than prompting silently. Check your demo wallet beforehand so the narration matches.
+- If step 3's blockhash expires while step 1 confirms, the UI asks for one more signature
+  and submits the REDISTRIBUTE alone. That is the designed path, not a failure — see
+  [ADR-0010](adr/0010-four-on-chain-transactions-is-the-floor.md).
 
 ### What to show on screen
 
@@ -115,12 +148,15 @@ Order matters. The last step is the proof; everything before it is the setup.
 1. **Your Hyperliquid account.** Its deposit history. "This is where I trade. Today it is
    funded from a wallet anyone can connect to me."
 2. **Wallet A on a Solana explorer.** Its full history. "This is me."
-3. **Run the flow.** Narrate the seven steps as they appear. You sign twice — the deposit
-   and the redistribute. Everything after that is the orchestrator's.
+3. **Run the flow.** Narrate the seven steps as they appear. **One approval** covers the
+   deposit and the redistribute — two transactions, one popup, and say why they are two:
+   putting them in one transaction would publish the link you are on stage to claim you
+   broke. Everything after that is the orchestrator's.
 4. **The fresh wallet on the explorer.** Created minutes ago. Took USDC out of a pool.
    **Nothing connects it to wallet A.**
 5. **Your Hyperliquid account again.** The balance went up. The deposit came from the
-   relay, same as everyone else's. _(Recording, until steps 5 and 7 land.)_
+   relay, same as everyone else's. _(Recording, until a burn and a forward have actually
+   landed once — OQ-2 and OQ-5.)_
 6. **Wallet A's history one more time.** A single deposit into the pool. No transfer to
    the fresh wallet, no SOL to it — nothing.
 
@@ -129,10 +165,15 @@ show, so slow down and say what you are _not_ seeing.
 
 ### Say this out loud
 
-The narration below describes the pipeline with steps 6 and 7 in place. **Until they are,
-cut the relay sentence** — without a relay the burn still names your destination in
-`hookData`, so an observer can see that your account was funded through the pool and for
-how much. The A↔destination link is what is hidden; the destination itself is not yet.
+The narration below describes the pipeline with the relay in place. The orchestrator's
+burn does name the relay, so **the relay sentence is allowed if and only if you are
+demonstrating the orchestrator path and a burn has actually landed.** Two cases where it
+is not:
+
+- **No burn has landed yet.** Then say "the burn is built to name a shared relay; we have
+  not landed one yet" — not "the destination never appears on chain".
+- **You are showing `cli plan` or `cli run`.** That path still puts your destination in
+  `hookData`. Cut the relay sentence and say the destination is visible.
 
 > "I just funded my own trading account. On chain you can see that someone put ten
 > dollars into a shared pool, and that my account received ten dollars from a relay that
@@ -178,7 +219,11 @@ destination" until the orchestrator actually runs in `dstack` mode. See
 - [ ] `LETHE_MAX_AMOUNT_USDC` set to just above the demo amount
 - [ ] Explorer tabs pre-opened for wallet A, the fresh wallet, and the Hyperliquid account
 - [ ] Phone hotspot ready
-- [ ] `.lethe/wallets/` writable, and you know what a `PartialFlowError` looks like
+- [ ] `.lethe/` writable — it holds the flow store the orchestrator resumes from, and
+      `.lethe/wallets/` — and you know what a `PartialFlowError` looks like
+- [ ] The orchestrator booted with `LETHE_TEE_MOCK_SEED` set, and a sponsor keypair
+      configured (`LETHE_SPONSOR_KEYPAIR` / `_PATH`) — without one, step 5 refuses with
+      "nothing can pay for the burn transaction"
 
 ## If it fails live
 
@@ -233,8 +278,16 @@ export LETHE_MAX_AMOUNT_USDC=12
 pnpm cli doctor
 pnpm cli preflight --recipient 0xYourHyperliquidAddress
 pnpm cli plan --recipient 0xYourHyperliquidAddress --amount 10
-pnpm cli run  --recipient 0xYourHyperliquidAddress --amount 10
+# then the flow through the orchestrator + UI, as on devnet
 ```
+
+Note a second lock you will hit here, deliberately: the engine **refuses a mainnet burn**
+unless the per-flow keys are hardware-backed (`keys.provenance.freshWallet ===
+"tee-derived"`), because otherwise the depositor-to-destination mapping is readable by
+whoever runs the process. A mainnet run therefore implies a real `dstack` deployment, not
+just two environment variables. There is also no second rail if Circle stalls —
+Hyperliquid's legacy Bridge2 is deprecated; see
+[privacy model §2](02-privacy-model.md).
 
 Additional preparation over the devnet path:
 

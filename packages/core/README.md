@@ -1,7 +1,15 @@
 # @lethe/core
 
-Step sequencing. The client packages each know how to talk to one external system;
-this package knows **the order and the rules**.
+The shared vocabulary of the pipeline — typed errors that name a step, the
+`FundsLocation` union, the guardrails, the fresh-wallet rule — plus `runFlow`, an
+**earlier local sequencing** of the Solana half that the CLI still uses.
+
+**Where the pipeline actually runs is [`apps/orchestrator`](../../apps/orchestrator/README.md).**
+It imports this package's errors and locations, and sequences the steps itself in
+`src/engine.ts`, because it also owns steps 2, 6 and 7 and the durable flow store.
+`runFlow` here stops at the bridge submission — see
+[What is not implemented](#what-is-not-implemented) — so read this README for the rules and
+the error contract, not as a description of the live path.
 
 ## What this package covers
 
@@ -13,26 +21,27 @@ drives the Solana half:
 PREFLIGHT → 1 DEPOSIT → 3 REDISTRIBUTE → 4 UNSHIELD → 5 BRIDGE
 ```
 
-| Step           | What                                                      | Who signs                        | Public? | Here?                   |
-| -------------- | --------------------------------------------------------- | -------------------------------- | ------- | ----------------------- |
-| PREFLIGHT      | Confirm the HyperCore recipient exists                    | nobody                           | —       | ✅                      |
-| 1 DEPOSIT      | The user deposits USDC into the private rollup            | wallet A                         | yes     | ✅                      |
-| 2 INTENT       | The user sends the encrypted destination                  | nobody                           | **no**  | ⬜ `apps/orchestrator`  |
-| 3 REDISTRIBUTE | Pool balance → the fresh wallet's balance, inside the TEE | wallet A                         | **no**  | ✅                      |
-| 4 UNSHIELD     | The fresh wallet withdraws to the Solana base layer       | fresh wallet                     | yes     | ✅                      |
-| 5 BRIDGE       | CCTP burn with the `cctp-forward` hook, naming the relay  | fresh wallet (sponsor pays fees) | yes     | 🚧 throws — **OQ-2**    |
-| 6 POLL         | Wait for HyperCore to credit the relay                    | nobody                           | —       | ⬜ `@lethe/hyperliquid` |
-| 7 FORWARD      | `usdSend` from the relay to the user's account            | relay key                        | HC-only | ⬜ unimplemented, OQ-5  |
+| Step           | What                                                      | Who signs                        | Public? | Here?                                               |
+| -------------- | --------------------------------------------------------- | -------------------------------- | ------- | --------------------------------------------------- |
+| PREFLIGHT      | Confirm the HyperCore recipient exists                    | nobody                           | —       | ✅                                                  |
+| 1 DEPOSIT      | The user deposits USDC into the private rollup            | wallet A                         | yes     | ✅                                                  |
+| 2 INTENT       | The user sends the encrypted destination                  | nobody                           | **no**  | ⬜ `apps/orchestrator`                              |
+| 3 REDISTRIBUTE | Pool balance → the fresh wallet's balance, inside the TEE | wallet A                         | **no**  | ✅                                                  |
+| 4 UNSHIELD     | The fresh wallet withdraws to the Solana base layer       | fresh wallet                     | yes     | ✅                                                  |
+| 5 BRIDGE       | CCTP burn with the `cctp-forward` hook, naming the relay  | fresh wallet (sponsor pays fees) | yes     | 🚧 plan only — `submitBridge` is a stub             |
+| 6 POLL         | Wait for HyperCore to credit the relay                    | nobody                           | —       | ⬜ `@lethe/hyperliquid`                             |
+| 7 FORWARD      | `usdSend` from the relay to the user's account            | relay key                        | HC-only | ⬜ `@lethe/hyperliquid`, driven by the orchestrator |
 
-Steps 2, 6 and 7 belong to [`apps/orchestrator`](../../apps/orchestrator/README.md),
-which does not exist yet. **The pipeline does not run end to end.**
+Steps 2, 6 and 7 belong to [`apps/orchestrator`](../../apps/orchestrator/README.md), which
+now drives 4–7 for real. **`runFlow` here does not**, and will not be extended to: the
+orchestrator path supersedes it.
 
-One consequence worth stating plainly: because steps 6 and 7 are missing, `runFlow` passes
-the **user's own** destination to `buildBridgePlan`, not a relay. So the destination is
-still encoded in `hookData` in a public Solana transaction, exactly as in the four-leg
-flow. Routing through a relay is part of building the orchestrator, and until it exists
-nothing here may describe the destination as hidden —
-[privacy model §7](../../docs/02-privacy-model.md).
+One consequence worth stating plainly: `runFlow` passes the **user's own** destination to
+`buildBridgePlan`, not a relay, because it has no relay pool. So anything planned or run
+through this package (and therefore through `apps/cli`) encodes the destination in
+`hookData` in a public Solana transaction, exactly as in the four-leg flow. The
+orchestrator passes `record.relay` instead. Neither has landed a burn, so nothing here may
+describe the destination as hidden — [privacy model §7](../../docs/02-privacy-model.md).
 
 `Leg` and `LegError` remain as deprecated aliases of `Step` and `StepError` so older call
 sites keep compiling. Do not use them in new code.
@@ -156,13 +165,18 @@ rollup RPC — getting it wrong sends the transaction nowhere (**OQ-1**).
 
 ## What is not implemented
 
-`BRIDGE` throws. `buildDepositForBurnWithHookInstruction` in
-[`@lethe/cctp`](../cctp/README.md) needs the Anchor plumbing, and `submitBridge`
-here needs to assemble a transaction with the **sponsor** as fee payer and the fresh
-wallet as burn authority.
+**`submitBridge` in `src/flow.ts` throws** — "Bridge submission is not implemented yet." —
+and that is the only missing piece in `runFlow`. The reason has changed:
+`buildDepositForBurnWithHookInstruction` in [`@lethe/cctp`](../cctp/README.md) **exists**
+and simulates clean on devnet, so this is no longer blocked on **OQ-2**. What is missing is
+the local transaction assembly: sponsor as fee payer, fresh wallet as burn authority, plus
+the throwaway `messageSentEventData` signer.
 
-Everything before it is wired. Tracked as **OQ-2** in
-[`docs/03-open-questions.md`](../../docs/03-open-questions.md).
+That assembly **does** exist, in `FlowEngine.submitBridge` in
+[`apps/orchestrator/src/engine.ts`](../../apps/orchestrator/src/engine.ts). Before porting
+it back here, ask whether the CLI should drive a flow at all: the orchestrator holds the
+relay pool, the flow store and the keys, and a second implementation of an irreversible
+burn is a second thing to get wrong.
 
 Steps 2, 6 and 7 are not here at all, by design — they are the orchestrator's.
 

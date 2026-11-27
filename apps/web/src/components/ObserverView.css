@@ -143,6 +143,18 @@
   background: rgba(252, 0, 123, 0.05);
 }
 
+/* A live run can stop on a step. Stated, not dimmed: the 0.45 opacity of a
+   pending row reads as "not reached yet", which is the opposite of what
+   happened. #ff4d4d is the same refusal colour as .preflight-bad. */
+.observer-row.failed {
+  opacity: 1;
+  background: rgba(255, 77, 77, 0.06);
+}
+
+.observer-rail-dot.failed {
+  background: #ff4d4d;
+}
+
 .observer-cell {
   display: flex;
   flex-direction: column;

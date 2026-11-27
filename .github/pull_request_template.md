@@ -6,16 +6,25 @@
 
 <!-- What problem does it solve? Link the issue: Closes #__ -->
 
-## Leg
+## Step
 
-<!-- Which leg of the flow does this touch? Delete the ones that don't apply. -->
+<!-- Which step of the pipeline does this touch? Delete the ones that don't apply.
+     These are the seven names used everywhere in the repo — see CONTEXT.md. -->
 
-- [ ] SHIELD — wallet A deposits into the Private Ephemeral Rollup
-- [ ] HOP — confidential A → B transfer inside the enclave
-- [ ] UNSHIELD — wallet B withdraws to the Solana base layer
-- [ ] BRIDGE — CCTP V2 burn with `cctp-forward` hook to HyperCore
+- [ ] 1 DEPOSIT — the user deposits into the Private Ephemeral Rollup
+- [ ] 2 INTENT — the destination reaches the orchestrator, off-chain
+- [ ] 3 REDISTRIBUTE — confidential transfer to the fresh wallet, inside the enclave
+- [ ] 4 UNSHIELD — the fresh wallet withdraws to the Solana base layer
+- [ ] 5 BRIDGE — CCTP V2 burn with `cctp-forward` hook, naming the relay
+- [ ] 6 POLL — wait for HyperCore to credit the relay
+- [ ] 7 FORWARD — `usdSend` from the relay to the user's own account
 - [ ] PREFLIGHT — recipient-existence safety check
 - [ ] None / cross-cutting (tooling, docs, CI)
+
+**Does this change how many transactions reach a chain, or how many times the user's
+wallet is asked to sign?** Four on-chain transactions is the floor and one approval is the
+ceiling — see [ADR-0010](../docs/adr/0010-four-on-chain-transactions-is-the-floor.md)
+before answering yes.
 
 ## Fund safety
 
@@ -33,7 +42,7 @@
 
 <!-- Required. "No privacy impact" is a fine answer when it's true — but say it on purpose. -->
 
-**Does this create, or make inferable, any link between wallet A and wallet B?**
+**Does this create, or make inferable, any link between wallet A and the fresh wallet?**
 
 <!-- Consider: on-chain transactions, gas payment, timing correlation, amount
      correlation, log output, API request metadata, UI telemetry. -->

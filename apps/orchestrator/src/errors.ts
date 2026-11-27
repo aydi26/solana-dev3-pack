@@ -37,6 +37,23 @@ export type ApiErrorCode =
   | "flow_not_found"
   /** The flow exists but cannot accept this request in its current state. */
   | "flow_conflict"
+  /**
+   * The step 3 REDISTRIBUTE went stale before it could be submitted.
+   *
+   * Its own code because it is the one failure on the user-signed path that is
+   * fixed by a signature rather than by a human: the transfer is signed before
+   * the deposit is submitted (that is what buys the single wallet popup), so a
+   * slow deposit can outlive the blockhash. No money has moved anywhere it
+   * cannot move back from. A client switches on this to ask for one more
+   * signature instead of showing a failure.
+   */
+  | "blockhash_expired"
+  /**
+   * The step 1 DEPOSIT was submitted but did not confirm in time, so step 3 was
+   * deliberately not submitted. The deposit may yet land — check the signature
+   * before deciding anything.
+   */
+  | "deposit_unconfirmed"
   /** A pipeline step is not implemented yet. */
   | "not_implemented"
   /** Anything we failed to classify. */

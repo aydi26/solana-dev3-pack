@@ -166,6 +166,14 @@ pnpm orchestrator              # :8787, LETHE_TEE_MODE=mock + LETHE_TEE_MOCK_SEE
 pnpm --filter @lethe/web dev   # :5173, talks to the above
 ```
 
+**That pair is the product path**, and the only one that can complete a flow: the browser
+gets steps 1 and 3 from the orchestrator, signs both in one popup, and the orchestrator
+drives 4–7. For step 5 it also needs a sponsor keypair with devnet SOL
+(`LETHE_SPONSOR_KEYPAIR` or `LETHE_SPONSOR_KEYPAIR_PATH`) — without one the burn refuses
+with "nothing can pay for the burn transaction", which is the correct refusal and an
+annoying surprise. `pnpm cli run` is **not** the product path; its bridge submission is
+still a stub.
+
 The simulator also ships as a **standalone binary** —
 [`Leechael/tappd-simulator`](https://github.com/Leechael/tappd-simulator) releases, macOS
 arm64 and Linux x86_64 — listening on `:8090`, which is exactly the endpoint
@@ -205,18 +213,19 @@ Every one of these was a real defect we diagnosed. Most are now fixed; the table
 them because you may read an older branch, an older doc, or a stale screenshot and wonder.
 **Only the `open` rows are still true.**
 
-| What you would see                                                 | Why                                                                                                                                                                   | Status    |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| A live run stops before the burn                                   | Two reasons: `POST /v1/spl/login` returns **422** (OQ-1, the first real blocker on the money path), and the bridge step is not submitted yet (OQ-2's remaining half). | **open**  |
-| `pnpm cli doctor` reports MagicBlock unreachable and exits 1       | It polled `/v1/spl/health`, which 404s. The probe is `/health`. Fixed in #10.                                                                                         | **fixed** |
-| `pnpm --filter @lethe/orchestrator start` → `ERR_MODULE_NOT_FOUND` | All five workspace packages exported `./src/index.ts`, so a compiled `dist/index.js` could not resolve them. Fixed in #9; CI now boots the built artifact every push. | **fixed** |
-| The faucet button shows `Faucet returned 404`                      | `POST /v1/faucet` was never registered — the module exported neither name the server's hook probes for. Fixed in #11, and CI asserts the route registers.             | **fixed** |
-| The faucet button shows `unexpected body` after it delivered USDC  | The web client required `solSignature` to be a string; the orchestrator returns `null` whenever the SOL leg is skipped, which is the default path. Fixed in #11.      | **fixed** |
-| `/resources` and `/team` 404 on refresh                            | No SPA rewrite on the static host. `vercel.json` fixes this for Vercel.                                                                                               | **fixed** |
-| The money widget is unusable on a phone                            | `BridgeWidget.css` had no media query at all. Fixed in #12; usable at 390×844 and keyboard-reachable.                                                                 | **fixed** |
-| Mobile wallet connect does nothing                                 | Only the Phantom and Solflare browser extensions were registered. Mobile Wallet Adapter added in #12.                                                                 | **fixed** |
-| PREFLIGHT says your own address would eat your funds               | `tryPreflightRecipient` collapsed a timeout and a genuine refusal into the same result, so a dropped packet read as a verdict. Fixed in #12 — transport failures now  | **fixed** |
-|                                                                    | report `unavailable` with a retry, and only a real refusal says `refused`.                                                                                            |           |
+| What you would see                                                 | Why                                                                                                                                                                                                                                                                                                                   | Status    |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| A live run stops before the burn                                   | **No longer the state of the code.** The login 422 was taken off the money path (the pre-burn gate reads the Solana base layer now) and the burn is assembled and submitted. What is true instead: **no live run has happened at all**, so the first one will be the first execution of `submitBridge` and `usdSend`. | **fixed** |
+| `POST /v1/spl/login` returns **422**                               | Real, measured 2026-11-27, and still unexplained (OQ-1). It now blocks only `getPrivateBalance` — showing a user their rollup balance, and the anonymity-set number. Nothing on the money path needs a token.                                                                                                         | **open**  |
+| `pnpm cli doctor` reports MagicBlock unreachable and exits 1       | It polled `/v1/spl/health`, which 404s. The probe is `/health`. Fixed in #10.                                                                                                                                                                                                                                         | **fixed** |
+| `pnpm --filter @lethe/orchestrator start` → `ERR_MODULE_NOT_FOUND` | All five workspace packages exported `./src/index.ts`, so a compiled `dist/index.js` could not resolve them. Fixed in #9; CI now boots the built artifact every push.                                                                                                                                                 | **fixed** |
+| The faucet button shows `Faucet returned 404`                      | `POST /v1/faucet` was never registered — the module exported neither name the server's hook probes for. Fixed in #11, and CI asserts the route registers.                                                                                                                                                             | **fixed** |
+| The faucet button shows `unexpected body` after it delivered USDC  | The web client required `solSignature` to be a string; the orchestrator returns `null` whenever the SOL leg is skipped, which is the default path. Fixed in #11.                                                                                                                                                      | **fixed** |
+| `/resources` and `/team` 404 on refresh                            | No SPA rewrite on the static host. `vercel.json` fixes this for Vercel.                                                                                                                                                                                                                                               | **fixed** |
+| The money widget is unusable on a phone                            | `BridgeWidget.css` had no media query at all. Fixed in #12; usable at 390×844 and keyboard-reachable.                                                                                                                                                                                                                 | **fixed** |
+| Mobile wallet connect does nothing                                 | Only the Phantom and Solflare browser extensions were registered. Mobile Wallet Adapter added in #12.                                                                                                                                                                                                                 | **fixed** |
+| PREFLIGHT says your own address would eat your funds               | `tryPreflightRecipient` collapsed a timeout and a genuine refusal into the same result, so a dropped packet read as a verdict. Fixed in #12 — transport failures now                                                                                                                                                  | **fixed** |
+|                                                                    | report `unavailable` with a retry, and only a real refusal says `refused`.                                                                                                                                                                                                                                            |           |
 
 ### One thing that is not a bug
 
@@ -245,9 +254,18 @@ not having read `CONTEXT.md`.
 
 Plus **PREFLIGHT**, which is not a step but gates the burn.
 
-**The user signs exactly twice.** If you find yourself making them sign a third time, you
-have drifted back to an older design — stop and read
+**The user signs exactly two transactions, in one approval.** The orchestrator builds
+steps 1 and 3, the browser signs both with `signAllTransactions`, and they are submitted
+in order. If you find yourself adding a third prompt, you have drifted back to an older
+design — stop and read
 [`ADR-0008`](docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md).
+
+**And do not try to make it fewer transactions.** Four on-chain transactions is the
+floor: merging steps 1 and 3 publishes the A→F edge that is the entire product, and
+merging steps 4 and 5 makes MagicBlock's gasless relay pay for our CCTP burn. Both
+refusals, with the code that enforces them, are in
+[`ADR-0010`](docs/adr/0010-four-on-chain-transactions-is-the-floor.md). It is the first
+"obvious improvement" a new reader proposes.
 
 ### Three traps the vocabulary hides
 
@@ -300,28 +318,45 @@ pnpm spike spikes/01-magicblock-devnet-roundtrip.ts   # needs devnet funds
 pnpm spike spikes/04-solana-to-hypercore.ts   # needs devnet funds; simulates before burning
 ```
 
+Two notes before you run them. **Spike 03 was attempted on 2026-11-27 and could not
+reach `rpc.hyperliquid-testnet.xyz/evm` at all** (HTTP 000) — you may need a different
+HyperEVM testnet RPC or an explorer API, and until it passes the testnet forwarder address
+is unverified. **Spike 05 is more urgent than its cost suggests**: step 7 now calls
+`usdSend` for real, so if nobody runs the spike, the first live FORWARD happens with a
+user's money sitting in the relay.
+
 ---
 
 ## What will actually break on stage
 
 Ranked by probability × visibility, not by how severe the label looks.
 
-**1. The relay is not activated, or the run stops before the burn anyway.** Real-money
-lead time, and it is the one item that cannot be fixed on the day. Mitigation: activate it
-today; run spike 03 first because a wrong forwarder address strands even test funds; and
-script the narration to what actually works, with the screen recording open in a second
-tab, tested on the presenting machine at the venue's resolution.
+**1. The flow has never run, and the stage is the worst place to find out why.** Every
+step is wired — which means the first real execution of the CCTP burn and of `usdSend`
+happens the first time someone presses the button, and it should happen in a rehearsal.
+Compounding it: the relay has real-money lead time and cannot be fixed on the day, and
+spike 03 (the testnet forwarder) **was attempted and could not reach the RPC**, so the
+address `mintRecipient` points at is still unverified. Mitigation: activate the relay
+today; find a working HyperEVM testnet RPC and finish spike 03 before any testnet bridge;
+rehearse a full devnet run and record it; script the narration to what actually worked,
+with the recording open in a second tab, tested on the presenting machine at the venue's
+resolution.
 
-**2. A judge clicks the faucet button and gets a red error.** It is the only interactive
-thing on the page and it currently fails three times over. Being fixed now. Mitigation
-after that: seed the treasury and check `pnpm faucet:status` on the presenting machine, on
-the venue network, within the hour before presenting. Keep both faucet tabs open as the
-manual fallback.
+**2. A judge clicks the faucet button, or the deposit button, and gets a red error.** The
+faucet's three defects were fixed in #11 and the page now has a second interactive path —
+connect, review the plan, deposit — whose failure modes have only ever been exercised
+against fakes. Mitigation: seed the treasury and check `pnpm faucet:status` on the
+presenting machine, on the venue network, within the hour before presenting; keep both
+faucet tabs open as the manual fallback; and click through a full deposit yourself first,
+because the retry button is deliberately hidden once anything has been submitted (a retry
+after a submitted deposit would be a **second deposit**).
 
-**3. The network.** 3.4 MB of bundle on a conference hotspot, three uncached third-party
-calls with no timeout or retry in the web layer. Mitigation: pre-load the page and connect
-the wallet before walking up — `autoConnect` is on, so a warm tab survives. Test the
-hotspot with the **built** bundle, not with `vite dev`.
+**3. The network.** A large bundle on a conference hotspot — see
+[`apps/web/README.md`](apps/web/README.md) for the current size — plus three uncached
+third-party calls with no timeout or retry in the web layer, and now a 2.5 s poll against
+the orchestrator for the duration of a run. Mitigation: pre-load the page and connect the
+wallet before walking up — `autoConnect` is on, so a warm tab survives. Test the hotspot
+with the **built** bundle, not with `vite dev`.
 
 ---
 

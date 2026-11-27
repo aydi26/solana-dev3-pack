@@ -1,9 +1,12 @@
 # @lethe/orchestrator
 
-**Steps 2 and 4–7 of the pipeline.** The component that makes this a product rather than
-a sequence of manual transactions.
+**Steps 2 and 4–7 of the pipeline**, and the builder of steps 1 and 3 for the browser.
+The component that makes this a product rather than a sequence of manual transactions.
 
-**Not built yet.** This README is the spec. Day 1–2 work, and it is on the critical path.
+**Built and wired; never run against a live network.** Every endpoint below exists, the
+engine drives steps 4–7 end to end, and no flow has moved USDC. Where this file says a
+step works, read "wired, not live-verified" — the evidence that is missing, and what would
+supply it, is in [`docs/03-open-questions.md`](../../docs/03-open-questions.md).
 
 ## What it is
 
@@ -32,7 +35,13 @@ This is that component.
                                               └──────────────────────────────┘
 ```
 
-The user signs twice. Everything else happens here.
+The user signs two transactions in **one** wallet approval — this service builds both of
+them, see `POST /v1/flows/:flowId/transactions` below. Everything else happens here.
+
+They stay two transactions on chain, and steps 4 and 5 stay two more. That is four, it is
+the floor, and
+[ADR-0010](../../docs/adr/0010-four-on-chain-transactions-is-the-floor.md) records why
+each merge is refused.
 
 ## Why it holds custody, and why that is uncomfortable
 
@@ -66,7 +75,16 @@ secret. See **OQ-7**.
 
 ## API
 
-Three pipeline endpoints plus a devnet-only faucet. Keep it this small.
+Five pipeline endpoints plus a devnet-only faucet. Keep it this small.
+
+| Endpoint                              | Step          | Implementation                                         |
+| ------------------------------------- | ------------- | ------------------------------------------------------ |
+| `POST /v1/intent`                     | 2             | [`src/intent.ts`](src/intent.ts)                       |
+| `POST /v1/flows/:flowId/transactions` | builds 1 + 3  | [`src/user-transactions.ts`](src/user-transactions.ts) |
+| `POST /v1/flows/:flowId/submit`       | submits 1 + 3 | same                                                   |
+| `POST /v1/flows/:flowId/start`        | 4–7           | [`src/engine.ts`](src/engine.ts)                       |
+| `GET /v1/flows/:flowId`               | status        | [`src/store.ts`](src/store.ts)                         |
+| `POST /v1/faucet`                     | —             | [`src/faucet.ts`](src/faucet.ts)                       |
 
 ### `POST /v1/intent` — step 2
 
@@ -87,10 +105,77 @@ Three pipeline endpoints plus a devnet-only faucet. Keep it this small.
 Runs PREFLIGHT on `destination` **before** returning. A refusal here costs the user
 nothing; a refusal after step 3 costs them a recovery.
 
+### `POST /v1/flows/:flowId/transactions` — build steps 1 and 3
+
+```jsonc
+// request
+{ "depositor": "7Kq2…" }               // wallet A, base58 — the only signer of both
+
+// response
+{
+  "flowId": "f_01J…",
+  "freshWallet": "7Kq2…",
+  "depositor": "7Kq2…",
+  "transactions": [
+    {
+      "step": "deposit",               // step 1
+      "version": "legacy",             // or "v0" — which deserialiser to use
+      "transactionBase64": "…",
+      "sendTo": "base",
+      "requiredSigners": ["7Kq2…"],
+      "amount": "5600000",             // base units, as a string
+      "recentBlockhash": "…",
+    },
+    { "step": "redistribute" },        // step 3, same shape
+  ]
+}
+```
+
+Built from the flow record, never from the request: the step 3 transfer is addressed to
+the `freshWallet` the record holds, so a client cannot redirect it. **Usually two
+entries, sometimes one** — the DEPOSIT is omitted once its signature is on the record,
+because returning it again on the retry path below would deposit the user's USDC twice.
+
+The browser is deliberately not allowed to call `payments.magicblock.app` itself: that
+CORS policy is unverified and a CORS failure on demo day cannot be fixed in a shipped
+bundle, and proxying keeps any third-party base URL out of the JavaScript visitors
+download. Implementation: [`src/user-transactions.ts`](src/user-transactions.ts).
+
+### `POST /v1/flows/:flowId/submit` — submit them, DEPOSIT first
+
+```jsonc
+// request — `deposit` is optional ONLY on the retry path below
+{ "deposit": "<signed base64>", "redistribute": "<signed base64>" }
+
+// 200
+{ "flowId": "f_01J…", "deposit": "sig…", "redistribute": "sig…", "depositSubmittedNow": true }
+```
+
+The order is not a preference. The REDISTRIBUTE moves wallet A's private rollup balance,
+which does not exist until the DEPOSIT has landed, so the deposit is submitted, confirmed
+on the base layer (45 s budget), and only then is the transfer sent. Both signatures are
+written to the record as they are obtained — persist before you act.
+
+Two refusals carry their own codes because a client fixes them with a signature rather
+than with a human:
+
+| Status | `error`               | What it means and what to do                                                                                                                                            |
+| -----: | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|    409 | `blockhash_expired`   | Step 3 went stale while step 1 confirmed. Nothing moved twice. Ask for the transactions again — the response carries the REDISTRIBUTE alone — sign it, submit it alone. |
+|    504 | `deposit_unconfirmed` | Step 1 was submitted and did not confirm in time; step 3 was deliberately not sent. Check the signature before deciding anything.                                       |
+|    409 | `flow_conflict`       | Already past step 3, expired, failed, or a second DEPOSIT for a flow that has one.                                                                                      |
+
 ### `POST /v1/flows/:flowId/start` — kicks off steps 4–7
 
-Called once the user has submitted the redistribute. The orchestrator verifies the fresh
-wallet's private balance actually arrived, then drives the rest.
+Called once the user has submitted the redistribute. The orchestrator drives steps 4–7,
+and immediately before the burn it checks that the fresh wallet really holds the USDC —
+on the **base layer**, in the associated token account `depositForBurnWithHook` debits.
+
+That check used to read the rollup-side private balance instead, which needs the
+challenge → sign → login handshake and so put the pipeline's only auth-gated call on the
+critical path of every transfer (**OQ-1**; `POST /v1/spl/login` answered 422 on
+2026-11-27). The base-layer read needs no bearer token and catches a failed UNSHIELD as
+well as a missing REDISTRIBUTE.
 
 ### `GET /v1/flows/:flowId` — status
 
@@ -104,7 +189,7 @@ errand: a new wallet needs devnet SOL for fees and devnet USDC to move, and this
 endpoint is both, from one button.
 
 Implementation: [`src/faucet.ts`](src/faucet.ts). Tests:
-[`src/faucet.test.ts`](src/faucet.test.ts) — 51 of them, all offline.
+[`src/faucet.test.ts`](src/faucet.test.ts) — 68 of them, all offline.
 
 ```jsonc
 // request
@@ -604,10 +689,13 @@ UI's `remaining` counts down to `0` in front of the user.
 
 ## Non-negotiable requirements
 
-1. **Persist before you act.** Write the flow record — fresh keypair, amount,
-   destination, step reached — to durable storage _before_ each step, and resume on
-   restart. This is OQ-6 candidate (1) and it is mandatory, not optional. A crash between
-   steps 3 and 7 must be recoverable.
+1. **Persist before you act.** Write the flow record — amount, destination, relay, step
+   reached, signatures — to durable storage _before_ each step, and resume on restart.
+   This is OQ-6 candidate (1) and it is mandatory, not optional. A crash between steps 3
+   and 7 must be recoverable. _Implemented in [`src/store.ts`](src/store.ts) +
+   `FlowEngine.resumeAll`; never tested against a real crash mid-burn._ Note what is
+   **not** persisted: the fresh keypair, because it is re-derived from `(measurement,
+flowId)`.
 
 2. **Never log the mapping.** `(depositor, destination)` together in a log line defeats
    the product. Log `flowId` and the step; nothing that pairs an origin with a
@@ -630,7 +718,12 @@ UI's `remaining` counts down to `0` in front of the user.
    it is automatic rather than enforced.
 
 7. **Idempotent step execution.** `start` called twice must not bridge twice. Key every
-   external action on `flowId` + step.
+   external action on `flowId` + step. _Two independent guards implemented: an in-memory
+   driver map, so a second HTTP call joins the running flow; and the store's `claimStep`,
+   so even a second process cannot re-run a succeeded step._ The same rule governs the
+   client side of steps 1 and 3: the DEPOSIT is dropped from the rebuilt response once its
+   signature is on the record, because a retry that re-deposits is the one mistake the
+   user pays for twice.
 
 ## Stack
 
@@ -655,24 +748,39 @@ Everything the orchestrator needs for steps 4–7 already exists:
 ```ts
 import { MagicBlockClient } from "@lethe/magicblock"; // 4 UNSHIELD
 import { buildBridgePlan, quoteFees } from "@lethe/cctp"; // 5 BRIDGE
+import { buildDepositForBurnWithHookInstruction } from "@lethe/cctp"; // 5 BRIDGE
+import { associatedTokenAddress } from "@lethe/cctp"; // the pre-burn gate
 import { waitForCredit } from "@lethe/hyperliquid"; // 6 POLL
+import { usdSend } from "@lethe/hyperliquid"; // 7 FORWARD
 import { preflightRecipient } from "@lethe/hyperliquid"; // PREFLIGHT
 ```
 
-Missing pieces: `buildDepositForBurnWithHookInstruction` (**OQ-2**) and a `usdSend`
-signer (**OQ-5**). Both are day-1 spikes.
+All of them are imported **statically**, including `usdSend`. Resolving step 7 through a
+dynamic `import()` behind a hand-written function type is how a field named
+`privateKeyHex` came to be handed to a parameter named `privateKey`: it compiled, and it
+would have thrown on the last step of the pipeline with the user's USDC already in the
+relay. A static import makes that a `pnpm typecheck` failure.
 
-## Build order
+What still has no on-chain evidence is not the code but the runs: **OQ-2** (a burn that
+lands, not just a clean `simulateTransaction`) and **OQ-5** (a `usdSend` Hyperliquid
+accepts). Both are spikes, not missing functions.
 
-1. `POST /v1/intent` with PREFLIGHT and keypair generation. No funds move; testable
-   immediately, and it unblocks the UI.
-2. Durable flow store + resume. Before anything touches money.
-3. Steps 4 and 6 — both already have working client code.
-4. Step 5, once OQ-2 lands.
-5. Step 7, once OQ-5 lands.
+## Build order — all four steps are done
 
-Steps 1–2 need no network and no funds, so they are the right parallel work while the
-spikes are running.
+1. ✅ `POST /v1/intent` with PREFLIGHT and keypair generation. No funds move.
+2. ✅ Durable flow store + resume, with `claimStep` so a second process cannot repeat a
+   step and an `in-doubt` state that halts rather than replays. This is OQ-6's candidate
+   (1).
+3. ✅ Steps 4 and 6, on the existing client code.
+4. ✅ Steps 5 and 7. What they are waiting on is spike evidence (**OQ-2**, **OQ-5**), not
+   more code.
+
+**So the remaining work in this directory is not code.** It is: fund a sponsor, run a
+devnet flow, paste the output in
+[`docs/03-open-questions.md`](../../docs/03-open-questions.md). Until then every claim
+here is "wired, not live-verified", and the two places that would surprise you first are
+`submitBridge` (never sent a transaction to a cluster) and `stepForward` (never reached
+Hyperliquid).
 
 ## The cut line
 

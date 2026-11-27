@@ -1,9 +1,21 @@
 /**
  * Typed client for the Lethe orchestrator's HTTP surface.
  *
- * Only the devnet faucet is wired up here. Steps 2–7 of the pipeline belong to
- * the orchestrator and the CLI; the browser never holds a key and never signs
- * on anyone's behalf.
+ * Two things live here: the devnet faucet, and `startFlow` — steps 1 to 3,
+ * which are the only ones the user takes part in. Steps 4 to 7 are the
+ * orchestrator's and the browser only polls them.
+ *
+ * **The browser still holds no key.** It signs with the user's own wallet
+ * through the adapter and never sees a secret; everything it sends is a
+ * transaction the orchestrator built and the user approved.
+ *
+ * ## Why every MagicBlock call goes through the orchestrator
+ *
+ * `payments.magicblock.app` is never contacted from here. Its CORS policy is
+ * unverified and a CORS failure on demo day cannot be fixed in a shipped
+ * bundle; and proxying keeps any third-party base URL out of the JavaScript we
+ * hand to visitors. The orchestrator builds both transactions and submits both,
+ * so this module's job is: ask, sign, hand back.
  *
  * Nothing in this module logs a request or a response body. The orchestrator is
  * told the destination in the clear at INTENT (see docs/02-privacy-model.md §2)
@@ -11,6 +23,8 @@
  * widen it by writing amounts or addresses to the console.
  */
 
+import { Transaction, VersionedTransaction, type PublicKey } from "@solana/web3.js";
+import type { Network } from "@lethe/config";
 import { ORCHESTRATOR_CONFIGURED, ORCHESTRATOR_URL } from "./network.js";
 
 /** Successful `POST /v1/faucet` body. All amounts are decimal strings. */
@@ -205,4 +219,650 @@ export function formatRetryAfter(seconds: number): string {
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.round((minutes / 60) * 10) / 10;
   return `${hours}h`;
+}
+
+// ---------------------------------------------------------------------------
+// Steps 1–3: the part the user signs
+// ---------------------------------------------------------------------------
+
+/**
+ * Request budgets, per route, in milliseconds.
+ *
+ * `BROWSER_REQUEST_TIMEOUT_MS` (8s, in `http.ts`) is right for a fee quote and
+ * wrong for these: INTENT runs two PREFLIGHT calls and a Circle quote
+ * server-side, and SUBMIT deliberately waits for the step 1 DEPOSIT to confirm
+ * on Solana before it sends step 3. Aborting that at 8s would leave a deposit
+ * on chain and the browser convinced nothing happened — the single worst state
+ * available to this flow.
+ */
+export const INTENT_TIMEOUT_MS = 25_000;
+export const BUILD_TIMEOUT_MS = 20_000;
+export const SUBMIT_TIMEOUT_MS = 90_000;
+export const STATUS_TIMEOUT_MS = 10_000;
+
+/** `POST /v1/intent` — step 2. The orchestrator answers with a fresh wallet. */
+export interface IntentResponse {
+  flowId: string;
+  /** Solana pubkey the step 3 transfer is addressed to. */
+  freshWallet: string;
+  /** Which pre-activated relay will receive the bridge. For display. */
+  relay: string;
+  expiresAt: string;
+  quote: { maxFee: string; estimatedCredited: string };
+}
+
+/** One unsigned transaction, as the orchestrator hands it over. */
+export interface UserTransaction {
+  step: "deposit" | "redistribute";
+  version: "legacy" | "v0";
+  transactionBase64: string;
+  sendTo: "base" | "ephemeral";
+  requiredSigners: string[];
+  amount: string;
+  recentBlockhash?: string;
+  lastValidBlockHeight?: number;
+}
+
+export interface UserTransactionsResponse {
+  flowId: string;
+  freshWallet: string;
+  depositor: string;
+  transactions: UserTransaction[];
+}
+
+export interface SubmitResponse {
+  flowId: string;
+  deposit: string;
+  redistribute: string;
+  depositSubmittedNow: boolean;
+}
+
+/** `GET /v1/flows/:flowId`. The destination is deliberately absent. */
+export interface FlowStatusResponse {
+  flowId: string;
+  step:
+    | "preflight"
+    | "deposit"
+    | "intent"
+    | "redistribute"
+    | "unshield"
+    | "bridge"
+    | "poll"
+    | "forward";
+  status: "running" | "done" | "failed";
+  fundsLocation: string;
+  /** Step name → signature. `deposit` and `redistribute` appear as we submit. */
+  signatures: Record<string, string>;
+  error: string | null;
+  amount: string;
+  freshWallet: string;
+  relay: string;
+  quote: { maxFee: string; estimatedCredited: string };
+  expiresAt: string;
+  updatedAt: string;
+}
+
+/** The orchestrator's error body. Shared by every route. */
+export interface ApiErrorBody {
+  error: string;
+  reason: string;
+}
+
+/** Either transaction shape MagicBlock may hand back. */
+export type AnyTransaction = Transaction | VersionedTransaction;
+
+/**
+ * The slice of the wallet adapter this module uses.
+ *
+ * `signAllTransactions` is optional in the adapter interface and genuinely
+ * absent from some wallets, so it is optional here too and the caller is told
+ * which path ran. Declared as a structural type rather than importing the
+ * adapter's, so this module stays testable without a React context.
+ */
+export interface FlowSigner {
+  publicKey: PublicKey;
+  signTransaction?: <T extends AnyTransaction>(transaction: T) => Promise<T>;
+  signAllTransactions?: <T extends AnyTransaction>(transactions: T[]) => Promise<T[]>;
+}
+
+export interface StartFlowOptions {
+  /**
+   * The amount to BRIDGE, in USDC base units — not the gross the user typed.
+   *
+   * This is the figure steps 4 and 5 act on, so it must already have the relay
+   * fees deducted; pass `breakdown.bridgeAmount`, never `breakdown.gross`.
+   * Passing the gross makes the user pay the gasless relay fees a second time,
+   * which is why the field is spelled out rather than left to the name.
+   *
+   * Never a float — CONTEXT.md conventions.
+   */
+  amount: bigint;
+  /** The user's own HyperCore account. */
+  destination: string;
+  network: Network;
+  wallet: FlowSigner;
+  onEvent?: (event: FlowEvent) => void;
+  /** Injected in tests. Defaults to `globalThis.fetch`. */
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * What the UI needs to narrate the run.
+ *
+ * `one-popup` and `two-popups` are not cosmetic: a wallet without
+ * `signAllTransactions` makes the user approve twice, and a UI that promised
+ * one signature and asked for two looks like it is doing something it did not
+ * say. The event exists so the screen can say so instead.
+ */
+export type FlowEvent =
+  | { type: "intent"; flowId: string; freshWallet: string; relay: string }
+  | { type: "built"; steps: UserTransaction["step"][] }
+  | { type: "one-popup"; count: number }
+  | { type: "two-popups"; reason: string }
+  | { type: "submitting" }
+  | { type: "submitted"; deposit: string; redistribute: string }
+  | { type: "resigning"; reason: string }
+  | { type: "started" };
+
+/** Where a failed run gave up. Ordered along the sequence. */
+export type FlowStage = "config" | "intent" | "build" | "sign" | "submit" | "start";
+
+/**
+ * Whether a failure at this stage can be offered a retry button.
+ *
+ * A retry means a **new intent**, and a new intent means a second DEPOSIT out
+ * of the user's wallet. That is only safe while nothing has been submitted:
+ * `config`, `intent`, `build` and `sign` all stop before the first
+ * `POST /submit`. From `submit` onwards the deposit may be on chain — the
+ * orchestrator's own `blockhash_expired` recovery already re-signs in place —
+ * so the honest offer is a message, not a button.
+ */
+export function nothingWasSubmitted(stage: FlowStage): boolean {
+  return stage === "config" || stage === "intent" || stage === "build" || stage === "sign";
+}
+
+export type StartFlowResult =
+  | {
+      kind: "ok";
+      flowId: string;
+      freshWallet: string;
+      relay: string;
+      deposit: string;
+      redistribute: string;
+      /** True when the wallet could not batch and the user approved twice. */
+      signedSeparately: boolean;
+    }
+  | {
+      kind: "error";
+      /** Which part gave up, so the UI can say what did and did not happen. */
+      stage: FlowStage;
+      message: string;
+      /** Present once INTENT succeeded: the flow exists and can be polled. */
+      flowId?: string;
+      /** The orchestrator's machine-readable code, when it sent one. */
+      code?: string;
+    };
+
+/**
+ * Run steps 1 to 3 from the browser, with one wallet popup.
+ *
+ *   1. `POST /v1/intent`                       — step 2, no funds move
+ *   2. `POST /v1/flows/:id/transactions`       — both transactions, unsigned
+ *   3. `signAllTransactions`                   — ONE popup covering 1 and 3
+ *   4. `POST /v1/flows/:id/submit`             — deposit first, then the hop
+ *   5. `POST /v1/flows/:id/start`              — hands steps 4–7 to the engine
+ *
+ * Note the order: INTENT is step 2 and runs *before* the deposit is signed,
+ * because the step 3 transfer needs the fresh wallet's address and the whole
+ * point is to sign both at once. Nothing has moved when INTENT runs, so an
+ * early refusal there is free — which is exactly how `intent.ts` is built.
+ *
+ * The two transactions stay separate on chain. Merging them would put the A→F
+ * edge in a single Solana transaction and destroy the only privacy property
+ * this product has; `signAllTransactions` buys the single approval without
+ * touching that (ADR-0008).
+ *
+ * Never throws. The caller renders a state, not a stack trace.
+ */
+export async function startFlow(options: StartFlowOptions): Promise<StartFlowResult> {
+  const { amount, destination, network, wallet, onEvent } = options;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+
+  if (!ORCHESTRATOR_CONFIGURED) {
+    return {
+      kind: "error",
+      stage: "config",
+      message:
+        "This deployment was built without an orchestrator URL, so there is nowhere to send " +
+        "the transfer. Set VITE_LETHE_ORCHESTRATOR_URL and redeploy.",
+    };
+  }
+
+  // --- Step 2: INTENT -----------------------------------------------------
+  const intent = await post<IntentResponse>(
+    "/v1/intent",
+    { destination, amount: amount.toString(), network },
+    INTENT_TIMEOUT_MS,
+    fetchImpl,
+  );
+  if (!intent.ok) {
+    return { kind: "error", stage: "intent", message: intent.reason, code: intent.code };
+  }
+  const { flowId } = intent.data;
+  onEvent?.({
+    type: "intent",
+    flowId,
+    freshWallet: intent.data.freshWallet,
+    relay: intent.data.relay,
+  });
+
+  // --- Steps 1 and 3: build, sign, submit ---------------------------------
+  const signed = await signAndSubmit(flowId, wallet, { fetchImpl, onEvent });
+  if (signed.kind !== "ok") return { ...signed, flowId };
+
+  // --- Hand over to the engine -------------------------------------------
+  const started = await post<{ flowId: string; step: string }>(
+    `/v1/flows/${encodeURIComponent(flowId)}/start`,
+    {},
+    BUILD_TIMEOUT_MS,
+    fetchImpl,
+  );
+  if (!started.ok) {
+    return {
+      kind: "error",
+      stage: "start",
+      flowId,
+      code: started.code,
+      message:
+        `Your two signatures landed (${signed.deposit.slice(0, 8)}…, ` +
+        `${signed.redistribute.slice(0, 8)}…) but the orchestrator would not pick the flow ` +
+        `up: ${started.reason}`,
+    };
+  }
+  onEvent?.({ type: "started" });
+
+  return {
+    kind: "ok",
+    flowId,
+    freshWallet: intent.data.freshWallet,
+    relay: intent.data.relay,
+    deposit: signed.deposit,
+    redistribute: signed.redistribute,
+    signedSeparately: signed.signedSeparately,
+  };
+}
+
+interface SignedAndSubmitted {
+  kind: "ok";
+  deposit: string;
+  redistribute: string;
+  signedSeparately: boolean;
+}
+
+/**
+ * Build, sign and submit the two user transactions, retrying once if the step 3
+ * transfer goes stale.
+ *
+ * ## The failure this function exists to survive
+ *
+ * The REDISTRIBUTE is signed before the DEPOSIT has even been submitted — that
+ * is what makes one popup possible — so it sits in memory while the deposit
+ * confirms on Solana. A blockhash is good for roughly a minute. On a slow
+ * network the deposit outlives it, and the transfer is then rejected for a
+ * reason that has nothing to do with the user or their money: the USDC is in
+ * their private rollup balance and the deposit is on chain.
+ *
+ * The orchestrator reports that as `blockhash_expired` (and a deposit it could
+ * not confirm as `deposit_unconfirmed`), both of which are fixed by asking for
+ * one more signature over a freshly built transfer. So: re-fetch — the response
+ * contains the REDISTRIBUTE alone, because the deposit's signature is on
+ * record — sign that one, submit it alone. Once. A second expiry is not a slow
+ * network, it is something else, and silently looping would ask a user to
+ * approve transactions until one stuck.
+ */
+async function signAndSubmit(
+  flowId: string,
+  wallet: FlowSigner,
+  context: { fetchImpl: typeof fetch; onEvent?: (event: FlowEvent) => void },
+): Promise<SignedAndSubmitted | Extract<StartFlowResult, { kind: "error" }>> {
+  const { fetchImpl, onEvent } = context;
+  let signedSeparately = false;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const built = await post<UserTransactionsResponse>(
+      `/v1/flows/${encodeURIComponent(flowId)}/transactions`,
+      { depositor: wallet.publicKey.toBase58() },
+      BUILD_TIMEOUT_MS,
+      fetchImpl,
+    );
+    if (!built.ok) {
+      return { kind: "error", stage: "build", message: built.reason, code: built.code };
+    }
+
+    const transactions = built.data.transactions;
+    if (transactions.length === 0) {
+      return {
+        kind: "error",
+        stage: "build",
+        message: "The orchestrator returned no transactions to sign.",
+      };
+    }
+    onEvent?.({ type: "built", steps: transactions.map((transaction) => transaction.step) });
+
+    let signatures: Map<UserTransaction["step"], string>;
+    try {
+      const result = await signTransactions(transactions, wallet, onEvent);
+      signatures = result.signed;
+      signedSeparately = signedSeparately || result.separately;
+    } catch (cause) {
+      return {
+        kind: "error",
+        stage: "sign",
+        message: describeWalletError(cause),
+      };
+    }
+
+    const redistribute = signatures.get("redistribute");
+    if (!redistribute) {
+      return {
+        kind: "error",
+        stage: "sign",
+        message: "The step 3 transfer was not signed, so there is nothing to submit.",
+      };
+    }
+
+    onEvent?.({ type: "submitting" });
+    const deposit = signatures.get("deposit");
+    const submitted = await post<SubmitResponse>(
+      `/v1/flows/${encodeURIComponent(flowId)}/submit`,
+      deposit ? { deposit, redistribute } : { redistribute },
+      SUBMIT_TIMEOUT_MS,
+      fetchImpl,
+    );
+
+    if (submitted.ok) {
+      onEvent?.({
+        type: "submitted",
+        deposit: submitted.data.deposit,
+        redistribute: submitted.data.redistribute,
+      });
+      return {
+        kind: "ok",
+        deposit: submitted.data.deposit,
+        redistribute: submitted.data.redistribute,
+        signedSeparately,
+      };
+    }
+
+    const resignable =
+      submitted.code === "blockhash_expired" || submitted.code === "deposit_unconfirmed";
+    if (!resignable || attempt === 1) {
+      return { kind: "error", stage: "submit", message: submitted.reason, code: submitted.code };
+    }
+
+    // Round two. The deposit is not re-signed: the orchestrator now has its
+    // signature, so the rebuilt response carries the transfer on its own.
+    onEvent?.({ type: "resigning", reason: submitted.reason });
+  }
+
+  return {
+    kind: "error",
+    stage: "submit",
+    message: "The step 3 transfer expired twice. Something slower than a blockhash is wrong.",
+  };
+}
+
+/**
+ * Deserialise, sign, re-serialise.
+ *
+ * One `signAllTransactions` call when the wallet has it — that is the single
+ * popup, and it is the only reason the user-facing signature count is 1 rather
+ * than 2. When it is absent we fall back to signing each transaction on its
+ * own and report `separately: true` so the UI can explain the second prompt
+ * rather than leaving the user to wonder what the first one did.
+ */
+async function signTransactions(
+  transactions: UserTransaction[],
+  wallet: FlowSigner,
+  onEvent?: (event: FlowEvent) => void,
+): Promise<{ signed: Map<UserTransaction["step"], string>; separately: boolean }> {
+  const deserialised = transactions.map((transaction) => deserialise(transaction));
+
+  if (wallet.signAllTransactions) {
+    onEvent?.({ type: "one-popup", count: deserialised.length });
+    const signed = await wallet.signAllTransactions(deserialised);
+    return { signed: collect(transactions, signed), separately: false };
+  }
+
+  if (!wallet.signTransaction) {
+    throw new Error(
+      "This wallet exposes neither signAllTransactions nor signTransaction, so it cannot " +
+        "approve the two transactions this transfer needs.",
+    );
+  }
+
+  if (deserialised.length > 1) {
+    onEvent?.({
+      type: "two-popups",
+      reason:
+        "This wallet cannot approve two transactions at once, so it will ask twice — once " +
+        "for the deposit and once for the confidential transfer. Approve both.",
+    });
+  }
+
+  const signed: AnyTransaction[] = [];
+  for (const transaction of deserialised) {
+    signed.push(await wallet.signTransaction(transaction));
+  }
+  return { signed: collect(transactions, signed), separately: deserialised.length > 1 };
+}
+
+function collect(
+  transactions: UserTransaction[],
+  signed: AnyTransaction[],
+): Map<UserTransaction["step"], string> {
+  const out = new Map<UserTransaction["step"], string>();
+  transactions.forEach((transaction, index) => {
+    const signedTransaction = signed[index];
+    if (!signedTransaction) return;
+    out.set(transaction.step, serialise(signedTransaction));
+  });
+  return out;
+}
+
+/**
+ * `version` decides the deserialiser, and getting it wrong is not a soft
+ * failure: a v0 message read as legacy throws on an unknown instruction index.
+ * MagicBlock reports which one it built, so we use that rather than sniffing.
+ */
+export function deserialise(transaction: UserTransaction): AnyTransaction {
+  const bytes = base64ToBytes(transaction.transactionBase64);
+  return transaction.version === "v0"
+    ? VersionedTransaction.deserialize(bytes)
+    : Transaction.from(bytes);
+}
+
+/**
+ * `requireAllSignatures: false` on the legacy path.
+ *
+ * In gasless mode MagicBlock's relay is the fee payer and co-signs after us, so
+ * at this point the transaction is legitimately missing a signature. The
+ * default would throw and read as "your wallet did not sign".
+ */
+export function serialise(transaction: AnyTransaction): string {
+  const bytes =
+    transaction instanceof VersionedTransaction
+      ? transaction.serialize()
+      : transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
+  return bytesToBase64(new Uint8Array(bytes));
+}
+
+/** `atob`/`btoa` rather than `Buffer`: no polyfill, and it works in both. */
+export function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+/**
+ * Poll the flow.
+ *
+ * Returns `null` for a flow the orchestrator has never heard of, which happens
+ * when its store was wiped between a reload and a poll. The caller stops
+ * polling rather than rendering a failure the user cannot act on.
+ */
+export async function fetchFlowStatus(
+  flowId: string,
+  options: { fetchImpl?: typeof fetch } = {},
+): Promise<
+  { kind: "ok"; data: FlowStatusResponse } | { kind: "gone" } | { kind: "error"; message: string }
+> {
+  if (!ORCHESTRATOR_CONFIGURED) {
+    return { kind: "error", message: "No orchestrator URL in this build." };
+  }
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+
+  let response: Response;
+  try {
+    response = await withTimeout(
+      (signal) =>
+        fetchImpl(`${ORCHESTRATOR_URL}/v1/flows/${encodeURIComponent(flowId)}`, { signal }),
+      STATUS_TIMEOUT_MS,
+    );
+  } catch {
+    return { kind: "error", message: "Could not reach the orchestrator for a status update." };
+  }
+
+  if (response.status === 404) return { kind: "gone" };
+  if (!response.ok) return { kind: "error", message: `Status returned ${response.status}.` };
+
+  const body = await safeJson(response);
+  if (!isFlowStatus(body)) return { kind: "error", message: "Status returned an unexpected body." };
+  return { kind: "ok", data: body };
+}
+
+function isFlowStatus(body: unknown): body is FlowStatusResponse {
+  if (typeof body !== "object" || body === null) return false;
+  const candidate = body as Record<string, unknown>;
+  return (
+    typeof candidate.flowId === "string" &&
+    typeof candidate.step === "string" &&
+    typeof candidate.status === "string" &&
+    typeof candidate.signatures === "object" &&
+    candidate.signatures !== null
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Transport
+// ---------------------------------------------------------------------------
+
+type PostResult<T> =
+  | { ok: true; data: T }
+  /** `code` is the orchestrator's `error` field — the frontend switches on it. */
+  | { ok: false; status: number; code?: string; reason: string };
+
+/**
+ * POST JSON and normalise the two failure shapes into one.
+ *
+ * The orchestrator answers every refusal with `{ error, reason }` where
+ * `reason` is the full explanatory text — see `apps/orchestrator/src/errors.ts`,
+ * which argues at length that truncating those messages is actively harmful.
+ * So the reason is passed through verbatim and the UI renders it.
+ */
+async function post<T>(
+  path: string,
+  body: unknown,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<PostResult<T>> {
+  let response: Response;
+  try {
+    response = await withTimeout(
+      (signal) =>
+        fetchImpl(`${ORCHESTRATOR_URL}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal,
+        }),
+      timeoutMs,
+    );
+  } catch (cause) {
+    return {
+      ok: false,
+      status: 0,
+      reason:
+        cause instanceof Error && cause.name === "TimeoutError"
+          ? `The orchestrator did not answer in ${Math.round(timeoutMs / 1000)}s. ` +
+            "It may still be working — check the flow before retrying."
+          : "Could not reach the orchestrator. Is it running?",
+    };
+  }
+
+  const parsed = await safeJson(response);
+  if (!response.ok) {
+    const error = parsed as Partial<ApiErrorBody> | null;
+    return {
+      ok: false,
+      status: response.status,
+      ...(typeof error?.error === "string" ? { code: error.error } : {}),
+      reason:
+        typeof error?.reason === "string"
+          ? error.reason
+          : `The orchestrator answered ${response.status}.`,
+    };
+  }
+  if (parsed === null || typeof parsed !== "object") {
+    return { ok: false, status: response.status, reason: "The orchestrator sent no body." };
+  }
+  return { ok: true, data: parsed as T };
+}
+
+/**
+ * One `AbortController` per request.
+ *
+ * `fetchWithTimeout` in `http.ts` is the equivalent for the packages' `fetchImpl`
+ * option; these routes are ours and need their own budgets, so the timeout is
+ * applied here instead of being baked into an 8-second default that would abort
+ * a deposit confirmation.
+ */
+async function withTimeout(
+  run: (signal: AbortSignal) => Promise<Response>,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException(`Timed out after ${timeoutMs}ms.`, "TimeoutError")),
+    timeoutMs,
+  );
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A wallet refusal is not a bug, and must not be rendered as one.
+ *
+ * Phantom and Solflare both reject with a message containing "reject" or
+ * "denied" when the user closes the popup. That is a decision, so it is
+ * reported as one.
+ */
+export function describeWalletError(cause: unknown): string {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  if (/reject|denied|cancell?ed|user closed/i.test(detail)) {
+    return "You declined the signature, so nothing was submitted and no funds moved.";
+  }
+  return `The wallet could not sign: ${detail}`;
 }
