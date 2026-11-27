@@ -104,6 +104,104 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* ===== HONESTY NOTICE =====
+   The first block inside the widget, before the From card. It says that this
+   screen plans the transfer and the CLI runs it. It used to sit at the very
+   bottom, behind a wallet connection and a passing preflight, which made
+   candour read as a bait and switch. Keep it first. */
+.bridge-honesty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 185, 0, 0.06);
+  border: 1px solid rgba(255, 185, 0, 0.18);
+}
+
+.bridge-honesty-title {
+  font-size: 13px;
+  font-weight: 700;
+  /* #ffb900 on this glass clears 4.5:1; the body text below is lightened for
+     the same reason — amber at 60% opacity did not. */
+  color: #ffc932;
+}
+
+.bridge-honesty-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d9c9a4;
+}
+
+.bridge-honesty-ready {
+  color: #ffc932;
+  font-weight: 600;
+}
+
+.bridge-honesty code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 185, 0, 0.14);
+  color: #ffd766;
+  white-space: nowrap;
+}
+
+/* ===== STALE FEE QUOTE =====
+   A quote that is a few seconds old with a refresh button beats a blank fee
+   panel, and beats a spinner that never resolves. */
+.bridge-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #ffc932;
+  background: rgba(255, 185, 0, 0.07);
+  border: 1px solid rgba(255, 185, 0, 0.2);
+}
+
+.bridge-stale-action,
+.preflight-action {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.bridge-stale-action:hover:not(:disabled),
+.preflight-action:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.bridge-stale-action:disabled,
+.preflight-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.preflight-checking .preflight-action {
+  margin-top: 0;
+  margin-left: auto;
+}
+
 /* ===== CHAIN CARD (From / To) ===== */
 .bridge-card {
   background: rgba(255, 255, 255, 0.04);
@@ -396,21 +494,47 @@
   color: #fd3396;
 }
 
-/* ===== RECIPIENT CARD (HL address) ===== */
+/* ===== RECIPIENT CARD (HL address) =====
+   Collapsed with `grid-template-rows: 0fr` rather than a fixed `max-height`.
+   The drawer holds the preflight verdict as well as the input, and those
+   verdicts are multi-line sentences whose height is not knowable in advance —
+   a refusal that explains why CCTP would eat the funds must never be clipped,
+   and it was, on a narrow viewport, by the 120px clamp this replaces. */
 .bridge-recipient-area {
-  max-height: 0;
+  display: grid;
+  grid-template-rows: 0fr;
   opacity: 0;
-  overflow: hidden;
   margin-top: 0;
-  transition: max-height 0.35s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.3s ease,
-              margin-top 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.3s ease,
+    margin-top 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.bridge-recipient-area > * {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .bridge-recipient-area.open {
-  max-height: 120px;
+  grid-template-rows: 1fr;
   opacity: 1;
   margin-top: 12px;
+}
+
+/* Browsers without animatable `fr` rows get the end state with no animation,
+   which is strictly better than a clipped refusal. */
+@supports not (grid-template-rows: 0fr) {
+  .bridge-recipient-area {
+    display: block;
+    height: 0;
+    overflow: hidden;
+  }
+
+  .bridge-recipient-area.open {
+    height: auto;
+    overflow: visible;
+  }
 }
 
 .bridge-recipient-card {
@@ -1542,11 +1666,6 @@
    refusal has to look like a refusal — CCTP deposits to a HyperCore account
    that does not exist fail silently and the funds are gone. */
 
-/* The recipient drawer now holds the preflight verdict as well as the input. */
-.bridge-recipient-area.open {
-  max-height: 340px;
-}
-
 .preflight {
   margin-top: 10px;
   padding: 10px 12px;
@@ -1596,6 +1715,14 @@
   border: 1px solid rgba(255, 68, 68, 0.28);
   max-height: 180px;
   overflow-y: auto;
+}
+
+/* "We could not ask" — deliberately amber, not red. Red here would read as a
+   verdict on the user's address, which it is not. */
+.preflight-unknown {
+  color: #ffc932;
+  background: rgba(255, 185, 0, 0.07);
+  border: 1px solid rgba(255, 185, 0, 0.24);
 }
 
 /* Whole-USDC slider edges. */
