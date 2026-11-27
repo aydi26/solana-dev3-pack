@@ -1,4 +1,4 @@
-﻿# External references
+# External references
 
 Where every claim in this repository comes from.
 
@@ -162,6 +162,7 @@ yet usable in code.
 page, record it above, then add the constant to `packages/config` with a `@source`. The
 verifier address in particular is currently a number with no entry in the config
 package — which, per the rule at the top of this file, makes it a guess.
+
 ## Solana platform and devnet faucets
 
 Behind `packages/config`'s SPL token constants and `apps/orchestrator`'s devnet
