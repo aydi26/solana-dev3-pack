@@ -1,0 +1,27 @@
+# Build output
+dist/
+.next/
+out/
+
+# Lockfiles and generated manifests
+pnpm-lock.yaml
+
+# Vendored third-party sources we do not own the formatting of.
+# packages/cctp/src/idl holds Circle's TokenMessengerMinterV2 IDL verbatim —
+# reformatting it would make diffing it against upstream impossible.
+packages/cctp/src/idl/
+
+# Vendored font CSS, kept byte-identical to its distribution.
+apps/web/src/css/
+
+# Tooling scratch. Git worktrees are embedded checkouts of this same repo, so
+# without this line `prettier --check` walks into them and reports the same
+# files twice — once correctly and once as a phantom failure. That is how
+# `pnpm format:check` came to look red on a tree that was clean.
+.claude/
+
+# Local scratch
+scratch/
+tmp/
+spikes/out/
+.lethe/
