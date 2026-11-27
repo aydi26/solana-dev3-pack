@@ -14,7 +14,12 @@
  * See docs/02-privacy-model.md §4.
  */
 
-import { MAGICBLOCK_CLUSTER, usdcToBaseUnits, type Network } from "@lethe/config";
+import {
+  MAGICBLOCK_CLUSTER,
+  SOLANA_RPC_DEFAULT,
+  usdcToBaseUnits,
+  type Network,
+} from "@lethe/config";
 
 function readNetwork(): Network {
   const raw = (import.meta.env.VITE_LETHE_NETWORK ?? "devnet").trim().toLowerCase();
@@ -40,15 +45,43 @@ export const ACTIVE_CLUSTER: string = USE_PRIVATE_CLUSTER
 
 export const IS_PRIVATE_CLUSTER: boolean = ACTIVE_CLUSTER.endsWith("-private");
 
-/** Solana RPC the wallet adapter connects to. Public endpoints are rate-limited. */
+/**
+ * Solana RPC the wallet adapter connects to. Public endpoints are rate-limited.
+ *
+ * The fallback is `SOLANA_RPC_DEFAULT` from `@lethe/config` rather than a second
+ * copy of the same two URLs. One source per constant — CONTEXT.md rule 5.
+ */
 export const SOLANA_RPC_URL: string =
-  import.meta.env.VITE_SOLANA_RPC_URL?.trim() ||
-  (NETWORK === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
+  import.meta.env.VITE_SOLANA_RPC_URL?.trim() || SOLANA_RPC_DEFAULT[NETWORK];
 
-/** Base URL of our orchestrator. Used by the faucet and, later, by INTENT. */
-export const ORCHESTRATOR_URL: string = (
-  import.meta.env.VITE_LETHE_ORCHESTRATOR_URL?.trim() || "http://localhost:8787"
-).replace(/\/+$/, "");
+/**
+ * Base URL of our orchestrator. Used by the faucet and, later, by INTENT.
+ *
+ * There is no production fallback on purpose. A `http://localhost:8787` baked
+ * into a deployed bundle is worse than a missing build: the page loads, the
+ * faucet silently fails against a machine that is not there, and the first
+ * person to notice is a judge. So a production build without
+ * `VITE_LETHE_ORCHESTRATOR_URL` refuses to start, loudly, at import time.
+ *
+ * Local `vite dev` and `vite build --mode development` keep the localhost
+ * default, because that is where the orchestrator actually runs.
+ */
+function readOrchestratorUrl(): string {
+  const configured = import.meta.env.VITE_LETHE_ORCHESTRATOR_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+
+  if (import.meta.env.PROD) {
+    throw new Error(
+      "VITE_LETHE_ORCHESTRATOR_URL is not set. A production build must be told where " +
+        "the orchestrator lives; falling back to http://localhost:8787 would ship a dead " +
+        "faucet and a dead INTENT call. Set it in the deploy environment and rebuild.",
+    );
+  }
+
+  return "http://localhost:8787";
+}
+
+export const ORCHESTRATOR_URL: string = readOrchestratorUrl();
 
 /**
  * Hard ceiling on a single transfer, in USDC base units.
