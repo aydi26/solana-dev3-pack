@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   verify:
-    name: typecheck · lint · test
+    name: typecheck · lint · test · build · boot
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -52,6 +52,59 @@ jobs:
       # deliberately excluded — a flaky sandbox must never redden CI.
       - name: Test
         run: pnpm test
+
+      # Typechecking is not building. Every workspace package once pointed
+      # `main`/`exports` at a `.ts` file, so `pnpm build` emitted JS whose
+      # imports resolved to `src/addresses.js` — a file that never exists — and
+      # the built orchestrator died at import with ERR_MODULE_NOT_FOUND. That
+      # took the container path, the Phala CVM deploy and the hardware
+      # attestation with it, and CI stayed green throughout, because nothing
+      # here ever built or ran the output.
+      - name: Build
+        run: pnpm build
+
+      # The exit test, automated: boot the BUILT artifact and ask it a question.
+      # `mock` TEE mode needs no enclave and no keys, so this is hermetic — it
+      # proves the module graph resolves and the server listens, which is
+      # precisely what was broken and invisible.
+      - name: Built orchestrator boots and answers
+        env:
+          LETHE_TEE_MODE: mock
+          LETHE_TEE_MOCK_SEED: ci
+          LETHE_NETWORK: devnet
+          LETHE_ORCHESTRATOR_PORT: 8787
+          LETHE_FLOW_STORE_DIR: /tmp/lethe-ci-flows
+        run: |
+          node apps/orchestrator/dist/index.js > /tmp/orchestrator.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS -m 2 http://localhost:8787/v1/health > /tmp/health.json 2>/dev/null; then
+              break
+            fi
+            if ! kill -0 "$PID" 2>/dev/null; then
+              echo "::error::The built orchestrator exited before it listened."
+              cat /tmp/orchestrator.log
+              exit 1
+            fi
+            sleep 1
+          done
+          kill "$PID" 2>/dev/null || true
+          if ! grep -q '"ok": *true' /tmp/health.json; then
+            echo "::error::/v1/health did not report ok. Boot log:"
+            cat /tmp/orchestrator.log
+            echo "--- response ---"
+            cat /tmp/health.json || echo "(no response)"
+            exit 1
+          fi
+          # The faucet registers through a seam `server.ts` probes by export
+          # name, so a rename degrades to a warning at boot rather than a
+          # failure. Assert the route actually got registered.
+          if ! grep -q "Registered the devnet faucet routes" /tmp/orchestrator.log; then
+            echo "::error::The faucet route was not registered. Boot log:"
+            cat /tmp/orchestrator.log
+            exit 1
+          fi
+          echo "Built artifact boots, answers /v1/health, and registers the faucet."
 
   web:
     name: web typecheck · build
