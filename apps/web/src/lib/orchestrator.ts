@@ -11,7 +11,7 @@
  * widen it by writing amounts or addresses to the console.
  */
 
-import { ORCHESTRATOR_URL } from "./network.js";
+import { ORCHESTRATOR_CONFIGURED, ORCHESTRATOR_URL } from "./network.js";
 
 /** Successful `POST /v1/faucet` body. All amounts are decimal strings. */
 export interface FaucetSuccess {
@@ -117,6 +117,20 @@ function asEmptyReason(value: unknown): FaucetEmptyReason | null {
  * Never throws. The caller renders a state, not a stack trace.
  */
 export async function requestFaucet(address: string): Promise<FaucetResult> {
+  // A bundle built without VITE_LETHE_ORCHESTRATOR_URL should not exist —
+  // `vite.config.ts` refuses to produce one. If it does, the base URL is empty
+  // and the request below would become a same-origin POST that 404s, which
+  // reads as "the faucet is broken" rather than "the deploy is misconfigured".
+  // Say which, so the person who sees it can tell whose problem it is.
+  if (!ORCHESTRATOR_CONFIGURED) {
+    return {
+      kind: "error",
+      message:
+        "This deployment was built without an orchestrator URL, so the faucet has " +
+        "nowhere to call. Set VITE_LETHE_ORCHESTRATOR_URL and redeploy.",
+    };
+  }
+
   let response: Response;
   try {
     response = await fetch(`${ORCHESTRATOR_URL}/v1/faucet`, {
