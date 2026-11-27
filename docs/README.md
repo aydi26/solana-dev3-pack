@@ -13,6 +13,8 @@ Read in this order if you are new. Jump straight to §3 if you are picking up wo
 | 5   | [Glossary](05-glossary.md)                          | A term is unfamiliar                                                   |
 | 6   | [External references](06-external-references.md)    | You need to know where a number came from                              |
 | 7   | [Roadmap](07-roadmap.md)                            | You are deciding what to build next                                    |
+| 8   | [Deploy](08-deploy.md)                              | You are shipping the web app or the orchestrator                       |
+| 9   | [Funding and credentials](09-funding.md)            | **Before a demo** — what must be funded, and by when                   |
 | —   | [ADRs](adr/)                                        | You want to know why a decision was made                               |
 | —   | [apps/orchestrator](../apps/orchestrator/README.md) | You are building steps 2 and 4–7                                       |
 
