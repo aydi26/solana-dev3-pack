@@ -5,6 +5,8 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
+  // See packages/config/tsconfig.json for why tests are excluded from emit.
+  "exclude": ["src/**/*.test.ts"],
   "references": [
     { "path": "../config" },
     { "path": "../magicblock" },

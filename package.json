@@ -11,18 +11,19 @@
     "pnpm": ">=9.0.0"
   },
   "scripts": {
-    "build": "pnpm -r --filter \"./packages/**\" build",
-    "typecheck": "tsc --build --force",
+    "build": "pnpm -r build",
+    "typecheck": "tsc --build --force && tsc -p tsconfig.tests.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,yml}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,yml}\"",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify": "pnpm typecheck && pnpm lint && pnpm test",
-    "cli": "tsx apps/cli/src/index.ts",
-    "faucet:status": "tsx apps/orchestrator/src/faucet-status.ts",
-    "spike": "tsx"
+    "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
+    "cli": "tsx --conditions=development apps/cli/src/index.ts",
+    "orchestrator": "tsx --conditions=development apps/orchestrator/src/index.ts",
+    "faucet:status": "tsx --conditions=development apps/orchestrator/src/faucet-status.ts",
+    "spike": "tsx --conditions=development"
   },
   "devDependencies": {
     "@eslint/js": "^9.13.0",
