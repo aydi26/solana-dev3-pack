@@ -11,7 +11,7 @@
  * never be fed into a bridge plan: `buildBridgePlan` demands a `PreflightProof`
  * and only the throwing variant produces one.
  *
- * See CLAUDE.md rule 2 and packages/hyperliquid/src/info.ts.
+ * See CONTEXT.md rule 2 and packages/hyperliquid/src/info.ts.
  */
 
 import { useCallback, useRef, useState } from "react";

@@ -26,7 +26,14 @@ export const UsdcLogo = ({ size = 40 }: { size?: number }) => (
 export const SolanaLogo = ({ size = 18 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
     <defs>
-      <linearGradient id="lethe-sol-grad" x1="4" y1="40" x2="44" y2="8" gradientUnits="userSpaceOnUse">
+      <linearGradient
+        id="lethe-sol-grad"
+        x1="4"
+        y1="40"
+        x2="44"
+        y2="8"
+        gradientUnits="userSpaceOnUse"
+      >
         <stop offset="0" stopColor="#9945FF" />
         <stop offset="1" stopColor="#14F195" />
       </linearGradient>

@@ -62,7 +62,7 @@ in this PR.
 - [ ] `docs/02-privacy-model.md` updated (trust assumption changed)
 - [ ] New ADR added under `docs/adr/` (a decision was made)
 - [ ] `.env.example` updated (new env var)
-- [ ] `CLAUDE.md` "Known traps" updated (we learned something painful)
+- [ ] `CONTEXT.md` "Known traps" updated (we learned something painful)
 
 ## Checklist
 

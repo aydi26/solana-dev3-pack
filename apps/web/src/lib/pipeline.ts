@@ -1,7 +1,7 @@
 /**
  * The seven steps, as the UI describes them.
  *
- * The vocabulary is fixed by CLAUDE.md and every doc in the repo uses it:
+ * The vocabulary is fixed by CONTEXT.md and every doc in the repo uses it:
  * DEPOSIT, INTENT, REDISTRIBUTE, UNSHIELD, BRIDGE, POLL, FORWARD, with
  * PREFLIGHT as the gate that precedes the burn. Do not rename them here.
  *
@@ -18,13 +18,7 @@ import { baseUnitsToUsdc } from "@lethe/config";
 import type { FeeBreakdown } from "./fees.js";
 
 export type StepKey =
-  | "deposit"
-  | "intent"
-  | "redistribute"
-  | "unshield"
-  | "bridge"
-  | "poll"
-  | "forward";
+  "deposit" | "intent" | "redistribute" | "unshield" | "bridge" | "poll" | "forward";
 
 export type StepStatus = "pending" | "active" | "completed" | "failed";
 

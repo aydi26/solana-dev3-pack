@@ -42,11 +42,7 @@ const DropletIcon = ({ size = 16 }: { size?: number }) => {
   }, [controls]);
 
   return (
-    <div
-      className="droplet-icon"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-    >
+    <div className="droplet-icon" onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave}>
       <svg
         fill="none"
         height={size}
@@ -162,9 +158,7 @@ export default function FaucetButton() {
             Already funded. Try again in {formatRetryAfter(status.retryAfterSeconds)}.
           </span>
         ) : status.kind === "treasury_empty" ? (
-          <span className="faucet-note-warn">
-            Shared treasury is empty — ask us to top it up.
-          </span>
+          <span className="faucet-note-warn">Shared treasury is empty — ask us to top it up.</span>
         ) : status.kind === "error" ? (
           <span className="faucet-note-warn">{status.message}</span>
         ) : remaining !== null ? (

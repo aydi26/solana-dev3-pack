@@ -51,7 +51,7 @@ export async function getAccountValue(
  *
  * The API returns things like `"9.78"` and `"0.0"`. Done with string surgery
  * rather than `Number()` so that a value is never rounded through a float —
- * see CLAUDE.md "Conventions".
+ * see CONTEXT.md "Conventions".
  */
 export function decimalUsdcToBaseUnits(value: string): bigint {
   const trimmed = value.trim();

@@ -1,8 +1,8 @@
-# CLAUDE.md
+# CONTEXT.md
 
-Operating context for AI agents working in this repository. Read this file completely
-before touching code. It exists so that a fresh session can be productive in one read
-instead of ten greps.
+Engineering context for anyone working in this repository. Read it completely before
+touching code. It exists so that a new contributor is productive in one read instead of
+ten greps.
 
 ## What this project is
 
