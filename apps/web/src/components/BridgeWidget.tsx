@@ -27,7 +27,7 @@
  *      sentence at the top reads as candour. Do not move it back down.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { buildBridgePlan, type BridgePlan } from "@lethe/cctp";
 import { HYPERCORE_DEX, MIN_FLOW_AMOUNT, baseUnitsToUsdc, usdcToBaseUnits } from "@lethe/config";
@@ -37,8 +37,19 @@ import { buildFeeBreakdown, type FeeBreakdown } from "../lib/fees.js";
 import { validateAmount } from "../lib/fees.js";
 import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
 import { ArrowDownIcon, HyperliquidLogo, SolanaLogo, UsdcLogo, WalletIcon } from "./Logos.js";
-import ElasticSlider from "./ElasticSlider.jsx";
 import "./BridgeWidget.css";
+
+/**
+ * The slider is deferred.
+ *
+ * It is the app's only remaining importer of `motion` once the menu is split
+ * out — 131 kB for one control, and a control that is already secondary to the
+ * text field above it. Everything that makes this screen worth looking at (the
+ * live Circle quote, PREFLIGHT, the fee breakdown) renders without it, so it
+ * must not be in front of them in the download queue. Its row keeps its height
+ * while the chunk is in flight, so nothing below it moves when it arrives.
+ */
+const ElasticSlider = lazy(() => import("./ElasticSlider.jsx"));
 
 /** Only digits and at most six decimals. USDC has six. */
 const AMOUNT_PATTERN = /^[0-9]*\.?[0-9]{0,6}$/;
@@ -358,25 +369,27 @@ export default function BridgeWidget({
             are harder to correlate than a precise one. Typing an exact figure
             is still allowed, it is just not the path of least resistance. */}
         <div className="bridge-gas-slider">
-          <ElasticSlider
-            defaultValue={wholeAmount}
-            startingValue={minWhole}
-            maxValue={maxWhole}
-            isStepped
-            stepSize={1}
-            label="Amount in whole USDC"
-            leftIcon={
-              <span className="bridge-slider-edge" aria-hidden="true">
-                {minWhole}
-              </span>
-            }
-            rightIcon={
-              <span className="bridge-slider-edge" aria-hidden="true">
-                {maxWhole}
-              </span>
-            }
-            onChange={(whole: number) => setAmountInput(String(whole))}
-          />
+          <Suspense fallback={null}>
+            <ElasticSlider
+              defaultValue={wholeAmount}
+              startingValue={minWhole}
+              maxValue={maxWhole}
+              isStepped
+              stepSize={1}
+              label="Amount in whole USDC"
+              leftIcon={
+                <span className="bridge-slider-edge" aria-hidden="true">
+                  {minWhole}
+                </span>
+              }
+              rightIcon={
+                <span className="bridge-slider-edge" aria-hidden="true">
+                  {maxWhole}
+                </span>
+              }
+              onChange={(whole: number) => setAmountInput(String(whole))}
+            />
+          </Suspense>
         </div>
 
         {/* DESTINATION + PREFLIGHT */}

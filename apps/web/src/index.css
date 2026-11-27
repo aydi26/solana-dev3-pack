@@ -1,9 +1,20 @@
-/* ===== SATOSHI FONT ===== */
+/* ===== SATOSHI FONT =====
+   Two files, woff2 only, both variable across 300–900.
+
+   The build shipped 1.8 MB of fonts: twelve families in four formats each,
+   plus twelve `.eot` files that nothing referenced — `grep eot` in the vendored
+   `satoshi.css` returned zero, because the vendored sheet declared families
+   (`Satoshi-Light`, `Satoshi-Bold`, …) that no selector in this app ever asked
+   for. Only `font-family: 'Satoshi'`, declared here, is used, and a variable
+   font covers every weight the design needs in one request.
+
+   No `.woff` or `.ttf` fallback. woff2 has been supported by every browser
+   this app can run in since 2016, and the build target is ES2022 — a browser
+   that cannot parse woff2 cannot parse the bundle either. The fallback stack
+   on `body` covers the impossible case. */
 @font-face {
   font-family: 'Satoshi';
-  src: url('./fonts/Satoshi-Variable.woff2') format('woff2'),
-       url('./fonts/Satoshi-Variable.woff') format('woff'),
-       url('./fonts/Satoshi-Variable.ttf') format('truetype');
+  src: url('./fonts/Satoshi-Variable.woff2') format('woff2');
   font-weight: 300 900;
   font-display: swap;
   font-style: normal;
@@ -11,9 +22,7 @@
 
 @font-face {
   font-family: 'Satoshi';
-  src: url('./fonts/Satoshi-VariableItalic.woff2') format('woff2'),
-       url('./fonts/Satoshi-VariableItalic.woff') format('woff'),
-       url('./fonts/Satoshi-VariableItalic.ttf') format('truetype');
+  src: url('./fonts/Satoshi-VariableItalic.woff2') format('woff2');
   font-weight: 300 900;
   font-display: swap;
   font-style: italic;

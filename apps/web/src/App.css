@@ -71,31 +71,6 @@
   font-weight: 800;
 }
 
-.app-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.app-nav-link {
-  padding: 12px 24px;
-  border-radius: 10px;
-  font-size: 16px;
-  font-weight: 500;
-  color: #8a8a8e;
-  text-decoration: none;
-  transition: all 0.15s ease;
-}
-
-.app-nav-link:hover {
-  color: #ccc;
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.app-nav-link.active {
-  color: #fff;
-}
-
 .app-header-right {
   display: flex;
   align-items: center;
@@ -118,6 +93,21 @@
   align-items: flex-start;
   padding-top: 2vh;
   overflow-y: auto;
+}
+
+/* Shown only while a split route chunk is in flight. */
+.app-route-loading {
+  margin-top: 12vh;
+  font-size: 13px;
+  color: #8a8a8e;
+}
+
+/* Holds the menu trigger's 48px square while its chunk loads, so the header
+   does not reflow around it. Matches `.staggered-menu-trigger`. */
+.app-menu-placeholder {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
 }
 
 /* ===== DEPOSIT STAGE =====

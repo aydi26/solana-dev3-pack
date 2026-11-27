@@ -1,7 +1,10 @@
 import ProfileCard from "./ProfileCard";
 import "./TeamPage.css";
 
-import pfpRight from "../assets/pfp-card-right.png";
+// 400 x 400 WebP, 16 kB. It was a 736 x 736 fully-opaque RGBA PNG at 695 kB —
+// a fifth of the whole deploy — rendered into a 200 x 200 box. The alpha
+// channel was uniform 255 and the rounded corners come from CSS.
+import pfpRight from "../assets/pfp-card-right.webp";
 
 export default function TeamPage() {
   return (

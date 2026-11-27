@@ -7,18 +7,47 @@
  * docs/02-privacy-model.md §7.
  */
 
+import { Suspense, lazy } from "react";
 import { BrowserRouter, Routes, Route, NavLink, useLocation } from "react-router-dom";
 import WalletProviders from "./wallet/WalletProviders.js";
 import ClusterBadge from "./components/ClusterBadge.js";
 import ConnectButton from "./components/ConnectButton.js";
 import FaucetButton from "./components/FaucetButton.js";
 import DepositPage from "./components/DepositPage.js";
-import StaggeredMenu from "./components/StaggeredMenu.jsx";
-import ResourcesPage from "./components/ResourcesPage.jsx";
-import TeamPage from "./components/TeamPage.jsx";
-import Plasma from "./components/Plasma.jsx";
 import letheMark from "./assets/lethe-mark.svg";
 import "./App.css";
+
+/**
+ * `/resources` and `/team` are split out.
+ *
+ * `/` is the demo and has to be on screen as fast as the network allows;
+ * the other two are a long prose document and two profile cards that most
+ * visitors never open. Eagerly imported they put the whole docs tree, the team
+ * page and its avatar into the chunk that gates first paint. On a conference
+ * hotspot that is the difference between a demo and a spinner.
+ */
+const ResourcesPage = lazy(() => import("./components/ResourcesPage.jsx"));
+const TeamPage = lazy(() => import("./components/TeamPage.jsx"));
+
+/**
+ * The background too.
+ *
+ * `ogl` is 44 kB of WebGL runtime for a decorative plasma. Nothing on the page
+ * depends on it, the page is legible without it against the black body
+ * background, and it must not be in front of the deposit form in the download
+ * queue. It arrives a beat later and fades in behind everything.
+ */
+const Plasma = lazy(() => import("./components/Plasma.jsx"));
+
+/**
+ * And the menu.
+ *
+ * It is the only thing in the app that pulls in GSAP — 71 kB for a slide-in
+ * panel and three animated lines. The pages it links to are both split
+ * already, so making the menu itself eager would have meant downloading the
+ * animation library for the deposit screen's benefit and no one else's.
+ */
+const StaggeredMenu = lazy(() => import("./components/StaggeredMenu.jsx"));
 
 function AppContent() {
   const location = useLocation();
@@ -30,14 +59,16 @@ function AppContent() {
           it is hidden from assistive technology rather than described. The
           shader itself honours `prefers-reduced-motion` — see Plasma.jsx. */}
       <div className="app-bg" aria-hidden="true">
-        <Plasma
-          color="#FC007B"
-          speed={0.6}
-          direction="forward"
-          scale={1.1}
-          opacity={0.8}
-          mouseInteractive={true}
-        />
+        <Suspense fallback={null}>
+          <Plasma
+            color="#FC007B"
+            speed={0.6}
+            direction="forward"
+            scale={1.1}
+            opacity={0.8}
+            mouseInteractive={true}
+          />
+        </Suspense>
         <div className="app-bg-overlay" />
       </div>
 
@@ -57,16 +88,28 @@ function AppContent() {
             <ClusterBadge />
             <FaucetButton />
             <ConnectButton />
-            <StaggeredMenu />
+            {/* Same footprint as the trigger button, so the header does not
+                reflow when the chunk lands. */}
+            <Suspense fallback={<div className="app-menu-placeholder" aria-hidden="true" />}>
+              <StaggeredMenu />
+            </Suspense>
           </div>
         </header>
 
         <main className={`app-main ${isFullWidth ? "top-align" : ""}`}>
-          <Routes>
-            <Route path="/" element={<DepositPage />} />
-            <Route path="/resources" element={<ResourcesPage />} />
-            <Route path="/team" element={<TeamPage />} />
-          </Routes>
+          <Suspense
+            fallback={
+              <p className="app-route-loading" role="status">
+                Loading…
+              </p>
+            }
+          >
+            <Routes>
+              <Route path="/" element={<DepositPage />} />
+              <Route path="/resources" element={<ResourcesPage />} />
+              <Route path="/team" element={<TeamPage />} />
+            </Routes>
+          </Suspense>
         </main>
 
         <footer className="app-footer">
