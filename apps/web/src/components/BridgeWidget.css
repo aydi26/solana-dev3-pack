@@ -81,7 +81,7 @@
 }
 
 .bridge-settings-btn.active {
-  color: #FC007B;
+  color: var(--accent-text);
   background: rgba(252, 0, 123, 0.08);
 }
 
@@ -284,7 +284,7 @@
 
 .bridge-card-subtitle {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
   margin-top: 2px;
 }
 
@@ -296,7 +296,7 @@
 
 .bridge-card-chevron {
   margin-left: auto;
-  color: #636366;
+  color: #8a8a8e;
   display: flex;
   align-items: center;
   transition: transform 0.2s ease;
@@ -354,7 +354,7 @@
 }
 
 .bridge-dest-check {
-  color: #FC007B;
+  color: var(--accent-text);
   font-size: 14px;
   font-weight: 700;
 }
@@ -467,7 +467,7 @@
 
 .bridge-send-usd {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
   background: none;
   border: none;
   padding: 0;
@@ -476,13 +476,13 @@
 
 .bridge-send-balance {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-send-max {
   font-size: 12px;
   font-weight: 600;
-  color: #FC007B;
+  color: var(--accent-text);
   background: none;
   border: none;
   cursor: pointer;
@@ -603,22 +603,27 @@
   text-align: center;
 }
 
+/* White on the brand #FC007B is 3.87:1 and fails AA at 16px/600 — see the
+   palette note in index.css. `--accent-solid` is 5.05:1 and the brand pink is
+   the hover state, so the button still brightens toward it. */
 .bridge-btn.primary {
-  background: #FC007B;
+  background: var(--accent-solid);
   color: #fff;
 }
 
 .bridge-btn.primary:hover:not(:disabled) {
-  background: #fd3396;
+  background: var(--accent-hover);
 }
 
 .bridge-btn.primary:active:not(:disabled) {
-  background: #d40068;
+  background: var(--accent-active);
 }
 
+/* #636366 on this glass is 3.3:1 — too dim for a button that carries the whole
+   "why can I not continue yet" message. #9a9aa0 is 5.4:1. */
 .bridge-btn.secondary {
   background: rgba(255, 255, 255, 0.06);
-  color: #636366;
+  color: #9a9aa0;
 }
 
 .bridge-btn:disabled {
@@ -648,7 +653,7 @@
 
 .bridge-wallet-btn.active {
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 /* ===== INFO ROW ===== */
@@ -675,7 +680,7 @@
 
 .bridge-info-label {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-info-value {
@@ -727,7 +732,7 @@
 
 .bridge-route-receive-chain {
   font-size: 11px;
-  color: #636366;
+  color: #8a8a8e;
   margin-top: 1px;
 }
 
@@ -782,7 +787,7 @@
 .bridge-route-path-tag {
   font-size: 10px;
   font-weight: 700;
-  color: #FC007B;
+  color: var(--accent-text);
   background: rgba(252, 0, 123, 0.08);
   padding: 3px 8px;
   border-radius: 6px;
@@ -806,7 +811,7 @@
 }
 
 .bridge-route-meta-item svg {
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-route-meta-sep {
@@ -931,7 +936,7 @@
 .bridge-withdraw-done {
   font-size: 12px;
   font-weight: 600;
-  color: #FC007B;
+  color: var(--accent-text);
   animation: confirmFadeIn 0.2s ease;
 }
 
@@ -962,7 +967,7 @@
 
 .bridge-settings-label {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
   white-space: nowrap;
   font-weight: 500;
 }
@@ -980,7 +985,7 @@
   border-radius: 6px;
   border: none;
   background: transparent;
-  color: #636366;
+  color: #8a8a8e;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -994,7 +999,7 @@
 
 .bridge-mode-option.active {
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .bridge-gas-slider {
@@ -1015,7 +1020,7 @@
 .bridge-gas-value {
   font-size: 12px;
   font-weight: 600;
-  color: #FC007B;
+  color: var(--accent-text);
   white-space: nowrap;
   min-width: 52px;
   text-align: right;
@@ -1067,12 +1072,12 @@
 
 .bridge-step-icon.pending {
   background: rgba(255, 255, 255, 0.06);
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-step-icon.active {
   background: rgba(252, 0, 123, 0.12);
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .bridge-step-icon.completed {
@@ -1101,7 +1106,7 @@
 .bridge-step-text {
   font-size: 14px;
   font-weight: 500;
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-step.active .bridge-step-text {
@@ -1131,7 +1136,7 @@
 
 .bridge-result-icon.success {
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .bridge-result-icon.error {
@@ -1148,7 +1153,7 @@
 
 .bridge-result-subtitle {
   font-size: 13px;
-  color: #636366;
+  color: #8a8a8e;
   margin-bottom: 20px;
 }
 
@@ -1175,7 +1180,7 @@
 }
 
 .bridge-result-row .label {
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-result-row .value {
@@ -1186,7 +1191,7 @@
 }
 
 .bridge-result-row .value a {
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .bridge-result-row .value a:hover {
@@ -1232,7 +1237,7 @@
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.06);
   background: transparent;
-  color: #636366;
+  color: #8a8a8e;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -1241,7 +1246,7 @@
 
 .status-mode-btn.active {
   border-color: rgba(252, 0, 123, 0.25);
-  color: #FC007B;
+  color: var(--accent-text);
   background: rgba(252, 0, 123, 0.06);
 }
 
@@ -1276,7 +1281,7 @@
   border-radius: 10px;
   border: none;
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -1318,7 +1323,7 @@
 
 .status-badge.completed {
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .status-badge.failed {
@@ -1485,7 +1490,7 @@
 .settings-modal-close {
   background: none;
   border: none;
-  color: #636366;
+  color: #8a8a8e;
   cursor: pointer;
   padding: 4px;
   border-radius: 8px;
@@ -1499,7 +1504,7 @@
 
 .settings-modal-desc {
   font-size: 13px;
-  color: #636366;
+  color: #8a8a8e;
   margin: 0 0 16px 0;
   line-height: 1.4;
 }
@@ -1541,12 +1546,12 @@
 }
 
 .settings-delay-option.active .settings-delay-label {
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .settings-delay-desc {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .settings-custom-delay {
@@ -1557,7 +1562,7 @@
 
 .settings-custom-label {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
   display: block;
   margin-bottom: 8px;
 }
@@ -1593,7 +1598,7 @@
   background: rgba(252, 0, 123, 0.12);
   border: 1px solid rgba(252, 0, 123, 0.3);
   border-radius: 10px;
-  color: #FC007B;
+  color: var(--accent-text);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -1645,7 +1650,7 @@
 
 .privacy-countdown-sub {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
   margin-top: 4px;
 }
 
@@ -1698,7 +1703,7 @@
 }
 
 .preflight-idle {
-  color: #636366;
+  color: #8a8a8e;
   background: rgba(255, 255, 255, 0.03);
   border: 1px dashed rgba(255, 255, 255, 0.1);
 }
@@ -1729,21 +1734,122 @@
 .bridge-slider-edge {
   font-size: 11px;
   font-weight: 700;
-  color: #636366;
+  color: #8a8a8e;
   font-variant-numeric: tabular-nums;
 }
 
-/* `code` appears in the execution banner. */
-.bridge-deposit-banner code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: rgba(255, 185, 0, 0.12);
+/* ===== PHONES =====
+   The widget had no breakpoint at all — only the 416px `max-width` at the top
+   of this file, which happens to be wider than a 390px viewport minus its
+   padding. Everything below is what breaks at 390 × 844.
+
+   The one invariant: nothing scrolls sideways. Every row that cannot fit wraps
+   or stacks instead. */
+@media (max-width: 560px) {
+  .bridge-widget {
+    /* Full width of whatever the stage gives it. 416px was a desktop column
+       width being applied to a phone. */
+    max-width: 100%;
+    border-radius: 14px;
+  }
+
+  .bridge-header {
+    padding: 10px 12px;
+  }
+
+  .bridge-body {
+    padding: 0 12px 12px;
+  }
+
+  .bridge-card-content,
+  .bridge-send-card,
+  .bridge-recipient-card {
+    padding: 10px 12px;
+  }
+
+  .bridge-honesty {
+    padding: 9px 11px;
+  }
+
+  /* 16px is the threshold below which iOS Safari zooms the viewport on focus.
+     A 14px monospace address field triggered it, and the zoom does not reverse
+     — the page is left scrolled sideways with the action button off screen. */
+  .bridge-recipient-input {
+    font-size: 16px;
+  }
+
+  .bridge-send-input {
+    font-size: 22px;
+  }
+
+  /* Fee labels are sentences; values are short numbers. Let the label take the
+     space it needs and keep the number on one line beside it. */
+  .bridge-info-row {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .bridge-info-label {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.4;
+  }
+
+  .bridge-info-value {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Four items plus separators do not fit on 390px. Wrapped, they read as two
+     lines of two rather than as a horizontal scrollbar. */
+  .bridge-route-path-meta {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-left: 0;
+  }
+
+  /* The burn plan's values are hex. Stacking them under their labels is the
+     only way they stay readable and the only way they stay inside the card. */
+  .bridge-result-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .bridge-result-row .value {
+    word-break: break-all;
+    white-space: normal;
+  }
+
+  /* 44px is the smallest comfortable touch target. The desktop button is 42px
+     tall and the MIN/MAX text buttons were ~16px. */
+  .bridge-btn {
+    padding: 14px 16px;
+    min-height: 46px;
+  }
+
+  .bridge-wallet-btn {
+    width: 46px;
+    height: 46px;
+  }
+
+  .bridge-send-max {
+    padding: 6px 8px;
+    margin-left: 0;
+  }
+
+  .bridge-stale {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
-.bridge-deposit-banner-left {
-  align-items: flex-start;
-  line-height: 1.45;
+/* The elastic slider is pointer-driven and a 390px track gives each whole-USDC
+   step about 70px. Usable, but the typed field is the reliable path on a phone,
+   so the slider is allowed to be the secondary control it already is. */
+@media (max-width: 380px) {
+  .bridge-gas-slider {
+    display: none;
+  }
 }
 

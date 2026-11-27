@@ -1,3 +1,18 @@
+/**
+ * The whole-USDC amount slider.
+ *
+ * Ported as a pointer-only control: a `div` with `onPointerMove`, no role, no
+ * `tabIndex`, no keyboard handling. That made the amount unreachable by
+ * keyboard through this control. The typed field beside it is the primary path,
+ * so this was never a dead end — but a slider that cannot be operated by
+ * keyboard is a slider, not a decoration, and ARIA has a role for exactly this.
+ *
+ * Added here: `role="slider"` with the value and bounds exposed, arrow/Home/End
+ * handling at the step size, and a focus ring. The elastic overflow animation
+ * is unchanged and is pointer-only, which is correct — it is feedback about
+ * dragging past the end.
+ */
+
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import './ElasticSlider.css';
@@ -14,6 +29,7 @@ export default function ElasticSlider({
   leftIcon,
   rightIcon,
   onChange,
+  label = 'Amount',
 }) {
   return (
     <div className={`elastic-slider-container ${className}`}>
@@ -26,12 +42,13 @@ export default function ElasticSlider({
         leftIcon={leftIcon}
         rightIcon={rightIcon}
         onChange={onChange}
+        label={label}
       />
     </div>
   );
 }
 
-function Slider({ defaultValue, startingValue, maxValue, isStepped, stepSize, leftIcon, rightIcon, onChange }) {
+function Slider({ defaultValue, startingValue, maxValue, isStepped, stepSize, leftIcon, rightIcon, onChange, label }) {
   const [value, setValue] = useState(defaultValue);
   const sliderRef = useRef(null);
   const [region, setRegion] = useState('middle');
@@ -88,6 +105,40 @@ function Slider({ defaultValue, startingValue, maxValue, isStepped, stepSize, le
     animate(overflow, 0, { type: 'spring', bounce: 0.5 });
   };
 
+  const step = isStepped ? stepSize : (maxValue - startingValue) / 100 || 1;
+
+  const commit = (next) => {
+    const clamped = Math.min(Math.max(next, startingValue), maxValue);
+    setValue(clamped);
+    if (onChange) onChange(Math.round(clamped));
+  };
+
+  const handleKeyDown = (e) => {
+    const deltas = {
+      ArrowLeft: -step,
+      ArrowDown: -step,
+      ArrowRight: step,
+      ArrowUp: step,
+      PageDown: -step * 5,
+      PageUp: step * 5,
+    };
+
+    if (e.key === 'Home') {
+      e.preventDefault();
+      commit(startingValue);
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      commit(maxValue);
+      return;
+    }
+    const delta = deltas[e.key];
+    if (delta === undefined) return;
+    e.preventDefault();
+    commit(value + delta);
+  };
+
   const getRangePercentage = () => {
     const totalRange = maxValue - startingValue;
     if (totalRange === 0) return 0;
@@ -125,6 +176,14 @@ function Slider({ defaultValue, startingValue, maxValue, isStepped, stepSize, le
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
+          onKeyDown={handleKeyDown}
+          role="slider"
+          tabIndex={0}
+          aria-label={label}
+          aria-valuemin={startingValue}
+          aria-valuemax={maxValue}
+          aria-valuenow={Math.round(value)}
+          aria-valuetext={`${Math.round(value)} USDC`}
         >
           <motion.div
             style={{

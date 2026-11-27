@@ -1,6 +1,52 @@
-import { useEffect, useRef } from 'react';
+/**
+ * The animated background.
+ *
+ * A full-viewport WebGL 2 fragment shader with a 60-iteration raymarch per
+ * pixel, running behind every page. Three things about this file exist for the
+ * benefit of people and devices rather than for the look:
+ *
+ *   1. `prefers-reduced-motion`. This is a vestibular-accessibility setting,
+ *      not a taste preference, and a drifting full-screen plasma is exactly
+ *      what it is meant to stop. When it is set the shader renders a single
+ *      static frame and no animation loop is ever started.
+ *   2. Device pixel ratio is capped at 1 on narrow viewports. At 390 x 844 and
+ *      dpr 2 this shader is 1.3 million fragments x 60 iterations per frame,
+ *      which on a phone means a hot device, a flat battery and a janky UI
+ *      underneath it — on the one screen the Solana Mobile track cares about.
+ *   3. The loop stops while the tab is hidden. There is no reason to burn a
+ *      judge's battery animating a background they are not looking at.
+ */
+
+import { useEffect, useRef, useState } from 'react';
 import { Renderer, Program, Mesh, Triangle } from 'ogl';
 import './Plasma.css';
+
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+/** Reads the OS-level reduced-motion preference. `false` when unsupported. */
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(REDUCED_MOTION_QUERY).matches
+    : false;
+}
+
+/**
+ * Hook form, so toggling the setting live re-runs the effect rather than
+ * requiring a reload. People do flip this while testing.
+ */
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(prefersReducedMotion);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(REDUCED_MOTION_QUERY);
+    const onChange = event => setReduced(event.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  return reduced;
+}
 
 const hexToRgb = hex => {
   const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
@@ -90,6 +136,7 @@ export default function Plasma({
 }) {
   const containerRef = useRef(null);
   const mousePos = useRef({ x: 0, y: 0 });
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -98,12 +145,17 @@ export default function Plasma({
     const useCustomColor = color ? 1.0 : 0.0;
     const customColorRgb = color ? hexToRgb(color) : [1, 1, 1];
     const directionMultiplier = direction === 'reverse' ? -1.0 : 1.0;
+    // Mouse tracking is a desktop affordance and an extra per-frame uniform
+    // write. Off whenever motion is reduced.
+    const trackMouse = mouseInteractive && !reducedMotion;
 
     const renderer = new Renderer({
       webgl: 2,
       alpha: true,
       antialias: false,
-      dpr: Math.min(window.devicePixelRatio || 1, 2)
+      // See point 2 in the module doc. 768px is the same threshold the rest of
+      // the app treats as "not a desktop".
+      dpr: Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1 : 2)
     });
     const gl = renderer.gl;
     const canvas = gl.canvas;
@@ -134,7 +186,7 @@ export default function Plasma({
     const mesh = new Mesh(gl, { geometry, program });
 
     const handleMouseMove = e => {
-      if (!mouseInteractive) return;
+      if (!trackMouse) return;
       const rect = containerEl.getBoundingClientRect();
       mousePos.current.x = e.clientX - rect.left;
       mousePos.current.y = e.clientY - rect.top;
@@ -143,7 +195,7 @@ export default function Plasma({
       mouseUniform[1] = mousePos.current.y;
     };
 
-    if (mouseInteractive) {
+    if (trackMouse) {
       containerEl.addEventListener('mousemove', handleMouseMove);
     }
 
@@ -155,6 +207,9 @@ export default function Plasma({
       const res = program.uniforms.iResolution.value;
       res[0] = gl.drawingBufferWidth;
       res[1] = gl.drawingBufferHeight;
+      // With no animation loop running there is nothing to repaint the resized
+      // buffer, so a reduced-motion viewport rotation would leave it blank.
+      if (reducedMotion) renderer.render({ scene: mesh });
     };
 
     const ro = new ResizeObserver(setSize);
@@ -164,17 +219,40 @@ export default function Plasma({
     let raf = 0;
     const t0 = performance.now();
     const loop = t => {
-      let timeValue = (t - t0) * 0.001;
-      program.uniforms.iTime.value = timeValue;
+      program.uniforms.iTime.value = (t - t0) * 0.001;
       renderer.render({ scene: mesh });
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+
+    // Honour reduced motion by drawing the shader once and stopping. The
+    // background is still there and still carries the brand; it simply does not
+    // move. Nothing starts an animation frame in this branch.
+    if (reducedMotion) {
+      program.uniforms.iTime.value = 0;
+      renderer.render({ scene: mesh });
+    } else {
+      raf = requestAnimationFrame(loop);
+    }
+
+    // A backgrounded tab gets no frames. Browsers throttle rAF when hidden but
+    // do not always stop it, and this shader is expensive enough to be worth
+    // stopping explicitly.
+    const onVisibilityChange = () => {
+      if (reducedMotion) return;
+      if (document.hidden) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      } else if (raf === 0) {
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       ro.disconnect();
-      if (mouseInteractive && containerEl) {
+      if (trackMouse && containerEl) {
         containerEl.removeEventListener('mousemove', handleMouseMove);
       }
       try {
@@ -183,7 +261,7 @@ export default function Plasma({
         // Canvas already removed
       }
     };
-  }, [color, speed, direction, scale, opacity, mouseInteractive]);
+  }, [color, speed, direction, scale, opacity, mouseInteractive, reducedMotion]);
 
-  return <div ref={containerRef} className="plasma-container" />;
+  return <div ref={containerRef} className="plasma-container" aria-hidden="true" />;
 }

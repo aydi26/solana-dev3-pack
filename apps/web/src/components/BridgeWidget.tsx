@@ -364,8 +364,17 @@ export default function BridgeWidget({
             maxValue={maxWhole}
             isStepped
             stepSize={1}
-            leftIcon={<span className="bridge-slider-edge">{minWhole}</span>}
-            rightIcon={<span className="bridge-slider-edge">{maxWhole}</span>}
+            label="Amount in whole USDC"
+            leftIcon={
+              <span className="bridge-slider-edge" aria-hidden="true">
+                {minWhole}
+              </span>
+            }
+            rightIcon={
+              <span className="bridge-slider-edge" aria-hidden="true">
+                {maxWhole}
+              </span>
+            }
             onChange={(whole: number) => setAmountInput(String(whole))}
           />
         </div>

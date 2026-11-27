@@ -21,6 +21,7 @@
   position: relative;
   z-index: 1;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -47,7 +48,7 @@
   align-items: center;
   gap: 10px;
   text-decoration: none;
-  color: #FC007B;
+  color: var(--accent);
   flex-shrink: 0;
 }
 
@@ -198,5 +199,70 @@
 .app-footer-social svg {
   width: 24px;
   height: 24px;
+}
+
+/* ===== PHONES =====
+   Tested against 390 × 844 — an iPhone 14 / Pixel-class viewport, and the one
+   the Solana Mobile track means in practice. Before this block the header
+   overflowed sideways at that width, the footer sat under the browser toolbar,
+   and the only scrollable element was `.app-main`.
+
+   The rule the whole breakpoint follows: the layout may grow downward, never
+   sideways. */
+@media (max-width: 560px) {
+  .app-header {
+    /* `8vh` of a 844px-tall screen is 67px, and the row needs ~52px. Let the
+       header size to its content instead and reclaim the difference for the
+       widget, which is the thing a judge came to look at. */
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
+    gap: 8px;
+    /* Two rows rather than one squeezed one: brand left, controls right, and if
+       the controls do not fit they drop under the brand. */
+    flex-wrap: wrap;
+  }
+
+  .app-logo-icon {
+    width: 28px;
+  }
+
+  .app-logo-text {
+    font-size: 22px;
+  }
+
+  .app-header-right {
+    gap: 6px;
+    /* The faucet and connect buttons must stay reachable even if the badge is
+       wide; shrinking is preferable to overflowing. */
+    min-width: 0;
+  }
+
+  .app-main {
+    padding: 10px 10px 16px;
+    /* Momentum scrolling, so the one scrollable region feels native. */
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .deposit-stage {
+    gap: 14px;
+  }
+
+  .app-footer {
+    padding: 4px 12px 10px;
+    gap: 6px;
+  }
+
+  /* The same three links are in the hamburger menu, which is on screen. A
+     second copy is not worth 36px of a 844px viewport. */
+  .app-footer-socials {
+    display: none;
+  }
+
+  .app-footer-text {
+    font-size: 10px;
+    padding: 0 4px;
+    line-height: 1.35;
+  }
 }
 

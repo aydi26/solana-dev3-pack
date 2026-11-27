@@ -47,7 +47,7 @@
   border-radius: 10px;
   border: 1px solid rgba(252, 0, 123, 0.25);
   background: rgba(252, 0, 123, 0.08);
-  color: #FC007B;
+  color: var(--accent-text);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -102,13 +102,13 @@
   font-weight: 700;
   letter-spacing: 1px;
   text-transform: uppercase;
-  color: #636366;
+  color: #8a8a8e;
   padding-bottom: 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .observer-col-head.accent {
-  color: #FC007B;
+  color: var(--accent-text);
   border-bottom-color: rgba(252, 0, 123, 0.2);
 }
 
@@ -174,7 +174,7 @@
 }
 
 .observer-cell-amount.accent {
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .observer-cell-blank {
@@ -190,7 +190,7 @@
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.8px;
-  color: #636366;
+  color: #8a8a8e;
 }
 
 /* ===== CENTRE RAIL ===== */
@@ -259,12 +259,12 @@
   font-weight: 700;
   letter-spacing: 1px;
   text-transform: uppercase;
-  color: #636366;
+  color: #8a8a8e;
   margin-bottom: 4px;
 }
 
 .observer-conclusion.accent .observer-conclusion-label {
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .observer-conclusion p {
@@ -297,7 +297,7 @@
 
 .observer-caveats summary::before {
   content: "▸ ";
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .observer-caveats[open] summary::before {
@@ -319,10 +319,53 @@
 .observer-caveats-foot {
   font-size: 11px;
   line-height: 1.5;
-  color: #636366;
+  color: #8a8a8e;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+/* Announced, not drawn. The walkthrough's current step is otherwise signalled
+   only by the colour of a 7px rail dot. */
+.observer-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ===== PHONES =====
+   The 760px breakpoint above already stacks the two columns. This one is about
+   the remaining horizontal pressure at 390px: the header puts an 18px title
+   next to a "Play the flow" button, and the step tags are fixed-width. */
+@media (max-width: 560px) {
+  .observer {
+    padding: 12px;
+    border-radius: 14px;
+  }
+
+  .observer-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .observer-controls {
+    align-self: flex-start;
+  }
+
+  .observer-play {
+    min-height: 44px;
+  }
+
+  .observer-title {
+    font-size: 16px;
+  }
 }
 
 /* ===== NARROW SCREENS ===== */

@@ -491,19 +491,28 @@ export default function ResourcesPage() {
       <button
         className="docs-mobile-toggle"
         onClick={() => setSidebarOpen((o) => !o)}
+        aria-expanded={sidebarOpen}
+        aria-controls="docs-sidebar"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+          focusable="false"
+        >
           <path d="M4 6h16M4 12h16M4 18h16" strokeLinecap="round" />
         </svg>
         Documentation
       </button>
 
       {/* Sidebar */}
-      <aside className={`docs-sidebar ${sidebarOpen ? "open" : ""}`}>
+      <aside id="docs-sidebar" className={`docs-sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="docs-sidebar-header">
           <span className="docs-sidebar-title">Documentation</span>
         </div>
-        <nav className="docs-sidebar-nav">
+        <nav className="docs-sidebar-nav" aria-label="Documentation sections">
           {Object.entries(categories).map(([category, items]) => (
             <div key={category} className="docs-sidebar-category">
               <span className="docs-sidebar-category-label">{category}</span>
@@ -533,13 +542,16 @@ export default function ResourcesPage() {
         <div
           className="docs-sidebar-overlay"
           onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
         />
       )}
 
-      {/* Main content */}
-      <main className="docs-main">
+      {/* A `div`, not a `main`. App.tsx already wraps every route in `<main>`,
+          and nesting a second one is both invalid HTML and two conflicting
+          `main` landmarks for a screen reader to choose between. */}
+      <div className="docs-main">
         <DocContent content={content} />
-      </main>
+      </div>
     </div>
   );
 }

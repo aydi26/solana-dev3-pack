@@ -85,7 +85,7 @@
 }
 
 .staggered-menu-item.active {
-  color: #FC007B;
+  color: var(--accent-text);
   background: rgba(252, 0, 123, 0.06);
 }
 
@@ -115,7 +115,7 @@
 }
 
 .staggered-menu-social:hover {
-  color: #FC007B;
+  color: var(--accent-text);
   background: rgba(252, 0, 123, 0.06);
 }
 

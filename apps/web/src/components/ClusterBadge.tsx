@@ -15,14 +15,21 @@ import { ShieldIcon } from "./Logos.js";
 import "./ClusterBadge.css";
 
 export default function ClusterBadge() {
+  const explanation = IS_PRIVATE_CLUSTER
+    ? "Confidential execution: the hop runs inside an Intel TDX enclave."
+    : "This build is on a PUBLIC cluster. The hop between your wallets would be visible.";
+
   return (
     <div
       className={`cluster-badge ${IS_PRIVATE_CLUSTER ? "private" : "public"}`}
-      title={
-        IS_PRIVATE_CLUSTER
-          ? "Confidential execution: the hop runs inside an Intel TDX enclave."
-          : "This build is on a PUBLIC cluster. The hop between your wallets would be visible."
-      }
+      title={explanation}
+      // `status`, not `alert`: it is true on load rather than an event, and it
+      // must be announced rather than silently coloured. The cluster name is
+      // hidden below 900px by CSS, so the label carries it unconditionally —
+      // the one piece of information on this screen a user cannot afford to
+      // miss is that the build is not confidential.
+      role="status"
+      aria-label={`Active cluster ${ACTIVE_CLUSTER}. ${explanation}`}
     >
       <ShieldIcon size={13} />
       <span className="cluster-badge-text">{ACTIVE_CLUSTER}</span>

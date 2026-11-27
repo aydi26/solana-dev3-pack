@@ -19,6 +19,33 @@
   font-style: italic;
 }
 
+/* ===== PALETTE =====
+   Three pinks, not one, and the difference is contrast rather than taste.
+
+   `--accent` (#FC007B) is the brand. On the dark glass it measures 4.89:1,
+   which clears AA for body text but only just, and the glass sits over a pink
+   plasma that can lift the background a little further. So it is used for
+   fills, borders, dots and rails — never for small text.
+
+   `--accent-text` (#ff4d9d) measures 6.25:1 on the same glass. Every pink label
+   under ~14px uses it.
+
+   `--accent-solid` (#d9006a) is the primary button's fill. White on #FC007B is
+   3.87:1 and fails AA outright at 16px/600 — the single worst contrast defect
+   on the screen, and it was on the only button that matters. White on
+   #d9006a is 5.05:1. #FC007B comes back as the hover state, so the brand pink
+   is still what the button moves toward.
+
+   Figures are WCAG 2.1 relative-luminance ratios against rgba(18,18,20,0.92).
+   If you change a value here, recompute rather than eyeballing it. */
+:root {
+  --accent: #fc007b;
+  --accent-text: #ff4d9d;
+  --accent-solid: #d9006a;
+  --accent-hover: #fc007b;
+  --accent-active: #b30057;
+}
+
 /* ===== RESET ===== */
 *, *::before, *::after {
   box-sizing: border-box;
@@ -27,17 +54,26 @@
 }
 
 html, body {
+  /* `dvh` tracks the mobile viewport as the browser chrome slides away. With
+     `vh` and `overflow: hidden`, the bottom of the layout — the footer, and on
+     a short screen the action button — sits permanently under Safari's toolbar
+     with no way to scroll to it. The `vh` line is the fallback. */
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: #000;
   color: #fff;
   font-family: 'Satoshi', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* Nothing in this layout is meant to scroll sideways. A single overflowing
+     row used to drag the whole page with it. */
+  overscroll-behavior-x: none;
 }
 
 #root {
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -48,6 +84,31 @@ input, button, textarea {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+/* ===== KEYBOARD FOCUS =====
+   The app defined no focus style at all, so a keyboard user tabbing through the
+   connect modal got the user-agent default ring — which on near-black glass is
+   effectively invisible. One rule, everywhere, in the high-contrast pink. */
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* ===== REDUCED MOTION =====
+   A full-viewport WebGL shader with mouse tracking runs behind every page, and
+   half the components animate on mount. `prefers-reduced-motion` is a
+   vestibular-accessibility setting, not a preference about taste, so honour it
+   globally rather than per component. The Plasma shader checks the same query
+   in JS and renders one static frame — see Plasma.jsx. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 ::-webkit-scrollbar {
