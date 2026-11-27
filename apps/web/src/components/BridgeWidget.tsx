@@ -1,5 +1,5 @@
 /**
- * The deposit form.
+ * The deposit form, and the only place a transfer starts.
  *
  * Ported structure and class names from the reference design, with the EVM
  * contract calls replaced by the Lethe packages:
@@ -8,8 +8,9 @@
  *   `quoteFees`              @lethe/cctp          — live Circle fee quote
  *   `buildBridgePlan`        @lethe/cctp          — the validated burn plan
  *   `usdcToBaseUnits`        @lethe/config        — parsing, never a float
+ *   `useFlowRun`             ./hooks              — steps 1–3, then polling
  *
- * Three things about this component are load-bearing and should survive any
+ * Four things about this component are load-bearing and should survive any
  * redesign:
  *
  *   1. The destination field is checked against Hyperliquid on blur, and a
@@ -19,12 +20,18 @@
  *   2. The headline number is the *credited* amount. Never the gross. A user
  *      who is shown 10 and receives 8.78 stops trusting the product.
  *   3. Amounts are `bigint` base units from the input parser to the renderer.
- *   4. The notice saying execution runs from the CLI is the FIRST thing in the
- *      widget. It used to appear only once everything else had passed, so the
- *      reward for connecting a wallet, typing an address and reading a correct
- *      fee breakdown was being told to open a terminal. Honesty that arrives
- *      after thirty seconds of work reads as a bait and switch; the same
- *      sentence at the top reads as candour. Do not move it back down.
+ *   4. The notice about what this screen does and who holds what is the FIRST
+ *      thing in the widget. It used to appear only once everything else had
+ *      passed, so the reward for connecting a wallet, typing an address and
+ *      reading a correct fee breakdown was being told what the product really
+ *      is. Honesty that arrives after thirty seconds of work reads as a bait
+ *      and switch; the same sentence at the top reads as candour. Do not move
+ *      it back down.
+ *
+ * The burn plan stays between the fee breakdown and the deposit button on
+ * purpose. `mintRecipient` and `destinationCaller` decide whether the funds
+ * arrive or are permanently stuck (CONTEXT.md rule 3), so the one click that
+ * commits real USDC sits behind a panel that shows them.
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
@@ -32,10 +39,13 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { buildBridgePlan, type BridgePlan } from "@lethe/cctp";
 import { HYPERCORE_DEX, MIN_FLOW_AMOUNT, baseUnitsToUsdc, usdcToBaseUnits } from "@lethe/config";
 import { quoteAgeSeconds, useFeeQuote } from "../hooks/useFeeQuote.js";
+import { useFlowRun, type FlowRun } from "../hooks/useFlowRun.js";
 import { usePreflight } from "../hooks/usePreflight.js";
 import { buildFeeBreakdown, type FeeBreakdown } from "../lib/fees.js";
 import { validateAmount } from "../lib/fees.js";
 import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
+import type { FlowSigner } from "../lib/orchestrator.js";
+import { STEPS, type LiveFlow } from "../lib/pipeline.js";
 import { ArrowDownIcon, HyperliquidLogo, SolanaLogo, UsdcLogo, WalletIcon } from "./Logos.js";
 import "./BridgeWidget.css";
 
@@ -70,11 +80,14 @@ function shortenHex(value: string): string {
 
 export default function BridgeWidget({
   onBreakdownChange,
+  onFlowChange,
 }: {
   /** Lifted so the observer-versus-reality panel can render the same numbers. */
   onBreakdownChange?: (breakdown: FeeBreakdown | null) => void;
+  /** Lifted so the same panel can light up the step the transfer is really on. */
+  onFlowChange?: (live: LiveFlow | null) => void;
 }) {
-  const { connected, publicKey } = useWallet();
+  const { connected, publicKey, signTransaction, signAllTransactions } = useWallet();
   const { state: quoteState, refresh: refreshQuote } = useFeeQuote();
   const {
     state: preflight,
@@ -82,6 +95,7 @@ export default function BridgeWidget({
     reset: resetPreflight,
     cancel: cancelPreflight,
   } = usePreflight();
+  const { run, start: startRun, reset: resetRun } = useFlowRun();
 
   const [amountInput, setAmountInput] = useState("");
   const [destination, setDestination] = useState("");
@@ -179,11 +193,98 @@ export default function BridgeWidget({
   const readyToSend =
     breakdown !== null && preflight.status === "passed" && connected && plan?.ok === true;
 
+  // --- The run ------------------------------------------------------------
+  // The diff on the right renders the same steps, so its highlight comes from
+  // the same object rather than from a second poll of the same endpoint.
+  useEffect(() => {
+    onFlowChange?.(run.live);
+  }, [run.live, onFlowChange]);
+
+  /**
+   * The adapter slice `startFlow` needs, or `null` when no wallet can sign.
+   *
+   * Both methods are optional on the adapter and `signAllTransactions` is
+   * genuinely missing from some wallets — that is the whole reason `startFlow`
+   * has a two-popup fallback, so they are forwarded exactly as they arrive
+   * instead of being asserted into existence.
+   */
+  const signer = useMemo((): FlowSigner | null => {
+    if (!publicKey) return null;
+    return {
+      publicKey,
+      ...(signTransaction ? { signTransaction } : {}),
+      ...(signAllTransactions ? { signAllTransactions } : {}),
+    };
+  }, [publicKey, signTransaction, signAllTransactions]);
+
+  const handleDeposit = useCallback(() => {
+    if (!signer || !breakdown || preflight.status !== "passed") return;
+    void startRun({
+      // `bridgeAmount`, not `gross`. The orchestrator's `amount` is what it
+      // withdraws at step 4 and burns at step 5; `planStepAmounts` adds the
+      // three gasless relay charges back on top to size the DEPOSIT. Sending
+      // the gross here would make the user's wallet pay the relay fees twice —
+      // once in the amount they typed and once in the deposit built from it.
+      amount: breakdown.bridgeAmount,
+      // Plaintext, which the privacy model already states (docs/02-privacy-model.md
+      // §2): the orchestrator is told the destination. ECIES to the key at
+      // GET /v1/health is the follow-up, and until it ships nothing here may
+      // imply the destination is hidden from us.
+      destination: preflight.address,
+      network: NETWORK,
+      wallet: signer,
+    });
+  }, [signer, breakdown, preflight, startRun]);
+
+  /** The step the run is on, for the button label. */
+  const runningStep =
+    run.live && run.phase === "running"
+      ? STEPS.find((step) => step.key === run.live?.step)
+      : undefined;
+
   // --- Action button ------------------------------------------------------
   // Every branch that waits on a third party is reachable from here with one
   // click: a failed quote retries, a stalled check cancels. There is no state
   // in this machine whose only exit is a page reload.
   const button = (() => {
+    // A started run outranks every form state below: the amount and the
+    // destination are committed to a flow the orchestrator is already driving,
+    // and re-reading the form would offer a second transfer on top of it.
+    if (run.phase === "signing")
+      return {
+        text: run.signedSeparately ? "Approve both prompts…" : "Waiting for your wallet…",
+        disabled: true,
+        variant: "secondary",
+      };
+    if (run.phase === "running")
+      return {
+        text: runningStep ? `Running — step ${runningStep.index} ${runningStep.label}` : "Running…",
+        disabled: true,
+        variant: "secondary",
+      };
+    if (run.phase === "done")
+      return {
+        text: "Credited · start another transfer",
+        disabled: false,
+        variant: "secondary",
+        onClick: () => {
+          resetRun();
+          setAmountInput("");
+          setShowPlan(false);
+        },
+      };
+    if (run.phase === "failed")
+      return run.retryable
+        ? {
+            // Safe only because nothing was submitted — `useFlowRun` works that
+            // out, and a retry here means a *new* intent.
+            text: "Nothing moved — try again",
+            disabled: false,
+            variant: "primary",
+            onClick: handleDeposit,
+          }
+        : { text: "Stopped — read the message above", disabled: true, variant: "secondary" };
+
     if (amount <= 0n) return { text: "Enter an amount", disabled: true, variant: "secondary" };
     if (amountProblem) return { text: amountProblem, disabled: true, variant: "secondary" };
     if (quoteNeverLanded && quoteState.loading)
@@ -231,11 +332,22 @@ export default function BridgeWidget({
     if (plan && !plan.ok) return { text: "Plan refused", disabled: true, variant: "secondary" };
     if (!connected)
       return { text: "Connect a wallet to continue", disabled: true, variant: "secondary" };
+    if (!signer) return { text: "This wallet cannot sign", disabled: true, variant: "secondary" };
+    // The burn plan is the confirm step. `mintRecipient` and
+    // `destinationCaller` decide between "credited" and "permanently stuck"
+    // (CONTEXT.md rule 3), so the click that spends real USDC is behind them.
+    if (!showPlan)
+      return {
+        text: "Review the burn plan",
+        disabled: false,
+        variant: "primary",
+        onClick: () => setShowPlan(true),
+      };
     return {
-      text: showPlan ? "Hide the burn plan" : "Review the burn plan",
+      text: `Deposit ${baseUnitsToUsdc(breakdown.gross)} USDC`,
       disabled: false,
       variant: "primary",
-      onClick: () => setShowPlan((open) => !open),
+      onClick: handleDeposit,
     };
   })();
 
@@ -252,13 +364,18 @@ export default function BridgeWidget({
         {/* WHAT THIS SCREEN DOES — first, not last. See the module doc, point 4. */}
         <div className="bridge-honesty" role="note">
           <strong className="bridge-honesty-title">
-            This screen plans the transfer. It does not run it.
+            One signature from you. Two transactions on chain.
           </strong>
           <span className="bridge-honesty-body">
-            It quotes Circle live, asks Hyperliquid whether your destination exists, and builds the
-            exact burn plan — then hands it to the CLI: <code>pnpm cli run</code>. Execution stays
-            there until the Solana CCTP instruction builder is finished (OQ-2). Nothing here signs
-            anything and no funds move.
+            It quotes Circle live, asks Hyperliquid whether your destination exists, builds the
+            exact burn plan, then asks your wallet once — that approval covers step 1 and step 3,
+            which stay separate transactions because merging them would publish the link this
+            product exists to remove. The orchestrator takes it from there; it is told your
+            destination and it holds the fresh wallet&apos;s key. It does not finish today: the
+            private-balance read after step 3 is unresolved (OQ-1) and the step 5 burn cannot be
+            submitted yet, so the flow stops with your USDC in the fresh wallet, which only the
+            orchestrator can move. The screen says where it stopped. <code>pnpm cli run</code> is
+            the same pipeline from a terminal.
             {readyToSend && (
               <span className="bridge-honesty-ready"> Everything below checks out.</span>
             )}
@@ -597,8 +714,13 @@ export default function BridgeWidget({
         )}
 
         {/* BURN PLAN */}
-        {showPlan && plan?.ok && <BurnPlanPanel plan={plan.value} />}
+        {showPlan && plan?.ok && (
+          <BurnPlanPanel plan={plan.value} onHide={() => setShowPlan(false)} />
+        )}
         {plan && !plan.ok && <div className="bridge-error-msg">{plan.reason}</div>}
+
+        {/* THE RUN */}
+        <RunPanel run={run} />
 
         <div className="bridge-actions">
           <button
@@ -624,6 +746,87 @@ export default function BridgeWidget({
 }
 
 /**
+ * What the run is doing, and what it means for the money.
+ *
+ * Three states, three different colours, because they are three different
+ * things to a user: waiting on them, waiting on the pipeline, and stopped. The
+ * last one splits again on `retryable` — "nothing moved" and "something was
+ * submitted" cannot share a sentence, because only one of them may be followed
+ * by a second attempt. A retry after a submitted deposit is a second deposit.
+ */
+function RunPanel({ run }: { run: FlowRun }) {
+  if (run.phase === "idle") return null;
+
+  // `run.flow` once polling has answered, `run.live` during the signatures —
+  // the record does not exist for the UI's purposes until the first poll.
+  const signatures = run.flow?.signatures ?? run.live?.signatures ?? {};
+  const rows: [string, string][] = [];
+  if (run.flowId) rows.push(["Flow", run.flowId]);
+  if (run.flow) rows.push(["Where the funds are", run.flow.fundsLocation]);
+  if (signatures.deposit) rows.push(["Step 1 DEPOSIT", shortenHex(signatures.deposit)]);
+  if (signatures.redistribute) {
+    rows.push(["Step 3 REDISTRIBUTE", shortenHex(signatures.redistribute)]);
+  }
+
+  return (
+    <>
+      {(run.phase === "signing" || run.phase === "running") && (
+        <div className="preflight preflight-checking" role="status">
+          <span className="step-spinner small" aria-hidden="true" />
+          <span>{run.note ?? "Waiting…"}</span>
+        </div>
+      )}
+
+      {run.phase === "done" && (
+        <div className="preflight preflight-good" role="status">
+          <strong>Credited.</strong>
+          <span className="preflight-reason">
+            {run.note ?? "Step 7 landed and the relay forwarded the balance."}
+          </span>
+        </div>
+      )}
+
+      {run.phase === "failed" && (
+        <div className="preflight preflight-bad" role="alert">
+          <strong>
+            {run.retryable
+              ? "Nothing moved."
+              : "Stopped after a transaction was submitted — do not start a second transfer."}
+          </strong>
+          <span className="preflight-reason">{run.error}</span>
+        </div>
+      )}
+
+      {/* Amber, not red: being asked twice is not a failure, it is a wallet
+          that cannot batch. Said out loud because the notice above promised
+          one signature. */}
+      {run.signedSeparately && (
+        <div className="preflight preflight-unknown" role="status">
+          <strong>Your wallet cannot approve two transactions at once.</strong>
+          <span className="preflight-reason">
+            So it asked twice. Both are separate transactions on chain either way — that part is the
+            design, not the wallet.
+          </span>
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div className="bridge-result-details">
+          {rows.map(([label, value]) => (
+            <div className="bridge-result-row" key={label}>
+              <span className="label">{label}</span>
+              <span className="value" style={{ fontFamily: "monospace", fontSize: 12 }}>
+                {value}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
  * The safety-critical fields of the burn, shown before anyone commits.
  *
  * `mintRecipient` and `destinationCaller` are both the forwarder on HyperEVM,
@@ -631,7 +834,7 @@ export default function BridgeWidget({
  * incorrect values result in permanently stuck funds. Rendering them side by
  * side makes that invariant checkable by eye.
  */
-function BurnPlanPanel({ plan }: { plan: BridgePlan }) {
+function BurnPlanPanel({ plan, onHide }: { plan: BridgePlan; onHide: () => void }) {
   const rows: [string, string][] = [
     ["Destination domain", `${plan.destinationDomain} · HyperEVM`],
     ["Forwarder", shortenHex(plan.summary.forwarder)],
@@ -662,6 +865,12 @@ function BurnPlanPanel({ plan }: { plan: BridgePlan }) {
       <div className="bridge-result-row">
         <span className="label">Signed by</span>
         <span className="value">the fresh wallet issued at INTENT</span>
+      </div>
+      <div className="bridge-result-row">
+        <span className="label" />
+        <button type="button" className="preflight-action" onClick={onHide}>
+          Hide the burn plan
+        </button>
       </div>
     </div>
   );

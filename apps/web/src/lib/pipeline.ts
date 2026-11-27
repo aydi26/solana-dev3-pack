@@ -85,6 +85,96 @@ export const STEPS: readonly StepDescriptor[] = [
   },
 ] as const;
 
+/**
+ * A flow as `GET /v1/flows/:flowId` describes it, reduced to what the pipeline
+ * display needs.
+ *
+ * Structural rather than imported from `orchestrator.ts` so this module stays a
+ * pure copy-and-vocabulary module with no transport in it.
+ */
+export interface LiveFlow {
+  /** The step the orchestrator is on. `preflight` is the gate inside INTENT. */
+  step: StepKey | "preflight";
+  status: "running" | "done" | "failed";
+  /** Step name → signature. `deposit` and `redistribute` land here first. */
+  signatures: Record<string, string>;
+}
+
+/** Steps 4–7, the ones the engine drives strictly in order. */
+const ENGINE_STEPS: readonly StepKey[] = ["unshield", "bridge", "poll", "forward"] as const;
+
+/**
+ * Turn one polled flow into a status per row.
+ *
+ * ## Why this is not a single index comparison
+ *
+ * The display order is the repo's vocabulary — DEPOSIT, INTENT, REDISTRIBUTE —
+ * and the execution order is not: INTENT runs *first*, because the step 3
+ * transfer is addressed to the fresh wallet INTENT issues. On top of that, the
+ * flow record sits at `step: "intent"` for the whole time the user is signing,
+ * so a positional read would show DEPOSIT as either pending or completed
+ * regardless of whether the user had approved anything.
+ *
+ * So steps 1 and 3 are read off `signatures`, which is the only record of what
+ * the user actually approved, and only steps 4–7 are positional.
+ *
+ * `step === "forward" && status === "done"` is the signal that the USDC reached
+ * the user — not `fundsLocation`, which has no terminal value. See
+ * `apps/orchestrator/src/server.ts`, `toStatusBody`.
+ */
+export function stepStatuses(flow: LiveFlow): Record<StepKey, StepStatus> {
+  const failed = flow.status === "failed";
+  // PREFLIGHT has no row: it runs inside INTENT and shares its fate.
+  const current: StepKey = flow.step === "preflight" ? "intent" : flow.step;
+
+  const out: Record<StepKey, StepStatus> = {
+    deposit: "pending",
+    // The flow record exists, so step 2 answered. Nothing else can be true.
+    intent: "completed",
+    redistribute: "pending",
+    unshield: "pending",
+    bridge: "pending",
+    poll: "pending",
+    forward: "pending",
+  };
+
+  if (flow.signatures.deposit) out.deposit = "completed";
+  if (flow.signatures.redistribute) out.redistribute = "completed";
+
+  if (current === "intent") {
+    if (failed) out.intent = "failed";
+    // Whichever of the two user signatures is still outstanding is the live
+    // one. The orchestrator cannot tell us that — it only knows it is waiting.
+    else if (out.deposit === "pending") out.deposit = "active";
+    else if (out.redistribute === "pending") out.redistribute = "active";
+    return out;
+  }
+
+  if (current === "deposit" || current === "redistribute") {
+    // Only a browser-side stop reports one of these as current: the engine
+    // never sets them. See `useFlowRun`, which synthesises it so a declined or
+    // expired signature highlights the step it happened on.
+    out[current] = failed ? "failed" : "active";
+    return out;
+  }
+
+  // Steps 1 and 3 are behind anything the engine is driving: `engine.start`
+  // is called after the REDISTRIBUTE is submitted, and `requireSignableFlow`
+  // refuses to build either transaction once the flow is past step 3.
+  out.deposit = "completed";
+  out.redistribute = "completed";
+
+  const index = ENGINE_STEPS.indexOf(current);
+  ENGINE_STEPS.forEach((key, position) => {
+    if (position < index) out[key] = "completed";
+    else if (position > index) out[key] = "pending";
+    else if (failed) out[key] = "failed";
+    else out[key] = flow.status === "done" ? "completed" : "active";
+  });
+
+  return out;
+}
+
 export interface DiffRow {
   /** Left column: what is visible on chain. `null` renders the hidden slot. */
   observer: { text: string; amount?: string } | null;
