@@ -23,7 +23,7 @@ wallet. Lead time is wall clock before you can use the thing, not effort.
 | #   | Item                                 | Variable                             | Amount                           | Cost     | Lead time       | What breaks without it                                                      |
 | --- | ------------------------------------ | ------------------------------------ | -------------------------------- | -------- | --------------- | --------------------------------------------------------------------------- |
 | 1   | **Relay** activated on HL _mainnet_  | `LETHE_RELAY_POOL`                   | **1 USDC**, once                 | **real** | **hours**       | Circle refuses the hook **silently**. Funds gone, no revert. Worst item.    |
-| 2   | Relay secp256k1 key                  | `LETHE_RELAY_EVM_KEY_SEALED`         | —                                | free     | with #1         | Steps 4–6 run, step 7 refuses. USDC parked at the relay.                    |
+| 2   | Relay secp256k1 key                  | `LETHE_RELAY_EVM_KEY_SEALED`         | —                                | free     | with #1         | Step 7 refuses, so USDC stops at the relay — only its key can move it.      |
 | 3   | ~2 USDC on a HyperCore account       | —                                    | **~2 USDC**                      | **real** | **hours**       | OQ-5 stays ❓ and the first live FORWARD is with a user's money.            |
 | 4   | Wallet A devnet USDC                 | —                                    | ≥ 25 USDC                        | free     | **2–24 h**      | Steps 1–3 cannot start. Slowest free item.                                  |
 | 5   | Wallet A devnet SOL                  | `SOLANA_KEYPAIR_PATH`                | ~2 SOL                           | free     | 10 min          | Steps 1 and 3 cannot pay the ~0.00454 SOL/transfer setup charge.            |
@@ -84,11 +84,20 @@ What to do, in order:
 
 1. Generate a secp256k1 keypair. One is enough — `selectRelay` is honest about N = 1 and
    the framing is "one relay today, rotation next", not "it rotates".
-2. **Deposit 1 USDC of real USDC to that address on Hyperliquid _mainnet_, through the
-   Hyperliquid UI.** This is what activates it. Hyperliquid charges a one-time **1 USDC
-   activation fee on the first inbound transfer to a new account**, so budget for the fee
-   on top of whatever you want the account to hold — a 1.00 USDC deposit to a fresh
-   account nets zero (`HYPERCORE_ACTIVATION_FEE`).
+2. **Send 1–2 USDC to that address from an account you already hold on Hyperliquid
+   _mainnet_, using the Hyperliquid UI's internal transfer.** That is what activates it.
+   Hyperliquid charges a one-time **1 USDC activation fee on the first inbound transfer
+   to a new account**, so budget the fee on top of whatever you want the account to hold
+   — a 1.00 USDC transfer to a fresh account nets zero (`HYPERCORE_ACTIVATION_FEE`).
+
+   **Use an internal transfer, not a bridge deposit.** The two have different floors and
+   mixing them up is how the dollar disappears. An account-to-account transfer on
+   Hyperliquid has no minimum beyond the activation fee. A **bridge** deposit has a hard
+   5 USDC floor, below which the funds are not credited and are gone — see the Bridge2
+   row in [external references](06-external-references.md). So "just test it with 1 USDC"
+   is safe on the internal rail and ruinous on the bridge rail. If you have no existing
+   Hyperliquid balance to send from, you must first fund one **over** the 5 USDC floor.
+
 3. Put ~2 USDC on a HyperCore account for `spikes/05-hypercore-usdsend.ts`. The relay
    itself is fine. Without this, OQ-5 is unresolved and the first `usdSend` the code ever
    performs happens during a demo with a user's funds in the relay.

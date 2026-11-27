@@ -122,7 +122,7 @@ That sentence is the source of [privacy model §3.2 and §3.3](02-privacy-model.
 
 | Page                                                                                                                                        | What we took from it                                                                                                                       |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Hyperliquid API docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api)                                                  | Info endpoint. Mainnet and testnet base URLs.                                                                                               |
+| [Hyperliquid API docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api)                                                  | Info endpoint. Mainnet and testnet base URLs.                                                                                              |
 | [`preTransferCheck` reference](https://www.quicknode.com/docs/hyperliquid/info-endpoints/preTransferCheck)                                  | Response fields: `userExists`, `isSanctioned`, `fee`, `userHasSentTx`. **The basis of PREFLIGHT.**                                         |
 | [Withdraw USDC from HyperCore to Solana](https://developers.circle.com/cctp/howtos/withdraw-usdc-from-hypercore-to-solana)                  | The reverse direction, for reference. Confirms HyperCore→Solana withdrawals are **not** supported by the forwarder.                        |
 | [Exchange endpoint](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint)                                   | `usdSend` as a user-signed action: EIP-712 typed data POSTed to `/exchange`. Step 7.                                                       |
@@ -150,7 +150,7 @@ path:
 > be credited and be lost forever.
 
 That is why "test it with 1 USDC first" is the wrong instinct anywhere near a Hyperliquid
-*bridge* deposit, and it is quoted in [funding and credentials](09-funding.md). Second,
+_bridge_ deposit, and it is quoted in [funding and credentials](09-funding.md). Second,
 having one rail and no fallback matters most on **mainnet**: if Circle stalls or refuses,
 the flow waits — it does not reroute. The consequences for the privacy model, and for
 what to say when asked, are in [privacy model §2](02-privacy-model.md), "Circle is not
