@@ -73,11 +73,16 @@ export async function plan(config: LetheConfig, args: Args): Promise<void> {
   ok(`${recipient} exists on Hyperliquid ${proof.checkedAgainst}`);
   if (proof.recipientIsNew) warn("Fresh account — will pay the 1 USDC activation fee");
 
+  // The seven-step names, and the seven-step NUMBERS. This output used to print
+  // the retired four-leg vocabulary (SHIELD/HOP/UNSHIELD/BRIDGE) numbered 1-4,
+  // so its "4 · BRIDGE" was step 5 — and the demo runbook puts this command on
+  // screen. CONTEXT.md rule: the seven names, everywhere, with their own
+  // numbers. This path has no relay, so steps 2, 6 and 7 do not appear.
   heading("Flow");
-  info("1 · SHIELD", `wallet A deposits ${usdc(amount)} into the private rollup`);
-  info("2 · HOP", `A → ${walletB.keypair.publicKey.toBase58()} inside the enclave`);
-  info("3 · UNSHIELD", "wallet B withdraws to Solana");
-  info("4 · BRIDGE", `wallet B burns via CCTP → HyperCore ${recipient}`);
+  info("1 · DEPOSIT", `wallet A deposits ${usdc(amount)} into the private rollup`);
+  info("3 · REDISTRIBUTE", `A → ${walletB.keypair.publicKey.toBase58()} inside the enclave`);
+  info("4 · UNSHIELD", "the fresh wallet withdraws to Solana");
+  info("5 · BRIDGE", `the fresh wallet burns via CCTP → HyperCore ${recipient}`);
   if (walletB.fresh) {
     console.log();
     warn("Wallet B above is a throwaway for this dry run. A real run generates its own.");

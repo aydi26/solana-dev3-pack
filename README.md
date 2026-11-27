@@ -53,9 +53,10 @@ and `Relay -> Destination`, but **cannot link** your funding wallet to your trad
 The destination is ECIES-encrypted to a key that exists only inside the enclave, so nobody
 on the path can read it — not a proxy, not the host, not us.
 
-**Privacy guarantee, as built today**: the confidential hop is real, so the funding-wallet
-link is genuinely broken. The destination now stays out of the burn **on the orchestrator
-path** — step 5 passes the relay, and your account is reached by a HyperCore-internal
+**Privacy guarantee, as built today**: the confidential hop is implemented, so the
+funding-wallet link is broken **in the code** — and unobserved on chain, because no flow
+has yet run against a live network (OQ-1). The destination stays out of the burn **on the
+orchestrator path** — step 5 passes the relay, and your account is reached by a HyperCore-internal
 `usdSend` at step 7. Two caveats, and neither is small:
 
 - **Nothing has been observed on chain.** The burn is built and simulated, never

@@ -326,7 +326,16 @@ export interface FlowSigner {
 }
 
 export interface StartFlowOptions {
-  /** Gross amount in USDC base units. Never a float — CONTEXT.md conventions. */
+  /**
+   * The amount to BRIDGE, in USDC base units — not the gross the user typed.
+   *
+   * This is the figure steps 4 and 5 act on, so it must already have the relay
+   * fees deducted; pass `breakdown.bridgeAmount`, never `breakdown.gross`.
+   * Passing the gross makes the user pay the gasless relay fees a second time,
+   * which is why the field is spelled out rather than left to the name.
+   *
+   * Never a float — CONTEXT.md conventions.
+   */
   amount: bigint;
   /** The user's own HyperCore account. */
   destination: string;
