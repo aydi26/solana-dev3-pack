@@ -96,7 +96,7 @@ flow. Where each step stands:
 |   # | Step         | Code                                                    | Live evidence                                             |
 | --: | ------------ | ------------------------------------------------------- | --------------------------------------------------------- |
 |   1 | DEPOSIT      | ✅ built by the orchestrator, signed in the browser     | ⬜ none — **OQ-1**                                        |
-|   2 | INTENT       | ✅ `POST /v1/intent`, preflights before returning       | ✅ runs locally; ECIES path not deployed                  |
+|   2 | INTENT       | ✅ `POST /v1/intent`, preflights before returning       | ⏳ runs locally; the destination is **not** encrypted yet |
 |   3 | REDISTRIBUTE | ✅ built by the orchestrator, same approval as step 1   | ⬜ none — **OQ-1**                                        |
 |   4 | UNSHIELD     | ✅ `FlowEngine.stepUnshield`, gasless                   | ⬜ none — **OQ-1**                                        |
 |   5 | BRIDGE       | ✅ instruction + `submitBridge`, sponsor pays           | ⏳ devnet simulation clean; **no burn** — **OQ-2**        |
@@ -106,6 +106,11 @@ flow. Where each step stands:
 Read "wired, not live-verified" everywhere this document says a step works. What would
 verify each one is named in [open questions](03-open-questions.md); the short version is
 one devnet flow with a landed burn.
+
+Step 2 is the one asymmetry worth stating twice: the orchestrator can decrypt an ECIES
+intent, and **the browser does not encrypt one** — `apps/web` has no ECIES dependency — so
+the destination currently arrives as plaintext over TLS. See
+[privacy model §2](02-privacy-model.md).
 
 Two paths exist, and only one of them is complete:
 

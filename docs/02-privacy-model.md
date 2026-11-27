@@ -140,6 +140,14 @@ ADR-0009 specified: the ciphertext can cross any number of untrusted hops, so th
 guarantee no longer depends on deployment topology. One load balancer added later cannot
 quietly put the destination in plaintext outside the enclave.
 
+**Only half of that is in use.** The orchestrator can decrypt an ECIES intent —
+`tee.decryptDestination` and the gate in `intent.ts` that refuses a plaintext destination
+once `isHardwareBacked` is true — but **the browser does not encrypt one.** `apps/web`
+pulls in no ECIES library, so today a destination arrives as plaintext over TLS and the
+refusal does not fire, because no deployment is hardware-backed. Both halves have to be
+true at once before the §7 sentence about nobody on the path reading the destination
+unlocks; do not read the paragraph above as a description of the live flow.
+
 ### Custody
 
 **Between steps 3 and 7 the funds sit in a wallet only the orchestrator holds.** The user
