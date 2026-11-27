@@ -147,26 +147,43 @@ variable that blocks a first boot appeared in no markdown file in the repo. The 
 covers the orchestrator too. If a guard ever makes your documentation worse, the guard is
 pointed the wrong way.
 
-### Run the orchestrator the documented way
+### Run the orchestrator — Docker is optional
+
+**You do not need Docker to develop on this project.** Nothing in the day-to-day loop
+requires it. Pick a row and go:
+
+| Mode          | How to run it                                                                             | Docker?             | What it gives you                                                             |
+| ------------- | ----------------------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------- |
+| **mock**      | `pnpm orchestrator`                                                                       | **no**              | Everything but real key protection. Keys from a seed. The fastest loop.       |
+| **mock**      | `pnpm build && node apps/orchestrator/dist/index.js`                                      | **no**              | Same, on the compiled path — the one the image and the CVM use. CI runs this. |
+| **simulator** | `docker compose -f apps/orchestrator/docker-compose.yml up --build`                       | yes                 | Real dstack SDK calls against a fake enclave.                                 |
+| **simulator** | the simulator binary on `:8090`, then `pnpm orchestrator` with `LETHE_TEE_MODE=simulator` | **no**              | Same as above, no container.                                                  |
+| **dstack**    | `phala deploy -c apps/orchestrator/dstack-compose.yml`                                    | **yes, inherently** | A real Intel TDX CVM and a verifiable attestation.                            |
 
 ```bash
-docker compose -f apps/orchestrator/docker-compose.yml up --build
+# the whole stack, no container anywhere
+pnpm orchestrator              # :8787, LETHE_TEE_MODE=mock + LETHE_TEE_MOCK_SEED
+pnpm --filter @lethe/web dev   # :5173, talks to the above
 ```
 
-That compose file hard-sets `LETHE_TEE_MODE: simulator`, which is the mode you develop in —
-real dstack SDK calls against a local simulator, so "it works locally" means something.
+The simulator also ships as a **standalone binary** —
+[`Leechael/tappd-simulator`](https://github.com/Leechael/tappd-simulator) releases, macOS
+arm64 and Linux x86_64 — listening on `:8090`, which is exactly the endpoint
+`tee.ts` passes by default. So the simulator does not require Docker either; the compose
+file is a convenience, not the only route.
 
-```bash
-npx tsx apps/orchestrator/src/index.ts     # also fine, binds :8787
-```
+**Only the Phala deploy genuinely needs Docker**, and that is not a workaround: the image
+_is_ the thing TDX measures, and the measurement is the attestation. No image, no proof.
+The roadmap marks that deploy droppable, so a Docker-free machine can still build, test
+and demo the whole pipeline.
 
-```bash
-pnpm build && node apps/orchestrator/dist/index.js    # the compiled path, also :8787
-```
+#### The one thing mock mode does not give you
 
-Both work. The compiled path is the one the Docker image and the Phala CVM use, and CI
-boots it on every push and asks it for `/v1/health`, so if it is broken you will hear
-about it from CI rather than from a demo.
+`mock` derives keys from `LETHE_TEE_MOCK_SEED`, so the depositor-to-destination mapping is
+readable by whoever runs the process. The orchestrator says so at boot and `/v1/health`
+reports `hardwareBacked: false`. `config.ts` refuses mainnet outright in any mode but
+`dstack`, so you cannot ship this by accident — but do not describe a mock-mode run to a
+judge as private.
 
 ### The web app
 
