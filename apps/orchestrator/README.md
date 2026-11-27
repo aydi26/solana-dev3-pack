@@ -89,8 +89,15 @@ nothing; a refusal after step 3 costs them a recovery.
 
 ### `POST /v1/flows/:flowId/start` — kicks off steps 4–7
 
-Called once the user has submitted the redistribute. The orchestrator verifies the fresh
-wallet's private balance actually arrived, then drives the rest.
+Called once the user has submitted the redistribute. The orchestrator drives steps 4–7,
+and immediately before the burn it checks that the fresh wallet really holds the USDC —
+on the **base layer**, in the associated token account `depositForBurnWithHook` debits.
+
+That check used to read the rollup-side private balance instead, which needs the
+challenge → sign → login handshake and so put the pipeline's only auth-gated call on the
+critical path of every transfer (**OQ-1**; `POST /v1/spl/login` answered 422 on
+2026-11-27). The base-layer read needs no bearer token and catches a failed UNSHIELD as
+well as a missing REDISTRIBUTE.
 
 ### `GET /v1/flows/:flowId` — status
 
@@ -655,12 +662,22 @@ Everything the orchestrator needs for steps 4–7 already exists:
 ```ts
 import { MagicBlockClient } from "@lethe/magicblock"; // 4 UNSHIELD
 import { buildBridgePlan, quoteFees } from "@lethe/cctp"; // 5 BRIDGE
+import { buildDepositForBurnWithHookInstruction } from "@lethe/cctp"; // 5 BRIDGE
+import { associatedTokenAddress } from "@lethe/cctp"; // the pre-burn gate
 import { waitForCredit } from "@lethe/hyperliquid"; // 6 POLL
+import { usdSend } from "@lethe/hyperliquid"; // 7 FORWARD
 import { preflightRecipient } from "@lethe/hyperliquid"; // PREFLIGHT
 ```
 
-Missing pieces: `buildDepositForBurnWithHookInstruction` (**OQ-2**) and a `usdSend`
-signer (**OQ-5**). Both are day-1 spikes.
+All of them are imported **statically**, including `usdSend`. Resolving step 7 through a
+dynamic `import()` behind a hand-written function type is how a field named
+`privateKeyHex` came to be handed to a parameter named `privateKey`: it compiled, and it
+would have thrown on the last step of the pipeline with the user's USDC already in the
+relay. A static import makes that a `pnpm typecheck` failure.
+
+What still has no on-chain evidence is not the code but the runs: **OQ-2** (a burn that
+lands, not just a clean `simulateTransaction`) and **OQ-5** (a `usdSend` Hyperliquid
+accepts). Both are spikes, not missing functions.
 
 ## Build order
 
@@ -668,8 +685,8 @@ signer (**OQ-5**). Both are day-1 spikes.
    immediately, and it unblocks the UI.
 2. Durable flow store + resume. Before anything touches money.
 3. Steps 4 and 6 — both already have working client code.
-4. Step 5, once OQ-2 lands.
-5. Step 7, once OQ-5 lands.
+4. Steps 5 and 7, both wired. What they are waiting on is spike evidence (OQ-2, OQ-5),
+   not more code.
 
 Steps 1–2 need no network and no funds, so they are the right parallel work while the
 spikes are running.
