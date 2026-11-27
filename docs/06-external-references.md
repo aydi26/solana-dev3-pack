@@ -6,7 +6,7 @@ Where every claim in this repository comes from.
 constant to [`packages/config`](../packages/config/src/addresses.ts) means adding it
 here first.
 
-Last reviewed: **2026-11-26**. Vendor documentation moves; re-check before a mainnet run.
+Last reviewed: **2026-11-27**. Vendor documentation moves; re-check before a mainnet run.
 
 ---
 
@@ -162,6 +162,63 @@ yet usable in code.
 page, record it above, then add the constant to `packages/config` with a `@source`. The
 verifier address in particular is currently a number with no entry in the config
 package — which, per the rule at the top of this file, makes it a guess.
+
+## Solana platform and devnet faucets
+
+Behind `packages/config`'s SPL token constants and `apps/orchestrator`'s devnet
+faucet.
+
+### Primary sources
+
+| Page                                                                                                               | What we took from it                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| [SPL Token](https://spl.solana.com/token)                                                                          | Token program ID, the `Account` layout and its 165-byte size, the `TokenInstruction` enum including `TransferChecked`.              |
+| [`solana-program/associated-token-account`](https://github.com/solana-program/associated-token-account)            | ATA program ID, the `(owner, token program, mint)` seed order, and the `CreateIdempotent` discriminator.                            |
+| [Solana fees](https://solana.com/docs/core/fees)                                                                   | 5 000 lamports base fee per signature.                                                                                              |
+| [Solana accounts and rent](https://solana.com/docs/core/accounts)                                                  | Rent-exemption formula, from which the 2 039 280 lamport minimum for a 165-byte token account follows.                              |
+| [Faucets: how to get devnet SOL](https://solana.com/developers/guides/getstarted/solana-token-airdrop-and-faucets) | **"RPC Providers can opt in to distributing devnet SOL via their devnet Validators"** — Helius, QuickNode, Triton. Rate-limit note. |
+| [faucet.solana.com](https://faucet.solana.com)                                                                     | Web faucet. "Maximum of 2 requests every 8 hours"; a GitHub sign-in unlocks a higher limit.                                         |
+| [faucet.circle.com](https://faucet.circle.com)                                                                     | **The only source of devnet USDC.** Amount and cooldown. Points to Circle's Discord for higher limits.                              |
+
+### Extracted facts
+
+| Fact                                    | Value                                                      | Confidence                                      |
+| --------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
+| SPL Token program                       | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`              | VERIFIED                                        |
+| Associated Token Account program        | `ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL`             | VERIFIED                                        |
+| `TransferChecked` discriminator         | 12, data `[12, amount u64 LE, decimals u8]`                | VERIFIED                                        |
+| ATA `CreateIdempotent` discriminator    | 1, data `[1]`                                              | VERIFIED                                        |
+| SPL token account size                  | 165 bytes                                                  | VERIFIED                                        |
+| Rent-exempt minimum for a token account | 2 039 280 lamports (0.00203928 SOL)                        | VERIFIED at the current rent rate               |
+| Base fee per signature                  | 5 000 lamports                                             | VERIFIED                                        |
+| Circle testnet faucet amount            | **20 USDC per request**                                    | VERIFIED 2026-11-27                             |
+| Circle testnet faucet cooldown          | **one request every 2 hours, per address, per blockchain** | VERIFIED 2026-11-27                             |
+| Public devnet RPC serves airdrops       | **no** — HTTP 410; providers opt in individually           | VERIFIED 2026-11-27 by direct call              |
+| Providers that can serve devnet SOL     | Helius, QuickNode, Triton                                  | VERIFIED as documented; not tested per-provider |
+| faucet.solana.com rate limit            | 2 requests per 8 hours, higher with a GitHub sign-in       | VERIFIED 2026-11-27                             |
+
+### Quotes worth keeping verbatim
+
+> Developers can request 20 USDC on testnet every 2 hours, per address, and per
+> blockchain.
+
+> RPC Providers can opt in to distributing devnet SOL via their devnet
+> Validators.
+
+And the response the public devnet endpoint actually returns, observed
+2026-11-27 by calling `requestAirdrop` against `https://api.devnet.solana.com`:
+
+```json
+{
+  "code": 410,
+  "message": "The RPC faucet is closed on this cluster. Request test SOL at https://faucet.solana.com"
+}
+```
+
+The first quote is why the faucet treasury is seeded by hand and why 25 USDC per
+claim costs 1.25 faucet requests. The other two are why the faucet's SOL leg is
+best-effort rather than required: on `api.devnet.solana.com` it does not work at
+all, which is what `LETHE_FAUCET_SOL_FALLBACK` exists to answer.
 
 ---
 
