@@ -1,0 +1,258 @@
+# Onboarding — everything that is not in the repo
+
+You are joining **Lethe**: private USDC deposits from Solana to Hyperliquid. The repo
+documents the design well. This file documents what the repo _cannot_ tell you — the
+credentials, the lead times, and the list of things that are currently broken so you do
+not spend an hour debugging a healthy dependency.
+
+Read [`CONTEXT.md`](CONTEXT.md) first for the architecture. Read this for the setup.
+
+---
+
+## Hour one: start the slow things
+
+**Three items on this list have lead times measured in hours or days. Nothing else
+matters until they are moving.** Start them before you install anything.
+
+|   # | What                                               | Lead time               | Why it blocks                                                                                                                                                            |
+| --: | -------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|   1 | **Repo access**                                    | 1 min                   | The repo is **private**. Ask the owner for access, or for `gh repo edit --visibility public`. Blocks literally everything, including a judge reading it.                 |
+|   2 | **Devnet USDC**                                    | **2–24 h** ← worst item | [`faucet.circle.com`](https://faucet.circle.com), Solana Devnet. **20 USDC per request, one request every 2 hours.** The refill rate is the constraint, not the balance. |
+|   3 | **A pre-activated relay on Hyperliquid _mainnet_** | **hours, real money**   | 1 USDC of real USDC, via the Hyperliquid UI. See below — this is the item most likely to kill the demo.                                                                  |
+
+### Why the relay needs mainnet money for a devnet test
+
+This is the single least intuitive constraint in the project, so it is worth stating twice.
+
+Circle's CCTP forwarding service **refuses deposits to HyperCore accounts it cannot find
+on Hyperliquid mainnet** — even on testnet. Our own relay account is the only genuinely
+new account in the pipeline, so it is the one that gets refused. Activating it costs 1 USDC
+of real money and cannot be rushed.
+
+The runbook says it plainly: _"Forgetting this is the most likely cause of a failed run."_
+
+The user's own destination account does not have this problem, because under the project's
+premise they are funding an account they already trade from. That premise is what makes the
+rest of the demo simple.
+
+---
+
+## Everything you must be given
+
+|   # | Item                                                                                         | Who gets it                | Time            | Notes                                                                                |
+| --: | -------------------------------------------------------------------------------------------- | -------------------------- | --------------- | ------------------------------------------------------------------------------------ |
+|   1 | Repo access                                                                                  | owner                      | 1 min           | Currently private                                                                    |
+|   2 | Devnet wallet A: ~2 SOL + ≥25 devnet USDC                                                    | you                        | 2–24 h          | See below — `solana airdrop` is **dead**                                             |
+|   3 | A paid Solana devnet RPC key (Helius / Triton / QuickNode)                                   | one of us                  | 10–30 min       | Two reasons, not one                                                                 |
+|   4 | The relay HyperCore account: address **and** its secp256k1 key                               | whoever holds mainnet USDC | hours           | Real money. Start today.                                                             |
+|   5 | ~2 USDC on a HyperCore account for the OQ-5 spike                                            | same holder                | hours           | Without it step 7 stays unverified                                                   |
+|   6 | A devnet sponsor fee-payer keypair, funded **from a source unrelated to wallet A**           | you                        | 30 min after #3 | Non-negotiable, see below                                                            |
+|   7 | A faucet treasury keypair, seeded, held **outside** the repo                                 | you                        | gated by #2     | Hot wallet. Play money only.                                                         |
+|   8 | The presenter's own HyperCore destination address                                            | presenter                  | instant         | Already exists on mainnet                                                            |
+|   9 | A Phala Cloud account + CLI credentials                                                      | one of us                  | 30 min–hours    | Only for the TDX deploy, which the roadmap marks droppable                           |
+|  10 | Venue facts: projector resolution, wired internet or not, the hotspot, the presenting laptop | team lead                  | 1 day           | The rehearsal checklist assumes a tested recording and a hotspot; neither is a given |
+
+### `solana airdrop` does not work. Do not waste time on it.
+
+```
+410 Gone — "The RPC faucet is closed on this cluster.
+            Request test SOL at https://faucet.solana.com"
+```
+
+The public devnet RPC closed its faucet. Use [`faucet.solana.com`](https://faucet.solana.com).
+Only paid providers still answer `requestAirdrop` — which is the **second** reason to get
+the RPC key in item #3, alongside not being rate-limited live during the demo.
+
+### Why the sponsor must not come from wallet A
+
+An `A → sponsor → fresh wallet` chain is just a slower `A → fresh wallet`, and it rebuilds
+exactly the public link the entire product exists to remove. Fund the sponsor from a
+separate source. If a judge checks one thing on chain, it will be this.
+
+### What you do _not_ need, which saves you time
+
+- **No MagicBlock API key.** `MAGICBLOCK_BEARER_TOKEN` is obtained by the
+  challenge → sign → login handshake. Leave it empty.
+- **No Circle API key.** The Iris fee endpoint is unauthenticated — verified on both
+  sandbox and production. (A Circle key is _only_ needed for the optional faucet top-up
+  bot, which also requires upgrading the Circle account to mainnet.)
+- **No EVM RPC key.**
+
+---
+
+## Setup
+
+```bash
+corepack enable                 # pnpm 9.12.0 is pinned via packageManager
+pnpm install
+cp .env.example .env            # then read on — it is incomplete by design
+pnpm verify                     # should be green
+```
+
+### `.env.example` does not list everything
+
+It documents the CLI and the packages. It documents **none of the twelve
+orchestrator-only variables** — the real list is the doc comment at
+`apps/orchestrator/src/config.ts:30-48`.
+
+The one that will stop you: in the default `mock` TEE mode the orchestrator **will not
+boot without `LETHE_TEE_MOCK_SEED`**, and that variable appears in no markdown file in the
+repo. Set it to anything:
+
+```bash
+LETHE_TEE_MODE=mock
+LETHE_TEE_MOCK_SEED=dev
+```
+
+### Run the orchestrator the documented way
+
+```bash
+docker compose -f apps/orchestrator/docker-compose.yml up --build
+```
+
+That compose file hard-sets `LETHE_TEE_MODE: simulator`, which is the mode you develop in —
+real dstack SDK calls against a local simulator, so "it works locally" means something.
+
+```bash
+npx tsx apps/orchestrator/src/index.ts     # also fine, binds :8787
+```
+
+**Do not run `pnpm --filter @lethe/orchestrator start`.** It is broken — see below.
+
+### The web app
+
+```bash
+cp apps/web/.env.example apps/web/.env.local     # BEFORE building
+pnpm --filter @lethe/web dev
+```
+
+Copy the env file first. Otherwise `http://localhost:8787` and a public rate-limited RPC
+get baked into the bundle — `VITE_*` variables are inlined at build time, so whatever is
+set when you build is what ships. See [`docs/08-deploy.md`](docs/08-deploy.md), which also
+explains why an RPC **API key must never** go in `VITE_SOLANA_RPC_URL`.
+
+---
+
+## Known broken. Do not debug these.
+
+Every one of these is a real defect we have diagnosed. Some are being fixed as you read
+this. Knowing about them is worth an hour each.
+
+| What you will see                                                  | Why                                                                                                                                                                         | Status          |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `pnpm cli doctor` reports MagicBlock unreachable and exits 1       | It polls `/v1/spl/health`, which 404s. `/health` returns 200.                                                                                                               | **being fixed** |
+| `pnpm --filter @lethe/orchestrator start` → `ERR_MODULE_NOT_FOUND` | All five workspace packages export `./src/index.ts`, so a compiled `dist/index.js` cannot resolve them. The Docker `CMD` and any Phala deploy fail the same way. Use `tsx`. | **being fixed** |
+| The faucet button shows `Faucet returned 404`                      | `POST /v1/faucet` is never registered — the module exports neither name the server's hook looks for.                                                                        | **being fixed** |
+| The faucet button shows `unexpected body` after it delivered USDC  | The web client requires `solSignature` to be a string; the orchestrator returns `null` whenever the SOL leg is skipped, which is the default path.                          | **being fixed** |
+| A live run stops before the burn                                   | Two reasons: `POST /v1/spl/login` returns **422** (OQ-1, the first real blocker on the money path), and the bridge step is not submitted yet (OQ-2's remaining half).       | **open**        |
+| `/resources` and `/team` 404 on refresh                            | No SPA rewrite on the static host. `vercel.json` now fixes this for Vercel.                                                                                                 | **fixed**       |
+| The money widget is unusable on a phone                            | `BridgeWidget.css` has no media query at all.                                                                                                                               | **being fixed** |
+| Mobile wallet connect does nothing                                 | Only the Phantom and Solflare browser extensions are registered; there is no Mobile Wallet Adapter.                                                                         | **being fixed** |
+
+---
+
+## The vocabulary. Learn it before writing code.
+
+Every function, branch, commit and doc uses these seven words. Saying "leg" marks you as
+not having read `CONTEXT.md`.
+
+```
+1 DEPOSIT       user deposits USDC into the private rollup          user signs
+2 INTENT        user tells the orchestrator the destination         off-chain
+3 REDISTRIBUTE  confidential transfer to a fresh wallet, in TDX     user signs
+4 UNSHIELD      fresh wallet withdraws to the Solana base layer     orchestrator
+5 BRIDGE        CCTP burn with a cctp-forward hook                  orchestrator
+6 POLL          wait for HyperCore to credit                        orchestrator
+7 FORWARD       usdSend from the relay to the user's account        orchestrator
+```
+
+Plus **PREFLIGHT**, which is not a step but gates the burn.
+
+**The user signs exactly twice.** If you find yourself making them sign a third time, you
+have drifted back to an older design — stop and read
+[`ADR-0008`](docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md).
+
+### Three traps the vocabulary hides
+
+**Four different things are called USDC.** Getting these confused costs an afternoon.
+
+```
+1. SPL on Solana devnet          4zMMC9…ncDU      what we burn
+2. ERC-20 on HyperEVM testnet    0x2B3370eE…D8Ab  what CCTP mints
+3. A HyperCore balance           not a contract    where you trade
+4. USDC2 on Arbitrum Sepolia     0x1baAbB…334d5   Hyperliquid's own bridge, NOT our route
+```
+
+**HyperEVM → HyperCore is not a bridge.** They are two layers of the same L1.
+`CoreDepositWallet` crosses them, and it takes a `destinationDex` argument — `0` for perps,
+`4294967295` for spot. Those are exactly the values our 56 bytes of hook data carry.
+
+**Failure on the HyperCore side is silent by design.** A CCTP deposit to an account that
+does not exist is not rejected; it simply never arrives, with no revert and no event. That
+is why PREFLIGHT is a compile-time requirement on the burn path rather than a convention —
+`buildBridgePlan` will not compile without a proof that only `preflightRecipient` can mint.
+
+---
+
+## How we work
+
+- **Branch per feature.** `<type>/<scope>-<slug>`. No pushes to `main`.
+- **PR with the template**, and fill the fund-safety and privacy boxes honestly. "No
+  impact" is a fine answer when true.
+- **CI must be green.** It runs three jobs and, as of this morning, it actually works —
+  the first 14 runs in the repo's history all died in under 15 seconds at the same line.
+  Note branch protection is unavailable on this plan, so green-before-merge is discipline,
+  not a gate.
+- **Pick a territory and stay in it.** Six parallel branches that could not see each other
+  produced 34 distinct defects, clustered almost entirely at the files they shared. If you
+  need a change outside your area, ask the owner.
+- **A spike result only counts if the raw output is pasted into
+  [`docs/03-open-questions.md`](docs/03-open-questions.md) in the same PR.** Documentation
+  alone never promotes a ❓. That file is the most valuable one in the repo precisely
+  because its statuses have been earned.
+
+### Run the free spikes first
+
+In this order, cheapest first:
+
+```bash
+pnpm spike spikes/03-verify-forwarder.ts      # 2 min, free — prevents an unrecoverable loss
+pnpm spike spikes/02-cctp-fees-quote.ts       # free, already resolved OQ-4
+pnpm spike spikes/05-hypercore-usdsend.ts     # needs ~2 USDC on HyperCore
+pnpm spike spikes/01-magicblock-devnet-roundtrip.ts   # needs devnet funds
+pnpm spike spikes/04-solana-to-hypercore.ts   # needs devnet funds; simulates before burning
+```
+
+---
+
+## What will actually break on stage
+
+Ranked by probability × visibility, not by how severe the label looks.
+
+**1. The relay is not activated, or the run stops before the burn anyway.** Real-money
+lead time, and it is the one item that cannot be fixed on the day. Mitigation: activate it
+today; run spike 03 first because a wrong forwarder address strands even test funds; and
+script the narration to what actually works, with the screen recording open in a second
+tab, tested on the presenting machine at the venue's resolution.
+
+**2. A judge clicks the faucet button and gets a red error.** It is the only interactive
+thing on the page and it currently fails three times over. Being fixed now. Mitigation
+after that: seed the treasury and check `pnpm faucet:status` on the presenting machine, on
+the venue network, within the hour before presenting. Keep both faucet tabs open as the
+manual fallback.
+
+**3. The network.** 3.4 MB of bundle on a conference hotspot, three uncached third-party
+calls with no timeout or retry in the web layer. Mitigation: pre-load the page and connect
+the wallet before walking up — `autoConnect` is on, so a warm tab survives. Test the
+hotspot with the **built** bundle, not with `vite dev`.
+
+---
+
+## One thing we have not done
+
+**Nobody has opened this app in a real browser.** Everything is verified by production
+build, `tsc --noEmit`, ESLint and `vite preview` returning 200. That is not the same thing.
+
+If you do one favour on your first day: run it, click everything, and write down what you
+see. No amount of static checking closes that gap, and you are the first person with fresh
+eyes.
