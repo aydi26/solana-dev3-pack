@@ -35,7 +35,7 @@
  * leave the user's money somewhere while the UI says "done".
  */
 
-import { Transaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
+import { Keypair, Transaction, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { USDC_MINT, baseUnitsToUsdc, type Network } from "@lethe/config";
 import { MagicBlockClient } from "@lethe/magicblock";
 import { buildBridgePlan, quoteFees, buildDepositForBurnWithHookInstruction } from "@lethe/cctp";
@@ -410,8 +410,21 @@ export class FlowEngine {
       netAmount: plan.summary.netAmount,
     });
 
-    const instruction = buildBridgeInstruction(plan);
-    const signature = await this.submitBridge(instruction, plan, sponsor, fresh);
+    // Fresh per burn: the CCTP program allocates its MessageSent account at this
+    // address, so reusing one would collide with the previous burn.
+    const messageSentEventData = Keypair.generate();
+    const instruction = buildBridgeInstruction(
+      plan,
+      sponsor.publicKey,
+      messageSentEventData.publicKey,
+    );
+    const signature = await this.submitBridge(
+      instruction,
+      plan,
+      sponsor,
+      fresh,
+      messageSentEventData,
+    );
 
     await store.completeStep(flowId, "bridge", { signature, fundsLocation: "in-flight-cctp" });
     logger.flow(flowId, "bridge", "Burned on Solana; Circle is attesting.", { signature });
@@ -432,6 +445,9 @@ export class FlowEngine {
     _plan: BridgePlan,
     sponsor: Keypair,
     fresh: Keypair,
+    // Unused until submitBridge actually submits, but it MUST co-sign: the CCTP
+    // program allocates the MessageSent account at this address.
+    _messageSentEventData: Keypair,
   ): Promise<string> {
     // Built so the fee-payer invariant is expressed in code rather than in a
     // comment: if this ever changes shape, the assertion is what breaks.
@@ -617,15 +633,28 @@ function assertRelaySigner(
 /**
  * Build the CCTP burn instruction.
  *
- * TODO(step:bridge): `buildDepositForBurnWithHookInstruction` throws
- * `NotImplementedError` today — it needs the TokenMessengerMinterV2 IDL and the
- * PDA derivations ported from Circle's reference example. That is **OQ-2** and
- * it is owned by `packages/cctp`. We call it anyway, deliberately: when the
- * implementation lands this code path starts working with no change here.
+ * Two accounts come from here rather than from the plan, and both matter:
+ *
+ * - **`feePayer` is the sponsor, never `plan.owner`.** The fresh wallet holds
+ *   zero SOL and the user's wallet must never fund it — one SOL transfer
+ *   rebuilds the public edge the whole pipeline exists to remove. Solana lets a
+ *   different account pay for a transaction another account authorises, which is
+ *   the lever. See docs/adr/0004-fresh-recipient-wallet-strategy.md.
+ * - **`messageSentEventData` is a throwaway keypair, fresh per burn.** The CCTP
+ *   program allocates its `MessageSent` event account at that address, so it
+ *   must be a signer and must not collide with a previous burn. The sponsor pays
+ *   its rent.
  */
-function buildBridgeInstruction(plan: BridgePlan): TransactionInstruction {
+function buildBridgeInstruction(
+  plan: BridgePlan,
+  feePayer: PublicKey,
+  messageSentEventData: PublicKey,
+): TransactionInstruction {
   try {
-    return buildDepositForBurnWithHookInstruction(plan);
+    return buildDepositForBurnWithHookInstruction(plan, {
+      feePayer,
+      messageSentEventData,
+    });
   } catch (cause) {
     throw new StepNotImplementedError(
       "bridge",
