@@ -5,7 +5,7 @@ Read in this order if you are new. Jump straight to §3 if you are picking up wo
 | #   | Document                                            | Read it when                                            |
 | --- | --------------------------------------------------- | ------------------------------------------------------- |
 | —   | [Project README](../README.md)                      | You want to know what this is                           |
-| —   | [CLAUDE.md](../CLAUDE.md)                           | You are an AI agent, or you want the rules in one page  |
+| —   | [CONTEXT.md](../CONTEXT.md)                         | You want every rule and known trap in one page          |
 | 1   | [Architecture](01-architecture.md)                  | You need the seven steps and how they fit together      |
 | 2   | [Privacy model](02-privacy-model.md)                | **Before you claim anything about privacy**             |
 | 3   | [Open questions](03-open-questions.md)              | **Before you plan work** — six unknowns gate everything |

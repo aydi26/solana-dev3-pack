@@ -43,13 +43,7 @@ function AppContent() {
       <div className="app-content">
         <header className="app-header">
           <NavLink to="/" className="app-logo">
-            <img
-              className="app-logo-icon"
-              src={letheMark}
-              alt="Lethe"
-              width="36"
-              height="36"
-            />
+            <img className="app-logo-icon" src={letheMark} alt="Lethe" width="36" height="36" />
             <span className="app-logo-text">
               <span className="app-logo-accent">Le</span>the
             </span>
@@ -97,8 +91,8 @@ function AppContent() {
             </a>
           </div>
           <span className="app-footer-text">
-            Removes the on-chain link between the wallet you fund from and the Hyperliquid
-            account you trade from. Not anonymity — see Resources.
+            Removes the on-chain link between the wallet you fund from and the Hyperliquid account
+            you trade from. Not anonymity — see Resources.
           </span>
         </footer>
       </div>

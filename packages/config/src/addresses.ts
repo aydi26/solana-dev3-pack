@@ -35,7 +35,7 @@ export type Network = "devnet" | "mainnet";
  *
  * TRAP: the MagicBlock Private Payments API defaults `mint` to the MAINNET USDC
  * address even when `cluster` is `devnet`. Always pass the mint explicitly.
- * See CLAUDE.md "Known traps".
+ * See CONTEXT.md "Known traps".
  */
 export const USDC_MINT: Record<Network, string> = {
   mainnet: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",

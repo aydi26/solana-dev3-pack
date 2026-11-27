@@ -62,7 +62,7 @@ Reinforced by:
 1. A **runtime check** in `buildBridgePlan` as well, with an explanatory error, because
    TypeScript types vanish at runtime and the CLI parses JSON.
 2. **No bypass flag.** No `skipPreflight`, no `force`, no `dangerouslyAllow`. Documented
-   in `CLAUDE.md` as rule 2: adding one _is_ a fund-loss bug.
+   in `CONTEXT.md` as rule 2: adding one _is_ a fund-loss bug.
 3. A **standalone `cli preflight` command** so the check is cheap to run habitually, and
    a pre-demo checklist item in [the runbook](../04-demo-runbook.md).
 4. **PREFLIGHT runs first in the flow** — before SHIELD, not before BRIDGE. A bad
@@ -83,7 +83,7 @@ afternoon. Failing while retreating is still free is better.
 ## Consequences
 
 **Good.** The unrecoverable failure mode is now unreachable without deliberately
-defeating the type system. A new contributor, or an AI agent with no context, cannot
+defeating the type system. A new contributor with no context cannot
 accidentally write the dangerous code path — it does not compile. The error message when
 it does fail explains _why_, including the baffling testnet-needs-mainnet rule.
 

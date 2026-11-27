@@ -132,10 +132,7 @@ export default function ConnectButton() {
                 Your wallet is still connected. Stay connected?
               </div>
               <div className="connect-confirm-actions">
-                <button
-                  className="connect-confirm-btn stay"
-                  onClick={() => setShowConfirm(false)}
-                >
+                <button className="connect-confirm-btn stay" onClick={() => setShowConfirm(false)}>
                   Stay Connected
                 </button>
                 <button
@@ -167,10 +164,7 @@ export default function ConnectButton() {
           <div className="wallet-picker">
             <div className="wallet-picker-header">
               <span className="wallet-picker-title">Connect Wallet</span>
-              <button
-                className="wallet-picker-close"
-                onClick={() => setShowWalletPicker(false)}
-              >
+              <button className="wallet-picker-close" onClick={() => setShowWalletPicker(false)}>
                 <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
                   <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
                 </svg>

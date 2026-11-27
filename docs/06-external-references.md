@@ -234,7 +234,6 @@ all, which is what `LETHE_FAUCET_SOL_FALLBACK` exists to answer.
 | Other tracks      | Best Mobile App on Solana Mobile (Seeker phones); local tracks                        |
 | Format            | Hybrid, 40+ build stations worldwide                                                  |
 | Sponsors          | Solana, Solana Mobile, Firecrawl, ElevenLabs, Supabase                                |
-| AI-generated code | Allowed                                                                               |
 
 ---
 

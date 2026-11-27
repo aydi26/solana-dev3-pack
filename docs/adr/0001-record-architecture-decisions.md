@@ -17,9 +17,9 @@ decisions already made during preparation. Two specific risks:
    the product's entire privacy property. A comment helps; a document the reviewer can
    be pointed at helps more.
 
-The project also expects AI agents to work in it across sessions with no shared memory.
-An agent that can read _why_ a constraint exists will respect it; one that only sees the
-constraint will optimise it away.
+The project is also worked on in short bursts across days, often by whoever is free, with
+no shared memory of the last session. Someone who can read _why_ a constraint exists will
+respect it; someone who only sees the constraint will optimise it away.
 
 ## Decision
 
@@ -36,7 +36,7 @@ Record significant decisions as numbered ADRs in `docs/adr/`.
 
 **Good.** Decisions survive the people who made them. Code review can point at a
 document instead of re-arguing. The PR template can require an ADR when a decision was
-made. An agent joining cold has the reasoning, not just the rules.
+made. Whoever picks the work up cold has the reasoning, not just the rules.
 
 **Cost.** Ten minutes per ADR. Acceptable.
 

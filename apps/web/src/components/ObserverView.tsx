@@ -97,8 +97,8 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
       </header>
 
       <div className="observer-dryrun">
-        Dry run. Nothing is signed, nothing moves, no funds are at risk — this is the shape of
-        the flow, with your amounts in it.
+        Dry run. Nothing is signed, nothing moves, no funds are at risk — this is the shape of the
+        flow, with your amounts in it.
       </div>
 
       <div className="observer-columns">
@@ -173,8 +173,8 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
         </ul>
         <p className="observer-caveats-foot">
           Lethe removes the on-chain link between the wallet you fund from and the Hyperliquid
-          account you trade from. It does not make you anonymous, and it does not remove us from
-          the trust boundary.
+          account you trade from. It does not make you anonymous, and it does not remove us from the
+          trust boundary.
         </p>
       </details>
     </section>

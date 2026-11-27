@@ -24,24 +24,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { buildBridgePlan, type BridgePlan } from "@lethe/cctp";
-import {
-  HYPERCORE_DEX,
-  MIN_FLOW_AMOUNT,
-  baseUnitsToUsdc,
-  usdcToBaseUnits,
-} from "@lethe/config";
+import { HYPERCORE_DEX, MIN_FLOW_AMOUNT, baseUnitsToUsdc, usdcToBaseUnits } from "@lethe/config";
 import { useFeeQuote } from "../hooks/useFeeQuote.js";
 import { usePreflight } from "../hooks/usePreflight.js";
 import { buildFeeBreakdown, type FeeBreakdown } from "../lib/fees.js";
 import { validateAmount } from "../lib/fees.js";
 import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
-import {
-  ArrowDownIcon,
-  HyperliquidLogo,
-  SolanaLogo,
-  UsdcLogo,
-  WalletIcon,
-} from "./Logos.js";
+import { ArrowDownIcon, HyperliquidLogo, SolanaLogo, UsdcLogo, WalletIcon } from "./Logos.js";
 import ElasticSlider from "./ElasticSlider.jsx";
 import "./BridgeWidget.css";
 
@@ -89,7 +78,8 @@ export default function BridgeWidget({
   const recipientIsNew = preflight.status === "passed" ? preflight.proof.recipientIsNew : false;
 
   // --- Fee breakdown ------------------------------------------------------
-  const breakdownResult = useMemo((): { ok: true; value: FeeBreakdown } | { ok: false; reason: string | null } => {
+  const breakdownResult = useMemo(():
+    { ok: true; value: FeeBreakdown } | { ok: false; reason: string | null } => {
     if (quoteState.status !== "ready") return { ok: false, reason: null };
     if (amount <= 0n) return { ok: false, reason: null };
     if (amountProblem) return { ok: false, reason: amountProblem };
@@ -113,7 +103,8 @@ export default function BridgeWidget({
   // Built with the same function the CLI uses, so the UI inherits every
   // invariant: preflight proof required, EVM address required, amount sanity,
   // and "something must actually arrive".
-  const plan = useMemo((): { ok: true; value: BridgePlan } | { ok: false; reason: string } | null => {
+  const plan = useMemo(():
+    { ok: true; value: BridgePlan } | { ok: false; reason: string } | null => {
     if (!breakdown || preflight.status !== "passed" || !publicKey) return null;
     if (quoteState.status !== "ready") return null;
     try {
@@ -161,7 +152,12 @@ export default function BridgeWidget({
     if (quoteState.status === "loading")
       return { text: "Quoting fees…", disabled: true, variant: "secondary" };
     if (quoteState.status === "error")
-      return { text: "Fee quote failed — retry", disabled: false, variant: "secondary", onClick: () => void refreshQuote() };
+      return {
+        text: "Fee quote failed — retry",
+        disabled: false,
+        variant: "secondary",
+        onClick: () => void refreshQuote(),
+      };
     if (destination.trim() === "")
       return { text: "Enter a HyperCore address", disabled: true, variant: "secondary" };
     if (preflight.status === "checking")
@@ -177,12 +173,15 @@ export default function BridgeWidget({
       };
     if (!breakdown)
       return {
-        text: breakdownResult.ok ? "Enter an amount" : (breakdownResult.reason ?? "Enter an amount"),
+        text: breakdownResult.ok
+          ? "Enter an amount"
+          : (breakdownResult.reason ?? "Enter an amount"),
         disabled: true,
         variant: "secondary",
       };
     if (plan && !plan.ok) return { text: "Plan refused", disabled: true, variant: "secondary" };
-    if (!connected) return { text: "Connect a wallet to continue", disabled: true, variant: "secondary" };
+    if (!connected)
+      return { text: "Connect a wallet to continue", disabled: true, variant: "secondary" };
     return {
       text: showPlan ? "Hide the burn plan" : "Review the burn plan",
       disabled: false,
@@ -492,9 +491,9 @@ export default function BridgeWidget({
         {readyToSend && (
           <div className="bridge-deposit-banner">
             <div className="bridge-deposit-banner-left">
-              Everything checks out. Execution runs from the CLI for now —{" "}
-              <code>pnpm cli run</code> — because the Solana CCTP instruction builder is still
-              open (OQ-2). The plan above is the one it will submit.
+              Everything checks out. Execution runs from the CLI for now — <code>pnpm cli run</code>{" "}
+              — because the Solana CCTP instruction builder is still open (OQ-2). The plan above is
+              the one it will submit.
             </div>
           </div>
         )}

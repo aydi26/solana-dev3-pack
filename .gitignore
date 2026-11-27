@@ -48,9 +48,7 @@ desktop.ini
 npm-debug.log*
 pnpm-debug.log*
 
-# Agent worktrees. Git worktrees are embedded repos; they must never be
 # committed. git add -A will try to.
-.claude/worktrees/
 
 # Local scratch — anything you don't want reviewed
 scratch/

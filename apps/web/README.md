@@ -18,14 +18,14 @@ is to show, side by side, what an observer sees versus what actually happened.
 
 ## Stack — and why it is not Next.js
 
-| Choice    | Value                                                     | Why                                                                |
-| --------- | --------------------------------------------------------- | ------------------------------------------------------------------ |
-| Framework | **Vite 5 + React 18**                                     | See below                                                          |
-| Routing   | `react-router-dom`                                        | Three routes, no server rendering needed                           |
-| Wallet    | `@solana/wallet-adapter-react` + Phantom/Solflare adapters | Phantom and Solflare out of the box                                |
+| Choice    | Value                                                      | Why                                                                   |
+| --------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
+| Framework | **Vite 5 + React 18**                                      | See below                                                             |
+| Routing   | `react-router-dom`                                         | Three routes, no server rendering needed                              |
+| Wallet    | `@solana/wallet-adapter-react` + Phantom/Solflare adapters | Phantom and Solflare out of the box                                   |
 | Styling   | Plain CSS, ported design system                            | The visual identity came as hand-written CSS; Tailwind would fight it |
-| State     | React state only                                          | No store needed                                                    |
-| Animation | `motion`, `gsap`, `ogl`                                    | Came with the ported components                                    |
+| State     | React state only                                           | No store needed                                                       |
+| Animation | `motion`, `gsap`, `ogl`                                    | Came with the ported components                                       |
 
 **The earlier spec in this file called for Next.js 15 and Tailwind. It is not
 what shipped, deliberately.**
@@ -78,14 +78,14 @@ Hosting is still any static host. `pnpm --filter @lethe/web build` produces
 
 ## What is built
 
-| Build step                   | State  | Notes                                                                   |
-| ---------------------------- | ------ | ----------------------------------------------------------------------- |
-| 1. Preflight input           | done   | Checks on blur, renders the verdict inline, refuses visibly             |
-| 2. Fee breakdown             | done   | Live `quoteFees`, five lines, net amount as the headline                |
-| 3. Observer-vs-reality view  | done   | Always on screen, plays as a labelled dry run                           |
-| 4. Wallet connect + faucet   | done   | Phantom/Solflare, faucet posts to the orchestrator                      |
-| 5. Team, resources, nav      | done   | Ported design, Lethe content                                            |
-| Execution of the burn        | **no** | Blocked on the Solana `depositForBurnWithHook` builder (OQ-2). CLI only. |
+| Build step                  | State  | Notes                                                                    |
+| --------------------------- | ------ | ------------------------------------------------------------------------ |
+| 1. Preflight input          | done   | Checks on blur, renders the verdict inline, refuses visibly              |
+| 2. Fee breakdown            | done   | Live `quoteFees`, five lines, net amount as the headline                 |
+| 3. Observer-vs-reality view | done   | Always on screen, plays as a labelled dry run                            |
+| 4. Wallet connect + faucet  | done   | Phantom/Solflare, faucet posts to the orchestrator                       |
+| 5. Team, resources, nav     | done   | Ported design, Lethe content                                             |
+| Execution of the burn       | **no** | Blocked on the Solana `depositForBurnWithHook` builder (OQ-2). CLI only. |
 
 The burn plan is built with `buildBridgePlan` — the same function the CLI uses —
 so the UI inherits every invariant: preflight proof required, EVM address
@@ -230,13 +230,13 @@ discriminated union and the button renders a state.
 See [`.env.example`](.env.example). Everything is compiled into the bundle and
 therefore public; never put a key or a token in it.
 
-| Variable                      | Default                        | Purpose                                |
-| ----------------------------- | ------------------------------ | -------------------------------------- |
-| `VITE_LETHE_NETWORK`          | `devnet`                       | Devnet only; mainnet falls back        |
-| `VITE_LETHE_PRIVATE_CLUSTER`  | `true`                         | `false` runs on the public cluster     |
-| `VITE_LETHE_ORCHESTRATOR_URL` | `http://localhost:8787`        | Faucet, and later INTENT               |
-| `VITE_SOLANA_RPC_URL`         | `https://api.devnet.solana.com` | Wallet adapter connection             |
-| `VITE_LETHE_MAX_AMOUNT_USDC`  | `10`                           | Ceiling on a single transfer           |
+| Variable                      | Default                         | Purpose                            |
+| ----------------------------- | ------------------------------- | ---------------------------------- |
+| `VITE_LETHE_NETWORK`          | `devnet`                        | Devnet only; mainnet falls back    |
+| `VITE_LETHE_PRIVATE_CLUSTER`  | `true`                          | `false` runs on the public cluster |
+| `VITE_LETHE_ORCHESTRATOR_URL` | `http://localhost:8787`         | Faucet, and later INTENT           |
+| `VITE_SOLANA_RPC_URL`         | `https://api.devnet.solana.com` | Wallet adapter connection          |
+| `VITE_LETHE_MAX_AMOUNT_USDC`  | `10`                            | Ceiling on a single transfer       |
 
 ## Notes for the next person
 

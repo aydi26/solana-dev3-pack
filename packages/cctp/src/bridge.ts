@@ -120,7 +120,7 @@ export interface BridgePlanInput {
    *
    * CCTP deposits to a HyperCore address Hyperliquid has never seen fail
    * SILENTLY — no revert, no error event, funds gone. There is no bypass flag
-   * and there must never be one. See CLAUDE.md rule 2.
+   * and there must never be one. See CONTEXT.md rule 2.
    */
   preflight: PreflightProof;
   /** Whether the recipient is a brand-new HyperCore account (pays activation fee). */
@@ -432,7 +432,7 @@ function hookDataBytes(hookData: string): Buffer {
  * where a mistake is unrecoverable.
  */
 function assertPlanIsSafeToBurn(plan: BridgePlan): void {
-  // CLAUDE.md rule 3 / README "three ways to lose funds" #1.
+  // CONTEXT.md rule 3 / README "three ways to lose funds" #1.
   if (plan.mintRecipient.equals(ZERO_KEY) || plan.destinationCaller.equals(ZERO_KEY)) {
     throw new BridgeError(
       "mintRecipient and destinationCaller must be set. The program rejects a default " +

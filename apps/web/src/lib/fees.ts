@@ -4,7 +4,7 @@
  * Nothing here invents a constant or re-derives a rate. `computeMaxFee` and
  * `netAmountAfterFees` come from `@lethe/cctp`; the relay and activation
  * charges come from `@lethe/config`. If a number in this file is not imported,
- * that is a bug — see CLAUDE.md rule 5.
+ * that is a bug — see CONTEXT.md rule 5.
  *
  * Every amount is a `bigint` of USDC base units. Formatting happens once, at
  * render time, through `baseUnitsToUsdc`.
@@ -25,7 +25,7 @@ import {
  *
  * Three: DEPOSIT (step 1), REDISTRIBUTE (step 3), UNSHIELD (step 4). Each is a
  * MagicBlock Private Payments call made in gasless mode, and each is billed the
- * flat relay fee in USDC. The breakdown in CLAUDE.md "Known traps" counts the
+ * flat relay fee in USDC. The breakdown in CONTEXT.md "Known traps" counts the
  * same three.
  */
 export const GASLESS_LEGS = 3n;

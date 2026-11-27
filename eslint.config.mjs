@@ -19,7 +19,7 @@ export default tseslint.config(
       ],
       "@typescript-eslint/consistent-type-imports": "error",
       // Money must never be a float. This catches the accidental `parseFloat`
-      // on an amount — see CLAUDE.md "Conventions".
+      // on an amount — see CONTEXT.md "Conventions".
       "no-restricted-globals": [
         "error",
         {
