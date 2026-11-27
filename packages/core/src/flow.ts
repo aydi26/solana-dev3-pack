@@ -23,7 +23,7 @@
  * costs the user nothing instead of everything.
  */
 
-import type { Keypair } from "@solana/web3.js";
+import { Connection, type Keypair, type PublicKey } from "@solana/web3.js";
 import {
   MAGICBLOCK_FEES,
   MIN_FLOW_AMOUNT,
@@ -42,7 +42,7 @@ import {
   PreflightError,
   type Step,
 } from "./errors.js";
-import { resolveWalletB, type WalletB } from "./wallet.js";
+import { assertWalletBUnfunded, resolveWalletB, type WalletB } from "./wallet.js";
 
 // ---------------------------------------------------------------------------
 // Progress reporting
@@ -85,6 +85,73 @@ export interface FlowInput {
    * fake). `sendTo` tells you whether to submit to the base layer or the rollup.
    */
   submit: (tx: BuiltTransaction, signers: Keypair[]) => Promise<string>;
+  /**
+   * Read an account's SOL balance, in lamports.
+   *
+   * Used for exactly one thing: the `assertWalletBUnfunded` gas-leak guard. The
+   * default reads `config.solanaRpcUrl` through a `Connection`; it is injectable
+   * so the guard can be exercised offline and so a caller that already holds a
+   * `Connection` does not open a second one.
+   *
+   * It is NOT optional in the sense that matters — omitting it gets you the
+   * real network read, never a skipped check.
+   */
+  getLamportBalance?: LamportBalanceReader;
+}
+
+/** Reads an account's SOL balance in lamports. See `FlowInput.getLamportBalance`. */
+export type LamportBalanceReader = (pubkey: PublicKey) => Promise<bigint>;
+
+/** Default lamport reader: a plain `getBalance` against the configured RPC. */
+export function rpcLamportBalanceReader(rpcUrl: string): LamportBalanceReader {
+  const connection = new Connection(rpcUrl, "confirmed");
+  return async (pubkey) => BigInt(await connection.getBalance(pubkey));
+}
+
+/**
+ * The gas-leak guard, wired.
+ *
+ * `assertWalletBUnfunded` is the fourth of the four mitigations
+ * docs/02-privacy-model.md §3.1 lists for "the big one" — a public `A → fresh`
+ * SOL transfer that voids every other privacy measure in the product. ADR-0004
+ * calls it "the single most natural thing for a developer to do, and it
+ * silently destroys the product". The other three mitigations are live; this
+ * one existed, was exported, was documented in four places, and was called from
+ * nowhere.
+ *
+ * It runs before anything moves, so a tripped guard costs the user nothing.
+ *
+ * ## It fails closed
+ *
+ * If the balance cannot be read we refuse rather than continue. The alternative
+ * is a privacy guard that any RPC hiccup silently disables, which is the
+ * failure mode this whole repository is shaped to avoid.
+ */
+export async function guardFreshWalletUnfunded(
+  walletBPubkey: PublicKey,
+  readBalance: LamportBalanceReader,
+): Promise<void> {
+  const address = walletBPubkey.toBase58();
+
+  let lamports: bigint;
+  try {
+    lamports = await readBalance(walletBPubkey);
+  } catch (cause) {
+    throw new GuardrailError(
+      `Cannot read wallet B's (${address}) SOL balance, so the gas-leak guard cannot run: ` +
+        `${cause instanceof Error ? cause.message : String(cause)}`,
+      "redistribute",
+      {
+        cause,
+        hint:
+          "Refusing to continue without this check. A funded wallet B means a public A→B " +
+          "link and no privacy at all. Fix SOLANA_RPC_URL and run again. " +
+          "See docs/adr/0004-fresh-recipient-wallet-strategy.md.",
+      },
+    );
+  }
+
+  assertWalletBUnfunded(lamports, address);
 }
 
 export interface FlowResult {
@@ -244,6 +311,22 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
       message: `Generated fresh wallet B: ${walletB.keypair.publicKey.toBase58()}`,
       detail: { backupPath: walletB.backupPath },
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // The gas-leak guard, gating REDISTRIBUTE.
+  //
+  // It runs here rather than immediately before the hop because here nothing
+  // has moved yet: a wallet B that somebody funded by hand costs the user a
+  // refusal instead of a dead flow with USDC in the pool. See §3.1 of
+  // docs/02-privacy-model.md and ADR-0004.
+  // -------------------------------------------------------------------------
+  const readBalance = input.getLamportBalance ?? rpcLamportBalanceReader(config.solanaRpcUrl);
+  try {
+    await guardFreshWalletUnfunded(walletB.keypair.publicKey, readBalance);
+  } catch (cause) {
+    report({ step: "redistribute", status: "failed", message: describe(cause) });
+    throw cause;
   }
 
   const feeQuote = await quoteFees({ network: config.network });
