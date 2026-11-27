@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "verify": "pnpm typecheck && pnpm lint && pnpm test",
     "cli": "tsx apps/cli/src/index.ts",
+    "faucet:status": "tsx apps/orchestrator/src/faucet-status.ts",
     "spike": "tsx"
   },
   "devDependencies": {
