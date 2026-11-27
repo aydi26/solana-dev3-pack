@@ -134,15 +134,15 @@ export interface BridgePlanInput {
  * correctly.
  */
 export interface BridgePlan {
-  network: Network;
+  readonly network: Network;
   /** USDC mint on Solana for this network. */
-  burnToken: PublicKey;
+  readonly burnToken: PublicKey;
   /** Gross amount burned, in base units. */
-  amount: bigint;
+  readonly amount: bigint;
   /** Wallet B, the burn authority. */
-  owner: PublicKey;
+  readonly owner: PublicKey;
   /** CCTP destination domain. Always HyperEVM for this flow. */
-  destinationDomain: number;
+  readonly destinationDomain: number;
   /**
    * `CctpForwarder` on HyperEVM, as a 32-byte key.
    *
@@ -150,16 +150,16 @@ export interface BridgePlan {
    * the user's address. Circle's docs warn verbatim that "incorrect values
    * result in permanently stuck funds."
    */
-  mintRecipient: PublicKey;
-  destinationCaller: PublicKey;
+  readonly mintRecipient: PublicKey;
+  readonly destinationCaller: PublicKey;
   /** Maximum fee the sender commits to, in base units. */
-  maxFee: bigint;
+  readonly maxFee: bigint;
   /** 1000 = Fast Transfer. */
-  minFinalityThreshold: number;
+  readonly minFinalityThreshold: number;
   /** `cctp-forward` payload carrying the HyperCore recipient and dex. */
-  hookData: string;
+  readonly hookData: string;
   /** Human-facing breakdown — show this before asking anyone to sign. */
-  summary: BridgeSummary;
+  readonly summary: BridgeSummary;
 }
 
 export interface BridgeSummary {
@@ -444,6 +444,26 @@ function assertPlanIsSafeToBurn(plan: BridgePlan): void {
       "mintRecipient and destinationCaller must be the SAME CctpForwarder address on " +
         "HyperEVM. Circle's documentation warns that incorrect values result in " +
         "permanently stuck funds. Build the plan with buildBridgePlan; do not hand-assemble it.",
+    );
+  }
+  // Equal to each other is not enough — they must equal the RIGHT address. Two
+  // copies of the user's own HyperCore address would pass the check above and
+  // strand the funds, and a mainnet forwarder on a devnet plan would too. This
+  // is the last check before a burn and the failure is unrecoverable, so it
+  // compares against the sourced constant rather than trusting the plan.
+  const expectedForwarder = CCTP_FORWARDER_HYPEREVM[plan.network];
+  if (!expectedForwarder) {
+    throw new BridgeError(
+      `No CctpForwarder address is configured for network "${plan.network}". ` +
+        "Refusing to burn against an unknown forwarder.",
+    );
+  }
+  if (!plan.mintRecipient.equals(evmAddressToSolanaPubkey(expectedForwarder))) {
+    throw new BridgeError(
+      `mintRecipient must be the CctpForwarder for ${plan.network} (${expectedForwarder}), ` +
+        `got ${plan.mintRecipient.toBase58()}. Circle's documentation warns that incorrect ` +
+        "values result in permanently stuck funds, and the user's HyperCore address belongs " +
+        "in hookData and nowhere else. Build the plan with buildBridgePlan.",
     );
   }
   if (plan.amount <= 0n || plan.amount > U64_MAX) {
