@@ -14,11 +14,14 @@ packages/cctp/src/idl/
 # Vendored font CSS, kept byte-identical to its distribution.
 apps/web/src/css/
 
-# Tooling scratch. Git worktrees are embedded checkouts of this same repo, so
-# without this line `prettier --check` walks into them and reports the same
-# files twice — once correctly and once as a phantom failure. That is how
-# `pnpm format:check` came to look red on a tree that was clean.
-.claude/
+# Git worktrees are embedded checkouts of this same repo, so without this line
+# `prettier --check` walks into them and reports the same files twice — once
+# correctly and once as a phantom failure. That is how `pnpm format:check` came
+# to look red on a tree that was clean.
+#
+# Purely local tooling directories belong in `.git/info/exclude`, which is not
+# committed, rather than here.
+**/worktrees/
 
 # Local scratch
 scratch/

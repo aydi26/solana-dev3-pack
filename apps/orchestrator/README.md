@@ -478,7 +478,7 @@ for itself, and batching would let one bad account fail the whole pass.
    deeper — "sweep everything under here" is how you accidentally sweep a real
    keypair that happened to be filed nearby.
 3. **Each wallet pays its own way.** The wallet being swept is the fee payer and
-   the sole signer, so rule 4 of [`CLAUDE.md`](../../CLAUDE.md) holds by
+   the sole signer, so rule 4 of [`CONTEXT.md`](../../CONTEXT.md) holds by
    construction rather than by review.
 4. **The rent-exempt minimum is respected.** The SOL sweep leaves the wallet at
    `getMinimumBalanceForRentExemption(0)` plus two signature fees of headroom,

@@ -25,7 +25,7 @@
  *    instruction, not discovery.
  * 3. **Each wallet pays its own way.** The wallet being swept is the fee payer
  *    and the only signer. Nothing in here lets one wallet pay for another, which
- *    keeps rule 4 of CLAUDE.md true by construction rather than by review.
+ *    keeps rule 4 of CONTEXT.md true by construction rather than by review.
  * 4. **Rent-exempt minimum is respected.** The SOL sweep leaves the wallet at
  *    `getMinimumBalanceForRentExemption(0)`, never at zero.
  * 5. **A token account is closed only when it is empty**, and the SPL program

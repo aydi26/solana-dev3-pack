@@ -169,7 +169,9 @@ Things that have already cost us time or would have. Check this list before debu
 1. Read the relevant doc section and the package README.
 2. Branch from an up-to-date `main`.
 3. Small commits, conventional messages.
-4. `pnpm typecheck && pnpm lint && pnpm test` locally before pushing.
+4. `pnpm verify` locally before pushing — typecheck, lint, `format:check` and
+   tests, in the same order CI runs them. Running the four by hand and omitting
+   `format:check` is how a branch arrives red.
 5. Open a PR using the template; fill in the privacy-impact box honestly.
 6. If the change alters a trust assumption, the privacy model, or a verified constant,
    update the matching doc **in the same PR**. Docs drifting from code is the failure
