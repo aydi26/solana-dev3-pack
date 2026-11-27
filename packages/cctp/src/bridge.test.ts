@@ -132,3 +132,24 @@ describe("buildBridgePlan — summary", () => {
     expect(buildBridgePlan(input()).minFinalityThreshold).toBe(1000);
   });
 });
+
+describe("BridgePlan is immutable", () => {
+  it("will not typecheck a mutated mintRecipient, destinationCaller or amount", () => {
+    // A mutated plan is the only way a wrong forwarder or amount could reach the
+    // chain, since buildBridgePlan gets them right. These @ts-expect-error
+    // directives ARE the test: drop `readonly` and they become unused, which
+    // fails `pnpm typecheck`.
+    const plan = buildBridgePlan(input());
+
+    // @ts-expect-error mintRecipient is readonly — see CONTEXT.md rule 3.
+    plan.mintRecipient = OWNER;
+    // @ts-expect-error destinationCaller is readonly.
+    plan.destinationCaller = OWNER;
+    // @ts-expect-error amount is readonly.
+    plan.amount = 1n;
+    // @ts-expect-error network is readonly — it selects the forwarder.
+    plan.network = "mainnet";
+
+    expect(plan).toBeTruthy();
+  });
+});
