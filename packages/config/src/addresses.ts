@@ -51,6 +51,87 @@ export const SOLANA_RPC_DEFAULT: Record<Network, string> = {
   devnet: "https://api.devnet.solana.com",
 };
 
+/** Lamports in one SOL. The base unit, so this is an integer, not a float. */
+export const LAMPORTS_PER_SOL = 1_000_000_000n;
+
+/** SOL has 9 decimals. Display only — never do arithmetic on the decimal form. */
+export const SOL_DECIMALS = 9;
+
+/**
+ * Base fee Solana charges per signature, in lamports.
+ *
+ * @source https://solana.com/docs/core/fees
+ * @confidence VERIFIED
+ */
+export const SOLANA_SIGNATURE_FEE_LAMPORTS = 5_000n;
+
+// ---------------------------------------------------------------------------
+// SPL Token
+// ---------------------------------------------------------------------------
+
+/**
+ * SPL Token and Associated Token Account program IDs. The same on every cluster.
+ *
+ * Present because the devnet faucet builds its two token instructions by hand
+ * instead of pulling in `@solana/spl-token`. Two fixed byte layouts are not
+ * worth a dependency in a repo that already hand-rolls `hookData`.
+ *
+ * @source https://spl.solana.com/token
+ * @source https://github.com/solana-program/associated-token-account
+ * @confidence VERIFIED
+ */
+export const SPL_TOKEN_PROGRAMS = {
+  TOKEN: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  ASSOCIATED_TOKEN: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+} as const;
+
+/**
+ * Instruction discriminators — the first data byte of each instruction.
+ *
+ * `TransferChecked` rather than `Transfer` on purpose: it takes the mint and the
+ * expected decimals as inputs and fails if either disagrees, so a transfer can
+ * never silently move the wrong token.
+ *
+ * `CreateIdempotent` rather than `Create` on purpose: two users clicking the
+ * faucet at the same moment must not make one of them fail on
+ * "account already in use".
+ *
+ * @source https://github.com/solana-program/token — `TokenInstruction` enum
+ * @source https://github.com/solana-program/associated-token-account —
+ *         `AssociatedTokenAccountInstruction` enum
+ * @confidence VERIFIED
+ */
+export const SPL_TOKEN_IX = {
+  /** SPL Token `TransferChecked`. Data: `[12, amount u64 LE, decimals u8]`. */
+  TRANSFER_CHECKED: 12,
+  /** ATA program `CreateIdempotent`. Data: `[1]`. */
+  ATA_CREATE_IDEMPOTENT: 1,
+} as const;
+
+/**
+ * Size of an SPL token account in bytes. Fixed by the program's layout, and the
+ * input to the rent-exemption calculation for a new ATA.
+ *
+ * @source https://spl.solana.com/token — `Account` layout
+ * @confidence VERIFIED
+ */
+export const SPL_TOKEN_ACCOUNT_SIZE = 165;
+
+/**
+ * Rent-exempt minimum for a 165-byte SPL token account, in lamports
+ * (0.00203928 SOL).
+ *
+ * Used for *estimates* only — "how many more claims can the treasury afford".
+ * Anything that must be exact asks the RPC via
+ * `getMinimumBalanceForRentExemption(SPL_TOKEN_ACCOUNT_SIZE)`.
+ *
+ * @source https://solana.com/docs/core/accounts#rent — derived from the rent
+ *         formula at the default rate for `SPL_TOKEN_ACCOUNT_SIZE` bytes
+ * @confidence VERIFIED on devnet and mainnet at the current rent rate; it moves
+ *             if Solana ever changes `lamports_per_byte_year`.
+ */
+export const SPL_TOKEN_ACCOUNT_RENT_LAMPORTS = 2_039_280n;
+
 // ---------------------------------------------------------------------------
 // Circle CCTP V2
 // ---------------------------------------------------------------------------
@@ -249,4 +330,98 @@ export const MAGICBLOCK_FEES = {
     mainnet: 2_040_000n,
     devnet: 4_540_000n,
   },
+} as const;
+
+// ---------------------------------------------------------------------------
+// Devnet faucet
+// ---------------------------------------------------------------------------
+
+/**
+ * Devnet faucet parameters. Implementation in `apps/orchestrator/src/faucet.ts`.
+ *
+ * ## Why a treasury and not a mint
+ *
+ * Circle holds the mint authority for devnet USDC, so **nothing in this repo can
+ * mint it**. The faucet dispenses from a pre-funded *treasury wallet* that an
+ * operator seeds by hand from https://faucet.circle.com, 20 USDC at a time with
+ * a 2-hour cooldown per address. That refill rate, not the balance, is what
+ * limits the faucet.
+ *
+ * ## Why the SOL leg is allowed to fail
+ *
+ * Solana's **public devnet RPC no longer serves airdrops**. Calling
+ * `requestAirdrop` against `api.devnet.solana.com` returns HTTP 410, verbatim:
+ * "The RPC faucet is closed on this cluster. Request test SOL at
+ * https://faucet.solana.com". Only providers that opt in to distributing devnet
+ * SOL from their own validators — Helius, QuickNode, Triton — answer it at all.
+ *
+ * So the faucet treats a refusal as a normal outcome and reports it rather than
+ * failing the claim. See `LETHE_FAUCET_SOL_FALLBACK` for the switch that makes
+ * the treasury send SOL itself.
+ *
+ * ## Devnet only
+ *
+ * Every number here describes play money. There is no mainnet counterpart and
+ * the handler refuses to run on any network but `devnet`.
+ *
+ * @source https://faucet.circle.com — the only source of devnet USDC.
+ *         "Developers can request 20 USDC on testnet every 2 hours, per
+ *         address, and per blockchain." VERIFIED 2026-11-27.
+ * @source https://solana.com/developers/guides/getstarted/solana-token-airdrop-and-faucets
+ *         — "RPC Providers can opt in to distributing devnet SOL via their
+ *         devnet Validators", listing Helius, QuickNode and Triton; and the
+ *         standard airdrop "can be subject to rate limits". VERIFIED 2026-11-27.
+ * @source the HTTP 410 body returned by `api.devnet.solana.com` itself.
+ *         VERIFIED 2026-11-27 by direct call.
+ * @source https://faucet.solana.com — web faucet, "maximum of 2 requests every
+ *         8 hours", higher with a GitHub sign-in. VERIFIED 2026-11-27.
+ */
+export const FAUCET = {
+  /**
+   * SOL airdropped per claim, in lamports (0.1 SOL).
+   *
+   * Sized against the devnet fee stack rather than picked round: one MagicBlock
+   * transfer costs ~0.00454 SOL of setup (`MAGICBLOCK_FEES.SETUP_LAMPORTS`),
+   * so 0.1 SOL covers roughly 20 private transfers plus signature fees. Small
+   * enough to stay far below any devnet per-request cap.
+   *
+   * @confidence product decision, not a vendor constant
+   */
+  SOL_LAMPORTS: 100_000_000n,
+
+  /**
+   * Skip the airdrop when the recipient already holds at least this much, in
+   * lamports (0.05 SOL).
+   *
+   * Devnet's airdrop budget is rate-limited upstream and shared by everyone on
+   * the cluster. Not spending it on a wallet that does not need it is what
+   * keeps the faucet working for the wallets that do.
+   *
+   * @confidence product decision, not a vendor constant
+   */
+  SOL_SUFFICIENT_LAMPORTS: 50_000_000n,
+
+  /**
+   * USDC transferred per claim, in base units (25 USDC).
+   *
+   * Five times `MIN_FLOW_AMOUNT`, so one claim funds five complete test flows
+   * including the 1 USDC HyperCore activation fee on the first one.
+   *
+   * Worth knowing what it costs to supply: Circle's faucet gives 20 USDC every
+   * two hours, so **one claim is 1.25 faucet requests, about 2.5 hours of
+   * cooldown.** A pot of 20 claims takes a day of visits to assemble.
+   *
+   * @confidence product decision, not a vendor constant
+   */
+  USDC_AMOUNT: 25_000_000n,
+
+  /**
+   * One claim per address per hour, in seconds.
+   *
+   * Long enough that nobody drains the treasury by holding down a button, short
+   * enough that a developer debugging a flow is not locked out for the evening.
+   *
+   * @confidence product decision, not a vendor constant
+   */
+  COOLDOWN_SECONDS: 3_600,
 } as const;
