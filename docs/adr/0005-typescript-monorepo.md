@@ -55,9 +55,16 @@ Dependencies point **inward only**. A client package must never import `core`.
 
 **Reconsider if** a judge-facing differentiator genuinely requires on-chain logic — for
 instance using Magic Actions to trigger the CCTP burn from inside the enclave, which
-would remove the public UNSHIELD leg entirely. That is the most architecturally
+would remove the public UNSHIELD step entirely. That is the most architecturally
 interesting idea in the project and firmly post-hackathon work. See
 [the roadmap](../07-roadmap.md).
+
+**Confirmed, not contradicted, by [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md):**
+the pipeline it adopts uses the MagicBlock private rollup as the pool rather than porting
+the earlier implementation's vault contract, so there is still no custom Solana program.
+[ADR-0009](0009-run-the-orchestrator-in-a-tee.md) also answers the "no Rust" objection
+without softening it: we consume the Solana Foundation's confidential-compute verifier
+rather than writing a program.
 
 ## Consequences of the monorepo shape
 

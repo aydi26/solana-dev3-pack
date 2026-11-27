@@ -3,6 +3,22 @@
 **Status:** Accepted
 **Date:** 2026-11-26
 
+> **The mechanism stands; two details below are superseded.** "The Hyperliquid leg" is
+> step 5, BRIDGE, of [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md)'s
+> pipeline, and "wallet B" is the orchestrator-held fresh wallet.
+>
+> - The hook now names the **relay**, not the user's HyperCore address. The destination
+>   is reached by a HyperCore-internal `usdSend` at step 7 and appears in no Solana
+>   transaction.
+> - The closing claim that **"testnet is not a faithful rehearsal"** and that the runbook
+>   therefore "has two paths" is **no longer true.** Under ADR-0008's premise the
+>   destination is the user's own existing mainnet account, so Circle's
+>   mainnet-existence rule is satisfied for free. See
+>   [the runbook](../04-demo-runbook.md).
+>
+> Everything about CCTP V2, the forwarder addressing, the fee stack, and the
+> silent-failure risk is unchanged.
+
 ## Context
 
 Wallet B holds USDC on Solana and needs to credit a HyperCore (Hyperliquid) account.

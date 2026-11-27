@@ -6,6 +6,16 @@
 > **This is the decision the product hinges on.** If you read one ADR, read this one.
 > It is also the decision most likely to be accidentally undone by a reasonable-looking
 > change.
+>
+> **Amended by [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md), which
+> changed who performs the steps.** The rule below — _the user's wallet never funds the
+> fresh wallet_ — survives intact and is now automatic, because the orchestrator owns the
+> fresh wallet and is simply paying for its own transaction. Translate as you read:
+> "wallet B" is the fresh wallet, derived and held by the orchestrator; the leg table is
+> steps 1, 3, 4 and 5; and the user signs only steps 1 and 3.
+>
+> One claim here is **no longer true**: the flow is not self-custodial. Custody moves to
+> the orchestrator at step 3. See [the privacy model](../02-privacy-model.md).
 
 ## Context
 

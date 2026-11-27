@@ -3,6 +3,16 @@
 **Status:** Accepted
 **Date:** 2026-11-26
 
+> **The type-level mechanism stands; its justification narrowed.**
+> [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md)'s premise — the user is
+> funding an account they already trade from — means the destination always exists, so
+> PREFLIGHT is a **typo catcher, not a product blocker**. That is not a demotion to a
+> convention: a typo is exactly the input that triggers the unrecoverable silent failure
+> described below, so every structural defence here still applies.
+>
+> Translate as you read: "before SHIELD" is before step 1, DEPOSIT; "leg 4" is step 5,
+> BRIDGE.
+
 ## Context
 
 Circle's documentation, verbatim:
