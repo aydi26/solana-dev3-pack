@@ -338,6 +338,16 @@ against it.
 | "It works end to end."                                                | **OQ-2** and **OQ-5** resolved, and a successful run                                |
 | "Deposits are unlinkable in practice."                                | **OQ-1**'s anonymity-set measurement                                                |
 
+### One carve-out: the product name and tagline
+
+"Lethe — private USDC deposits from Solana to Hyperliquid" uses "private" without
+qualification, which the rule above forbids everywhere else. That is deliberate and it is
+the only exemption: a product name cannot carry a disclaimer, and "private deposits" names
+a category the reader already understands.
+
+**The exemption covers the name and the one-line tagline. Nothing else.** Body copy, UI
+strings, slide text and spoken narration are all bound by the lists above. If you find
+yourself wanting a second exemption, you are about to overclaim.
 The first row was in the "fine" list until 2026-11-27 and is the one most likely to be
 said by accident, because ADR-0008 and the root README both describe it as a property of
 the design. It is a property of the design. It is not yet a property of the software.
