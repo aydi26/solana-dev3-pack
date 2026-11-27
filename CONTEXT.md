@@ -125,6 +125,7 @@ starts. Dependencies point inward only — a client package must never import `c
 | Unfamiliar term                  | `docs/05-glossary.md`            |
 | Where a number came from         | `docs/06-external-references.md` |
 | What to build when               | `docs/07-roadmap.md`             |
+| What must be funded, and by when | `docs/09-funding.md`             |
 | Why a decision was made          | `docs/adr/`                      |
 | Git workflow                     | `CONTRIBUTING.md`                |
 
