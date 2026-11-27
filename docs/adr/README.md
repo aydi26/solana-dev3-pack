@@ -13,7 +13,7 @@ a.m. on day two.
 | [0006](0006-preflight-is-mandatory.md)                     | PREFLIGHT is a type-level requirement, not a convention           | Accepted           |
 | [0007](0007-two-hop-destination-via-hypercore-transfer.md) | Reach the final destination with a HyperCore-internal transfer    | Superseded by 0008 |
 | [0008](0008-adopt-the-orchestrated-seven-step-pipeline.md) | **Adopt the orchestrated seven-step pipeline**                    | Accepted           |
-| [0009](0009-run-the-orchestrator-in-a-tee.md)              | Run the orchestrator in a TEE, and attest it on Solana            | **Proposed**       |
+| [0009](0009-run-the-orchestrator-in-a-tee.md)              | Run the orchestrator in a TDX confidential VM, attested on Solana | Accepted           |
 
 **Start with [0004](0004-fresh-recipient-wallet-strategy.md).** It is the decision the
 whole product hinges on, and the one most likely to be accidentally undone by a
@@ -23,6 +23,11 @@ well-meaning change.
 seven-step pipeline the whole repo is organised around, and it is the most recent and
 most consequential decision. 0007 is kept only as a record of being wrong about why the
 relay was needed — read 0008 instead.
+
+**Then [0009](0009-run-the-orchestrator-in-a-tee.md)**, which closes the trust gap 0008
+opened: the orchestrator runs in an Intel TDX confidential VM and is attested on Solana.
+Read its key-placement table before touching any key handling — deriving the relay key
+from the enclave measurement would orphan a funded account on every code change.
 
 ## When to write one
 

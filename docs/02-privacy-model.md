@@ -74,14 +74,19 @@ your funds in the few minutes we hold them._ The mitigations are policy, not cry
 — no mapping in logs, no telemetry, no error-reporting SaaS, a fresh keypair per flow
 discarded afterwards. Real, and weaker than a proof.
 
-Putting the orchestrator in a TEE is the single highest-value improvement available to
-this project, and [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) says how: ship the
-orchestrator as a container, deploy it to an Intel TDX confidential VM with keys derived
-inside the enclave, and publish an on-chain attestation of the measurement using the
-Solana Foundation's confidential-compute verifier. Roughly a day of work, and it turns
-this section from "trust us" into "check the measurement".
+[ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) closes this, and is **accepted**:
+ship the orchestrator as a container to an Intel TDX confidential VM (Phala Cloud /
+dstack), terminate TLS **inside** the enclave so the destination is confidential in
+transit as well as at rest, derive the per-flow keypair in-enclave, supply the relay key
+as a sealed secret, and publish an on-chain attestation of the measurement with the Solana
+Foundation's confidential-compute verifier. Roughly a day, and it turns this section from
+"trust us" into "check the measurement".
 
-Until that ships, **this paragraph is the truth** and nothing in a pitch may contradict it.
+**Until it ships, this paragraph is the truth and nothing in a pitch may contradict it.**
+When it ships, rewrite this section — do not simply delete it: a TEE moves the trust, it
+does not remove it. The honest version afterwards is "the mapping is hardware-protected
+and the code holding it is verifiable on chain", with the side-channel and
+published-build caveats intact.
 
 ### Custody
 
