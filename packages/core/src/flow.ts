@@ -34,12 +34,7 @@ import {
 } from "@lethe/config";
 import { MagicBlockClient, type BuiltTransaction } from "@lethe/magicblock";
 import { preflightRecipient, type PreflightProof } from "@lethe/hyperliquid";
-import {
-  buildBridgePlan,
-  buildDepositForBurnWithHookInstruction,
-  quoteFees,
-  type BridgePlan,
-} from "@lethe/cctp";
+import { buildBridgePlan, quoteFees, type BridgePlan } from "@lethe/cctp";
 import {
   GuardrailError,
   StepError,
@@ -383,16 +378,15 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
   // -------------------------------------------------------------------------
   report({ step: "bridge", status: "started", message: `Bridging to HyperCore ${recipient}` });
   try {
-    // TODO(step:bridge): `buildDepositForBurnWithHookInstruction` currently throws
-    // NotImplementedError. The plan above is fully validated — fees, hook data,
-    // forwarder addressing, and every fund-safety invariant. What is missing is
-    // the Anchor instruction assembly. See packages/cctp/src/bridge.ts and OQ-2.
+    // TODO(step:bridge): the plan above is fully validated — fees, hook data,
+    // forwarder addressing, and every fund-safety invariant — and the CCTP
+    // instruction builder exists (OQ-2). What is still missing is the sponsor
+    // wiring and the transaction assembly, which live in `submitBridge` below.
     //
-    // When implementing: the fee payer MUST be the sponsor keypair, never
-    // walletB. Wallet B holds no SOL and must never be funded by wallet A.
+    // The fee payer MUST be the sponsor keypair, never walletB. Wallet B holds
+    // no SOL and must never be funded by wallet A.
     // See docs/adr/0004-fresh-recipient-wallet-strategy.md.
-    const instruction = buildDepositForBurnWithHookInstruction(bridgePlan);
-    signatures.bridge = await submitBridge(instruction, submit);
+    signatures.bridge = await submitBridge(bridgePlan, submit);
   } catch (cause) {
     report({ step: "bridge", status: "failed", message: describe(cause) });
     throw new PartialFlowError(
@@ -429,15 +423,27 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
 }
 
 /**
- * Wrap the bridge instruction into a transaction and submit it.
+ * Build the bridge instruction, wrap it in a transaction, and submit it.
  *
  * Separate function so that the sponsor-pays-fees detail has one obvious home
  * rather than being buried in the middle of `runFlow`.
  *
- * TODO(step:bridge): assemble a VersionedTransaction with the sponsor as fee
- * payer and wallet B as the burn authority, then route it through `submit`.
+ * TODO(step:bridge): the instruction builder now exists — see
+ * `buildDepositForBurnWithHookInstruction` in packages/cctp/src/bridge.ts. What
+ * is still missing here is the sponsor wiring:
+ *
+ *   const eventData = Keypair.generate();
+ *   const ix = buildDepositForBurnWithHookInstruction(plan, {
+ *     feePayer: sponsor.publicKey,              // from config.feePayerKeypairPath
+ *     messageSentEventData: eventData.publicKey,
+ *   });
+ *
+ * then assemble a VersionedTransaction with the SPONSOR as fee payer, sign with
+ * [sponsor, walletB.keypair, eventData], and route it through `submit`. Wallet B
+ * is the burn authority and nothing else; it must never be the fee payer.
+ * See docs/adr/0004-fresh-recipient-wallet-strategy.md.
  */
-async function submitBridge(_instruction: never, _submit: FlowInput["submit"]): Promise<string> {
+async function submitBridge(_plan: BridgePlan, _submit: FlowInput["submit"]): Promise<string> {
   throw new StepError("Bridge submission is not implemented yet.", "bridge", {
     hint: "See the TODO in packages/core/src/flow.ts and OQ-2 in docs/03-open-questions.md.",
   });
