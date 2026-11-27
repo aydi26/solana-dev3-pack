@@ -3,7 +3,9 @@
   position: relative;
 }
 
-/* Primary connect button */
+/* Primary connect button.
+   White on the brand #FC007B is 3.87:1 and fails AA at 15px/600. `--accent-solid`
+   is 5.05:1. See the palette note in index.css. */
 .connect-btn.primary {
   display: flex;
   align-items: center;
@@ -11,7 +13,7 @@
   padding: 12px 22px;
   border-radius: 12px;
   border: none;
-  background: #FC007B;
+  background: var(--accent-solid);
   color: #fff;
   font-size: 15px;
   font-weight: 600;
@@ -19,10 +21,11 @@
   transition: all 0.15s ease;
   font-family: inherit;
   white-space: nowrap;
+  min-height: 44px;
 }
 
 .connect-btn.primary:hover {
-  background: #fd3396;
+  background: var(--accent-hover);
   transform: translateY(-1px);
 }
 
@@ -40,7 +43,7 @@
   border-radius: 12px;
   border: none;
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
@@ -115,118 +118,6 @@
   background: rgba(255, 68, 68, 0.08);
   color: #ff4444;
   border-color: rgba(255, 68, 68, 0.15);
-}
-
-/* ===== CHAIN INDICATOR ===== */
-.connect-chain-wrapper {
-  position: relative;
-}
-
-.connect-chain-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(255, 255, 255, 0.06);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.connect-chain-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.connect-chain-btn.wrong {
-  border-color: rgba(255, 68, 68, 0.3);
-  background: rgba(255, 68, 68, 0.08);
-}
-
-.connect-chain-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-}
-
-.connect-chain-chevron {
-  color: #8a8a8e;
-  transition: transform 0.15s ease;
-}
-
-.connect-chain-chevron.open {
-  transform: rotate(180deg);
-}
-
-.connect-chain-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 220px;
-  background: rgba(18, 18, 20, 0.98);
-  backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  z-index: 999;
-  padding: 12px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
-}
-
-.connect-chain-menu-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: #636366;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 8px;
-  padding: 0 4px;
-}
-
-.connect-chain-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px;
-  border-radius: 10px;
-  border: none;
-  background: transparent;
-  color: #c7c7cc;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  font-family: inherit;
-}
-
-.connect-chain-option:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.connect-chain-option.active {
-  color: #FC007B;
-}
-
-.connect-chain-option-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-}
-
-.connect-chain-check {
-  margin-left: auto;
-  color: #FC007B;
-  font-size: 14px;
-}
-
-.connect-chain-warning {
-  padding: 8px 10px;
-  margin-top: 8px;
-  border-radius: 8px;
-  background: rgba(255, 68, 68, 0.08);
-  color: #ff4444;
-  font-size: 12px;
-  text-align: center;
 }
 
 .connect-dot.wrong {
@@ -336,7 +227,7 @@
   height: 36px;
   border-radius: 10px;
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -457,4 +348,42 @@
   background: rgba(255, 68, 68, 0.08);
   color: #ff4444;
   border-color: rgba(255, 68, 68, 0.15);
+}
+
+/* Visually hidden, still announced. Used for the facts colour alone carries —
+   the cluster-confidentiality dot in particular, where red versus pink is the
+   difference between "your hop is confidential" and "it is not". */
+.connect-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ===== PHONES =====
+   The header puts four controls in a row. At 390px the connect button is the
+   widest and must be allowed to shrink before the row overflows. */
+@media (max-width: 560px) {
+  .connect-btn.primary,
+  .connect-btn.connecting {
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+
+  /* Anchored to the right edge of the header rather than to the button, so a
+     320px-wide panel cannot push the viewport sideways. */
+  .wallet-picker,
+  .connect-confirm {
+    position: fixed;
+    top: 64px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
 }

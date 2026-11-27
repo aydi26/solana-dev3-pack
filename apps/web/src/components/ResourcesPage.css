@@ -165,7 +165,7 @@
 
 .docs-sidebar-link.active {
   background: rgba(252, 0, 123, 0.08);
-  color: #FC007B;
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -289,6 +289,19 @@
   letter-spacing: -0.5px;
   margin-bottom: 20px;
   line-height: 1.2;
+  /* Section titles include "PREFLIGHT — the gate before the burn". At 390px a
+     32px unbreakable heading pushed the page sideways. */
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 560px) {
+  .docs-content-title {
+    font-size: 24px;
+  }
+
+  .docs-mobile-toggle {
+    min-height: 46px;
+  }
 }
 
 .docs-content-body {
@@ -360,7 +373,7 @@
 .docs-table-label {
   font-size: 13px;
   font-weight: 600;
-  color: #FC007B;
+  color: var(--accent-text);
   white-space: nowrap;
   flex-shrink: 0;
   min-width: 140px;

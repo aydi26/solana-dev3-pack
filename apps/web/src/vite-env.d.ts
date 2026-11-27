@@ -27,6 +27,11 @@ declare module "*.png" {
   export default src;
 }
 
+declare module "*.webp" {
+  const src: string;
+  export default src;
+}
+
 // The ported visual components stay plain JSX, copied across so their
 // animation code remains identical to the design they came from. `allowJs`
 // in tsconfig.json lets the TypeScript entry points import them directly.

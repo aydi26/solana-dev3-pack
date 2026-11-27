@@ -66,7 +66,7 @@
 .pcard-social:hover {
   background: rgba(252, 0, 123, 0.08);
   border-color: rgba(252, 0, 123, 0.15);
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 /* ===== EMPTY SLOT =====

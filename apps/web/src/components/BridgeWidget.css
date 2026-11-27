@@ -31,68 +31,6 @@
   letter-spacing: -0.3px;
 }
 
-.bridge-tabs {
-  display: flex;
-  gap: 2px;
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 8px;
-  padding: 2px;
-}
-
-.bridge-tab {
-  padding: 6px 14px;
-  border-radius: 6px;
-  border: none;
-  background: transparent;
-  color: #8a8a8e;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  transition: all 0.2s ease;
-}
-
-.bridge-tab:hover {
-  color: #ccc;
-}
-
-.bridge-tab.active {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-}
-
-.bridge-settings-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: #8a8a8e;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.bridge-settings-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
-}
-
-.bridge-settings-btn.active {
-  color: #FC007B;
-  background: rgba(252, 0, 123, 0.08);
-}
-
-.bridge-settings-icon {
-  transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.bridge-settings-btn.active .bridge-settings-icon {
-  transform: rotate(90deg);
-}
-
 /* ===== BODY ===== */
 .bridge-body {
   padding: 0 16px 16px;
@@ -102,6 +40,104 @@
 @keyframes tabFadeIn {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ===== HONESTY NOTICE =====
+   The first block inside the widget, before the From card. It says that this
+   screen plans the transfer and the CLI runs it. It used to sit at the very
+   bottom, behind a wallet connection and a passing preflight, which made
+   candour read as a bait and switch. Keep it first. */
+.bridge-honesty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 185, 0, 0.06);
+  border: 1px solid rgba(255, 185, 0, 0.18);
+}
+
+.bridge-honesty-title {
+  font-size: 13px;
+  font-weight: 700;
+  /* #ffb900 on this glass clears 4.5:1; the body text below is lightened for
+     the same reason — amber at 60% opacity did not. */
+  color: #ffc932;
+}
+
+.bridge-honesty-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d9c9a4;
+}
+
+.bridge-honesty-ready {
+  color: #ffc932;
+  font-weight: 600;
+}
+
+.bridge-honesty code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 185, 0, 0.14);
+  color: #ffd766;
+  white-space: nowrap;
+}
+
+/* ===== STALE FEE QUOTE =====
+   A quote that is a few seconds old with a refresh button beats a blank fee
+   panel, and beats a spinner that never resolves. */
+.bridge-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #ffc932;
+  background: rgba(255, 185, 0, 0.07);
+  border: 1px solid rgba(255, 185, 0, 0.2);
+}
+
+.bridge-stale-action,
+.preflight-action {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.bridge-stale-action:hover:not(:disabled),
+.preflight-action:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.bridge-stale-action:disabled,
+.preflight-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.preflight-checking .preflight-action {
+  margin-top: 0;
+  margin-left: auto;
 }
 
 /* ===== CHAIN CARD (From / To) ===== */
@@ -186,7 +222,7 @@
 
 .bridge-card-subtitle {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
   margin-top: 2px;
 }
 
@@ -194,71 +230,6 @@
 .bridge-card-dest .bridge-card-content:hover {
   background: rgba(255, 255, 255, 0.03);
   border-radius: 12px;
-}
-
-.bridge-card-chevron {
-  margin-left: auto;
-  color: #636366;
-  display: flex;
-  align-items: center;
-  transition: transform 0.2s ease;
-}
-
-.bridge-dest-picker {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 50;
-  background: rgba(28, 28, 30, 0.98);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  animation: destPickerIn 0.15s ease;
-}
-
-@keyframes destPickerIn {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.bridge-dest-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.bridge-dest-option:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.bridge-dest-option.active {
-  background: rgba(252, 0, 123, 0.1);
-}
-
-.bridge-dest-option-name {
-  flex: 1;
-  text-align: left;
-}
-
-.bridge-dest-check {
-  color: #FC007B;
-  font-size: 14px;
-  font-weight: 700;
 }
 
 /* ===== SWAP ARROW ===== */
@@ -369,7 +340,7 @@
 
 .bridge-send-usd {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
   background: none;
   border: none;
   padding: 0;
@@ -378,13 +349,13 @@
 
 .bridge-send-balance {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-send-max {
   font-size: 12px;
   font-weight: 600;
-  color: #FC007B;
+  color: var(--accent-text);
   background: none;
   border: none;
   cursor: pointer;
@@ -396,21 +367,47 @@
   color: #fd3396;
 }
 
-/* ===== RECIPIENT CARD (HL address) ===== */
+/* ===== RECIPIENT CARD (HL address) =====
+   Collapsed with `grid-template-rows: 0fr` rather than a fixed `max-height`.
+   The drawer holds the preflight verdict as well as the input, and those
+   verdicts are multi-line sentences whose height is not knowable in advance —
+   a refusal that explains why CCTP would eat the funds must never be clipped,
+   and it was, on a narrow viewport, by the 120px clamp this replaces. */
 .bridge-recipient-area {
-  max-height: 0;
+  display: grid;
+  grid-template-rows: 0fr;
   opacity: 0;
-  overflow: hidden;
   margin-top: 0;
-  transition: max-height 0.35s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.3s ease,
-              margin-top 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.3s ease,
+    margin-top 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.bridge-recipient-area > * {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .bridge-recipient-area.open {
-  max-height: 120px;
+  grid-template-rows: 1fr;
   opacity: 1;
   margin-top: 12px;
+}
+
+/* Browsers without animatable `fr` rows get the end state with no animation,
+   which is strictly better than a clipped refusal. */
+@supports not (grid-template-rows: 0fr) {
+  .bridge-recipient-area {
+    display: block;
+    height: 0;
+    overflow: hidden;
+  }
+
+  .bridge-recipient-area.open {
+    height: auto;
+    overflow: visible;
+  }
 }
 
 .bridge-recipient-card {
@@ -479,22 +476,27 @@
   text-align: center;
 }
 
+/* White on the brand #FC007B is 3.87:1 and fails AA at 16px/600 — see the
+   palette note in index.css. `--accent-solid` is 5.05:1 and the brand pink is
+   the hover state, so the button still brightens toward it. */
 .bridge-btn.primary {
-  background: #FC007B;
+  background: var(--accent-solid);
   color: #fff;
 }
 
 .bridge-btn.primary:hover:not(:disabled) {
-  background: #fd3396;
+  background: var(--accent-hover);
 }
 
 .bridge-btn.primary:active:not(:disabled) {
-  background: #d40068;
+  background: var(--accent-active);
 }
 
+/* #636366 on this glass is 3.3:1 — too dim for a button that carries the whole
+   "why can I not continue yet" message. #9a9aa0 is 5.4:1. */
 .bridge-btn.secondary {
   background: rgba(255, 255, 255, 0.06);
-  color: #636366;
+  color: #9a9aa0;
 }
 
 .bridge-btn:disabled {
@@ -524,7 +526,7 @@
 
 .bridge-wallet-btn.active {
   background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 /* ===== INFO ROW ===== */
@@ -533,13 +535,6 @@
   padding: 10px 0 0;
   overflow: hidden;
   transition: all 0.3s ease;
-}
-
-.bridge-info.collapsed {
-  height: 0;
-  padding: 0;
-  margin: 0;
-  opacity: 0;
 }
 
 .bridge-info-row {
@@ -551,7 +546,7 @@
 
 .bridge-info-label {
   font-size: 12px;
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-info-value {
@@ -603,18 +598,8 @@
 
 .bridge-route-receive-chain {
   font-size: 11px;
-  color: #636366;
-  margin-top: 1px;
-}
-
-.bridge-route-receive-tag {
-  font-size: 11px;
-  font-weight: 600;
   color: #8a8a8e;
-  background: rgba(255, 255, 255, 0.04);
-  padding: 3px 8px;
-  border-radius: 6px;
-  letter-spacing: 0.3px;
+  margin-top: 1px;
 }
 
 .bridge-route-divider {
@@ -629,36 +614,10 @@
   gap: 8px;
 }
 
-.bridge-route-path-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.bridge-route-path-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.bridge-route-path-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #FC007B;
-  box-shadow: 0 0 6px rgba(252, 0, 123, 0.4);
-}
-
-.bridge-route-path-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: #fff;
-}
-
 .bridge-route-path-tag {
   font-size: 10px;
   font-weight: 700;
-  color: #FC007B;
+  color: var(--accent-text);
   background: rgba(252, 0, 123, 0.08);
   padding: 3px 8px;
   border-radius: 6px;
@@ -682,7 +641,7 @@
 }
 
 .bridge-route-meta-item svg {
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-route-meta-sep {
@@ -692,192 +651,21 @@
   background: #3a3a3c;
 }
 
-/* ===== DEPOSIT BANNER ===== */
-.bridge-deposit-banner {
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: rgba(255, 185, 0, 0.06);
-  border: 1px solid rgba(255, 185, 0, 0.1);
-  font-size: 13px;
-  color: #ffb900;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.bridge-deposit-banner-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.bridge-deposit-banner-left svg {
-  flex-shrink: 0;
-  opacity: 0.7;
-}
-
-.bridge-withdraw-trigger {
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 185, 0, 0.2);
-  background: rgba(255, 185, 0, 0.08);
-  color: #ffb900;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  font-family: inherit;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.bridge-withdraw-trigger:hover {
-  background: rgba(255, 185, 0, 0.15);
-  border-color: rgba(255, 185, 0, 0.35);
-}
-
-.bridge-withdraw-confirm {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  animation: confirmFadeIn 0.15s ease;
-}
-
-@keyframes confirmFadeIn {
-  from { opacity: 0; transform: translateX(4px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
-
-.bridge-withdraw-question {
-  font-size: 12px;
-  color: #ffb900;
-  white-space: nowrap;
-}
-
-.bridge-withdraw-yes,
-.bridge-withdraw-no {
-  padding: 3px 8px;
-  border-radius: 5px;
-  border: none;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  font-family: inherit;
-  transition: all 0.15s ease;
-}
-
-.bridge-withdraw-yes {
-  background: rgba(255, 68, 68, 0.12);
-  color: #ff4444;
-}
-
-.bridge-withdraw-yes:hover {
-  background: rgba(255, 68, 68, 0.22);
-}
-
-.bridge-withdraw-no {
-  background: rgba(255, 255, 255, 0.06);
-  color: #8a8a8e;
-}
-
-.bridge-withdraw-no:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-}
-
-.bridge-withdraw-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #ffb900;
-  flex-shrink: 0;
-}
-
 .step-spinner.small {
   width: 12px;
   height: 12px;
   border-width: 1.5px;
 }
 
-.bridge-withdraw-done {
-  font-size: 12px;
-  font-weight: 600;
-  color: #FC007B;
-  animation: confirmFadeIn 0.2s ease;
-}
-
-/* ===== SETTINGS PANEL ===== */
-.bridge-settings-panel {
-  padding: 0 16px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  animation: tabFadeIn 0.2s ease;
-}
-
-.bridge-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.02);
-  border-radius: 10px;
-}
-
-.bridge-settings-row.gas-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.bridge-settings-label {
-  font-size: 12px;
-  color: #636366;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.bridge-mode-options {
-  display: flex;
-  gap: 4px;
-}
-
-.bridge-mode-option {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: none;
-  background: transparent;
-  color: #636366;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  font-family: inherit;
-}
-
-.bridge-mode-option:hover {
-  color: #8a8a8e;
-}
-
-.bridge-mode-option.active {
-  background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
-}
-
+/* `min-height` reserves the slider's row while its chunk loads — see the
+   lazy import in BridgeWidget.tsx. Without it the fee breakdown jumps down
+   the moment `motion` lands. */
 .bridge-gas-slider {
   display: flex;
   align-items: center;
   gap: 12px;
   overflow: hidden;
+  min-height: 46px;
 }
 
 .bridge-gas-slider .elastic-slider-container {
@@ -886,79 +674,6 @@
 
 .bridge-gas-slider .elastic-slider-value {
   display: none;
-}
-
-.bridge-gas-value {
-  font-size: 12px;
-  font-weight: 600;
-  color: #FC007B;
-  white-space: nowrap;
-  min-width: 52px;
-  text-align: right;
-}
-
-/* ===== PROGRESS ===== */
-.bridge-progress {
-  padding: 24px 4px;
-}
-
-.bridge-progress-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
-  margin-bottom: 20px;
-  text-align: center;
-}
-
-.bridge-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.bridge-step {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  transition: background 0.15s ease;
-}
-
-.bridge-step.active {
-  background: rgba(252, 0, 123, 0.05);
-}
-
-.bridge-step-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.bridge-step-icon.pending {
-  background: rgba(255, 255, 255, 0.06);
-  color: #636366;
-}
-
-.bridge-step-icon.active {
-  background: rgba(252, 0, 123, 0.12);
-  color: #FC007B;
-}
-
-.bridge-step-icon.completed {
-  background: #FC007B;
-  color: #000;
-}
-
-.bridge-step-icon.failed {
-  background: rgba(255, 68, 68, 0.12);
-  color: #ff4444;
 }
 
 .step-spinner {
@@ -972,60 +687,6 @@
 
 @keyframes spin {
   to { transform: rotate(360deg); }
-}
-
-.bridge-step-text {
-  font-size: 14px;
-  font-weight: 500;
-  color: #636366;
-}
-
-.bridge-step.active .bridge-step-text {
-  color: #fff;
-}
-
-.bridge-step-icon.completed ~ .bridge-step-text {
-  color: #8a8a8e;
-}
-
-/* ===== RESULT (Success / Error) ===== */
-.bridge-result {
-  padding: 24px 8px;
-  text-align: center;
-}
-
-.bridge-result-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  margin: 0 auto 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 22px;
-}
-
-.bridge-result-icon.success {
-  background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
-}
-
-.bridge-result-icon.error {
-  background: rgba(255, 68, 68, 0.1);
-  color: #ff4444;
-}
-
-.bridge-result-title {
-  font-size: 18px;
-  font-weight: 600;
-  color: #fff;
-  margin-bottom: 6px;
-}
-
-.bridge-result-subtitle {
-  font-size: 13px;
-  color: #636366;
-  margin-bottom: 20px;
 }
 
 .bridge-result-details {
@@ -1051,7 +712,7 @@
 }
 
 .bridge-result-row .label {
-  color: #636366;
+  color: #8a8a8e;
 }
 
 .bridge-result-row .value {
@@ -1062,7 +723,7 @@
 }
 
 .bridge-result-row .value a {
-  color: #FC007B;
+  color: var(--accent-text);
 }
 
 .bridge-result-row .value a:hover {
@@ -1080,472 +741,10 @@
   word-break: break-word;
 }
 
-.bridge-result-actions {
-  margin-top: 16px;
-}
-
-/* ===== TRACK PANEL ===== */
-.status-panel {
-  padding: 0 16px 16px;
-  animation: tabFadeIn 0.25s ease;
-}
-
-.status-panel-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #fff;
-  margin-bottom: 14px;
-}
-
-.status-mode-row {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-
-.status-mode-btn {
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: transparent;
-  color: #636366;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.status-mode-btn.active {
-  border-color: rgba(252, 0, 123, 0.25);
-  color: #FC007B;
-  background: rgba(252, 0, 123, 0.06);
-}
-
-.status-input-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.status-input {
-  flex: 1;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(255, 255, 255, 0.03);
-  color: #fff;
-  font-size: 13px;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  outline: none;
-}
-
-.status-input:focus {
-  border-color: rgba(252, 0, 123, 0.25);
-}
-
-.status-input::placeholder {
-  color: #3a3a3c;
-}
-
-.status-track-btn {
-  padding: 10px 16px;
-  border-radius: 10px;
-  border: none;
-  background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.15s ease;
-}
-
-.status-track-btn:hover:not(:disabled) {
-  background: rgba(252, 0, 123, 0.18);
-}
-
-.status-track-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.status-display {
-  padding: 12px;
-  background: rgba(255, 255, 255, 0.03);
-  border-radius: 10px;
-  margin-top: 10px;
-}
-
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  margin-bottom: 10px;
-}
-
-.status-badge.active {
-  background: rgba(255, 185, 0, 0.1);
-  color: #ffb900;
-}
-
-.status-badge.completed {
-  background: rgba(252, 0, 123, 0.1);
-  color: #FC007B;
-}
-
-.status-badge.failed {
-  background: rgba(255, 68, 68, 0.1);
-  color: #ff4444;
-}
-
-.status-badge .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.status-badge.active .dot {
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
-}
-
-/* ===== TRACK RESULTS ===== */
-.track-error {
-  color: #ff6b6b;
-  font-size: 13px;
-  margin-top: 8px;
-  text-align: center;
-}
-
-.track-results {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.track-status-badge {
-  text-align: center;
-  font-size: 14px;
-  font-weight: 700;
-  padding: 8px 16px;
-  border-radius: 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.track-status-badge[data-status="pending"] {
-  background: rgba(255, 193, 7, 0.12);
-  color: #ffc107;
-}
-.track-status-badge[data-status="filled"] {
-  background: rgba(33, 150, 243, 0.12);
-  color: #42a5f5;
-}
-.track-status-badge[data-status="settled"] {
-  background: rgba(76, 175, 80, 0.12);
-  color: #66bb6a;
-}
-.track-status-badge[data-status="expired"] {
-  background: rgba(255, 82, 82, 0.12);
-  color: #ff5252;
-}
-.track-status-badge[data-status="cancelled"] {
-  background: rgba(158, 158, 158, 0.12);
-  color: #9e9e9e;
-}
-.track-status-badge[data-status="fallback"] {
-  background: rgba(255, 152, 0, 0.12);
-  color: #ffa726;
-}
-.track-status-badge[data-status="none"] {
-  background: rgba(158, 158, 158, 0.12);
-  color: #9e9e9e;
-}
-
-.track-details {
-  background: rgba(255, 255, 255, 0.03);
-  border-radius: 10px;
-  padding: 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.track-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-}
-
-.track-row .label {
-  color: #8a8a8e;
-}
-
-.track-row .value {
-  color: #e0e0e0;
-}
-
-.track-row .value.mono {
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  font-size: 12px;
-}
-
-.track-back-btn {
-  margin-top: 6px;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: transparent;
-  color: #8a8a8e;
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  font-family: inherit;
-}
-
-.track-back-btn:hover {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.15);
-}
-
-/* ===== SETTINGS OVERLAY ===== */
-.settings-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: fadeIn 0.2s ease;
-}
-
-.settings-modal {
-  background: rgba(28, 28, 30, 0.98);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  padding: 24px;
-  max-width: 400px;
-  width: 90%;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
-}
-
-.settings-modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.settings-modal-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
-  margin: 0;
-}
-
-.settings-modal-close {
-  background: none;
-  border: none;
-  color: #636366;
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 8px;
-  transition: all 0.15s ease;
-}
-
-.settings-modal-close:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.settings-modal-desc {
-  font-size: 13px;
-  color: #636366;
-  margin: 0 0 16px 0;
-  line-height: 1.4;
-}
-
-.settings-modal-options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.settings-delay-option {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 12px 16px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  font-family: inherit;
-}
-
-.settings-delay-option:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
-.settings-delay-option.active {
-  background: rgba(252, 0, 123, 0.1);
-  border-color: rgba(252, 0, 123, 0.3);
-}
-
-.settings-delay-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: #fff;
-}
-
-.settings-delay-option.active .settings-delay-label {
-  color: #FC007B;
-}
-
-.settings-delay-desc {
-  font-size: 12px;
-  color: #636366;
-}
-
-.settings-custom-delay {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.settings-custom-label {
-  font-size: 12px;
-  color: #636366;
-  display: block;
-  margin-bottom: 8px;
-}
-
-.settings-custom-input-row {
-  display: flex;
-  gap: 8px;
-}
-
-.settings-custom-input {
-  flex: 1;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
-  padding: 10px 14px;
-  color: #fff;
-  font-size: 14px;
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.15s ease;
-}
-
-.settings-custom-input:focus {
-  border-color: rgba(252, 0, 123, 0.4);
-}
-
-.settings-custom-input::placeholder {
-  color: #48484a;
-}
-
-.settings-custom-btn {
-  padding: 10px 20px;
-  background: rgba(252, 0, 123, 0.12);
-  border: 1px solid rgba(252, 0, 123, 0.3);
-  border-radius: 10px;
-  color: #FC007B;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  font-family: inherit;
-  transition: all 0.15s ease;
-}
-
-.settings-custom-btn:hover:not(:disabled) {
-  background: rgba(252, 0, 123, 0.2);
-}
-
-.settings-custom-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-/* ===== PRIVACY COUNTDOWN ===== */
-.privacy-countdown {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 16px;
-  margin-top: 16px;
-  background: rgba(252, 0, 123, 0.04);
-  border: 1px solid rgba(252, 0, 123, 0.1);
-  border-radius: 16px;
-  text-align: center;
-}
-
-.privacy-countdown-timer {
-  font-size: 42px;
-  font-weight: 700;
-  color: #fff;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 2px;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.privacy-countdown-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: #e0e0e0;
-  margin-top: 8px;
-}
-
-.privacy-countdown-sub {
-  font-size: 12px;
-  color: #636366;
-  margin-top: 4px;
-}
-
-/* ===== TOAST ANIMATION ===== */
-@keyframes toast-slide-in {
-  from {
-    opacity: 0;
-    transform: translateY(16px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 /* ===== PREFLIGHT RESULT =====
    The gate before the burn, rendered inline under the destination field. A
    refusal has to look like a refusal — CCTP deposits to a HyperCore account
    that does not exist fail silently and the funds are gone. */
-
-/* The recipient drawer now holds the preflight verdict as well as the input. */
-.bridge-recipient-area.open {
-  max-height: 340px;
-}
 
 .preflight {
   margin-top: 10px;
@@ -1579,7 +778,7 @@
 }
 
 .preflight-idle {
-  color: #636366;
+  color: #8a8a8e;
   background: rgba(255, 255, 255, 0.03);
   border: 1px dashed rgba(255, 255, 255, 0.1);
 }
@@ -1598,25 +797,134 @@
   overflow-y: auto;
 }
 
+/* "We could not ask" — deliberately amber, not red. Red here would read as a
+   verdict on the user's address, which it is not. */
+.preflight-unknown {
+  color: #ffc932;
+  background: rgba(255, 185, 0, 0.07);
+  border: 1px solid rgba(255, 185, 0, 0.24);
+}
+
 /* Whole-USDC slider edges. */
 .bridge-slider-edge {
   font-size: 11px;
   font-weight: 700;
-  color: #636366;
+  color: #8a8a8e;
   font-variant-numeric: tabular-nums;
 }
 
-/* `code` appears in the execution banner. */
-.bridge-deposit-banner code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: rgba(255, 185, 0, 0.12);
+/* ===== PHONES =====
+   The widget had no breakpoint at all — only the 416px `max-width` at the top
+   of this file, which happens to be wider than a 390px viewport minus its
+   padding. Everything below is what breaks at 390 × 844.
+
+   The one invariant: nothing scrolls sideways. Every row that cannot fit wraps
+   or stacks instead. */
+@media (max-width: 560px) {
+  .bridge-widget {
+    /* Full width of whatever the stage gives it. 416px was a desktop column
+       width being applied to a phone. */
+    max-width: 100%;
+    border-radius: 14px;
+  }
+
+  .bridge-header {
+    padding: 10px 12px;
+  }
+
+  .bridge-body {
+    padding: 0 12px 12px;
+  }
+
+  .bridge-card-content,
+  .bridge-send-card,
+  .bridge-recipient-card {
+    padding: 10px 12px;
+  }
+
+  .bridge-honesty {
+    padding: 9px 11px;
+  }
+
+  /* 16px is the threshold below which iOS Safari zooms the viewport on focus.
+     A 14px monospace address field triggered it, and the zoom does not reverse
+     — the page is left scrolled sideways with the action button off screen. */
+  .bridge-recipient-input {
+    font-size: 16px;
+  }
+
+  .bridge-send-input {
+    font-size: 22px;
+  }
+
+  /* Fee labels are sentences; values are short numbers. Let the label take the
+     space it needs and keep the number on one line beside it. */
+  .bridge-info-row {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .bridge-info-label {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.4;
+  }
+
+  .bridge-info-value {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Four items plus separators do not fit on 390px. Wrapped, they read as two
+     lines of two rather than as a horizontal scrollbar. */
+  .bridge-route-path-meta {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-left: 0;
+  }
+
+  /* The burn plan's values are hex. Stacking them under their labels is the
+     only way they stay readable and the only way they stay inside the card. */
+  .bridge-result-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .bridge-result-row .value {
+    word-break: break-all;
+    white-space: normal;
+  }
+
+  /* 44px is the smallest comfortable touch target. The desktop button is 42px
+     tall and the MIN/MAX text buttons were ~16px. */
+  .bridge-btn {
+    padding: 14px 16px;
+    min-height: 46px;
+  }
+
+  .bridge-wallet-btn {
+    width: 46px;
+    height: 46px;
+  }
+
+  .bridge-send-max {
+    padding: 6px 8px;
+    margin-left: 0;
+  }
+
+  .bridge-stale {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
-.bridge-deposit-banner-left {
-  align-items: flex-start;
-  line-height: 1.45;
+/* The elastic slider is pointer-driven and a 390px track gives each whole-USDC
+   step about 70px. Usable, but the typed field is the reliable path on a phone,
+   so the slider is allowed to be the secondary control it already is. */
+@media (max-width: 380px) {
+  .bridge-gas-slider {
+    display: none;
+  }
 }
 

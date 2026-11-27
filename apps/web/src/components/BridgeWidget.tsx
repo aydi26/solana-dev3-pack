@@ -19,20 +19,37 @@
  *   2. The headline number is the *credited* amount. Never the gross. A user
  *      who is shown 10 and receives 8.78 stops trusting the product.
  *   3. Amounts are `bigint` base units from the input parser to the renderer.
+ *   4. The notice saying execution runs from the CLI is the FIRST thing in the
+ *      widget. It used to appear only once everything else had passed, so the
+ *      reward for connecting a wallet, typing an address and reading a correct
+ *      fee breakdown was being told to open a terminal. Honesty that arrives
+ *      after thirty seconds of work reads as a bait and switch; the same
+ *      sentence at the top reads as candour. Do not move it back down.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { buildBridgePlan, type BridgePlan } from "@lethe/cctp";
 import { HYPERCORE_DEX, MIN_FLOW_AMOUNT, baseUnitsToUsdc, usdcToBaseUnits } from "@lethe/config";
-import { useFeeQuote } from "../hooks/useFeeQuote.js";
+import { quoteAgeSeconds, useFeeQuote } from "../hooks/useFeeQuote.js";
 import { usePreflight } from "../hooks/usePreflight.js";
 import { buildFeeBreakdown, type FeeBreakdown } from "../lib/fees.js";
 import { validateAmount } from "../lib/fees.js";
 import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
 import { ArrowDownIcon, HyperliquidLogo, SolanaLogo, UsdcLogo, WalletIcon } from "./Logos.js";
-import ElasticSlider from "./ElasticSlider.jsx";
 import "./BridgeWidget.css";
+
+/**
+ * The slider is deferred.
+ *
+ * It is the app's only remaining importer of `motion` once the menu is split
+ * out — 131 kB for one control, and a control that is already secondary to the
+ * text field above it. Everything that makes this screen worth looking at (the
+ * live Circle quote, PREFLIGHT, the fee breakdown) renders without it, so it
+ * must not be in front of them in the download queue. Its row keeps its height
+ * while the chunk is in flight, so nothing below it moves when it arrives.
+ */
+const ElasticSlider = lazy(() => import("./ElasticSlider.jsx"));
 
 /** Only digits and at most six decimals. USDC has six. */
 const AMOUNT_PATTERN = /^[0-9]*\.?[0-9]{0,6}$/;
@@ -59,7 +76,12 @@ export default function BridgeWidget({
 }) {
   const { connected, publicKey } = useWallet();
   const { state: quoteState, refresh: refreshQuote } = useFeeQuote();
-  const { state: preflight, check: runPreflight, reset: resetPreflight } = usePreflight();
+  const {
+    state: preflight,
+    check: runPreflight,
+    reset: resetPreflight,
+    cancel: cancelPreflight,
+  } = usePreflight();
 
   const [amountInput, setAmountInput] = useState("");
   const [destination, setDestination] = useState("");
@@ -77,21 +99,33 @@ export default function BridgeWidget({
 
   const recipientIsNew = preflight.status === "passed" ? preflight.proof.recipientIsNew : false;
 
+  // The last quote that landed, whether or not the most recent attempt did. A
+  // rate that is a few seconds old beats an empty panel, so a failed refresh
+  // degrades the breakdown to "stale, here is a refresh button" rather than
+  // blanking it. `quoteIsStale` drives that affordance.
+  const quote = quoteState.quote;
+  const quoteIsStale = quote !== null && quoteState.error !== null;
+  const quoteNeverLanded = quote === null;
+  // Recomputed per render rather than on a timer. It only needs to be honest
+  // when the stale banner is on screen, and a ticking clock next to a failure
+  // is noise.
+  const quoteAge = quoteAgeSeconds(quoteState);
+
   // --- Fee breakdown ------------------------------------------------------
   const breakdownResult = useMemo(():
     { ok: true; value: FeeBreakdown } | { ok: false; reason: string | null } => {
-    if (quoteState.status !== "ready") return { ok: false, reason: null };
+    if (quote === null) return { ok: false, reason: null };
     if (amount <= 0n) return { ok: false, reason: null };
     if (amountProblem) return { ok: false, reason: amountProblem };
     try {
       return {
         ok: true,
-        value: buildFeeBreakdown({ gross: amount, quote: quoteState.quote, recipientIsNew }),
+        value: buildFeeBreakdown({ gross: amount, quote, recipientIsNew }),
       };
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
-  }, [quoteState, amount, amountProblem, recipientIsNew]);
+  }, [quote, amount, amountProblem, recipientIsNew]);
 
   const breakdown = breakdownResult.ok ? breakdownResult.value : null;
 
@@ -106,7 +140,7 @@ export default function BridgeWidget({
   const plan = useMemo(():
     { ok: true; value: BridgePlan } | { ok: false; reason: string } | null => {
     if (!breakdown || preflight.status !== "passed" || !publicKey) return null;
-    if (quoteState.status !== "ready") return null;
+    if (quote === null) return null;
     try {
       return {
         ok: true,
@@ -119,7 +153,7 @@ export default function BridgeWidget({
           owner: publicKey,
           hyperCoreRecipient: preflight.address,
           destinationDex: HYPERCORE_DEX.PERPS,
-          feeQuote: quoteState.quote,
+          feeQuote: quote,
           preflight: preflight.proof,
           recipientIsNew,
         }),
@@ -127,7 +161,7 @@ export default function BridgeWidget({
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
-  }, [breakdown, preflight, publicKey, quoteState, recipientIsNew]);
+  }, [breakdown, preflight, publicKey, quote, recipientIsNew]);
 
   const handleAmountChange = useCallback((raw: string) => {
     if (AMOUNT_PATTERN.test(raw)) setAmountInput(raw);
@@ -146,12 +180,15 @@ export default function BridgeWidget({
     breakdown !== null && preflight.status === "passed" && connected && plan?.ok === true;
 
   // --- Action button ------------------------------------------------------
+  // Every branch that waits on a third party is reachable from here with one
+  // click: a failed quote retries, a stalled check cancels. There is no state
+  // in this machine whose only exit is a page reload.
   const button = (() => {
     if (amount <= 0n) return { text: "Enter an amount", disabled: true, variant: "secondary" };
     if (amountProblem) return { text: amountProblem, disabled: true, variant: "secondary" };
-    if (quoteState.status === "loading")
+    if (quoteNeverLanded && quoteState.loading)
       return { text: "Quoting fees…", disabled: true, variant: "secondary" };
-    if (quoteState.status === "error")
+    if (quoteNeverLanded)
       return {
         text: "Fee quote failed — retry",
         disabled: false,
@@ -161,7 +198,19 @@ export default function BridgeWidget({
     if (destination.trim() === "")
       return { text: "Enter a HyperCore address", disabled: true, variant: "secondary" };
     if (preflight.status === "checking")
-      return { text: "Checking the destination…", disabled: true, variant: "secondary" };
+      return {
+        text: "Checking the destination… cancel",
+        disabled: false,
+        variant: "secondary",
+        onClick: cancelPreflight,
+      };
+    if (preflight.status === "unavailable")
+      return {
+        text: "Destination check failed — retry",
+        disabled: false,
+        variant: "secondary",
+        onClick: () => void runPreflight(destination),
+      };
     if (preflight.status === "malformed" || preflight.status === "refused")
       return { text: "Destination refused", disabled: true, variant: "secondary" };
     if (preflight.status === "idle")
@@ -200,6 +249,22 @@ export default function BridgeWidget({
       </div>
 
       <div className="bridge-body">
+        {/* WHAT THIS SCREEN DOES — first, not last. See the module doc, point 4. */}
+        <div className="bridge-honesty" role="note">
+          <strong className="bridge-honesty-title">
+            This screen plans the transfer. It does not run it.
+          </strong>
+          <span className="bridge-honesty-body">
+            It quotes Circle live, asks Hyperliquid whether your destination exists, and builds the
+            exact burn plan — then hands it to the CLI: <code>pnpm cli run</code>. Execution stays
+            there until the Solana CCTP instruction builder is finished (OQ-2). Nothing here signs
+            anything and no funds move.
+            {readyToSend && (
+              <span className="bridge-honesty-ready"> Everything below checks out.</span>
+            )}
+          </span>
+        </div>
+
         {/* FROM */}
         <div className="bridge-card">
           <div className="bridge-card-content">
@@ -304,16 +369,27 @@ export default function BridgeWidget({
             are harder to correlate than a precise one. Typing an exact figure
             is still allowed, it is just not the path of least resistance. */}
         <div className="bridge-gas-slider">
-          <ElasticSlider
-            defaultValue={wholeAmount}
-            startingValue={minWhole}
-            maxValue={maxWhole}
-            isStepped
-            stepSize={1}
-            leftIcon={<span className="bridge-slider-edge">{minWhole}</span>}
-            rightIcon={<span className="bridge-slider-edge">{maxWhole}</span>}
-            onChange={(whole: number) => setAmountInput(String(whole))}
-          />
+          <Suspense fallback={null}>
+            <ElasticSlider
+              defaultValue={wholeAmount}
+              startingValue={minWhole}
+              maxValue={maxWhole}
+              isStepped
+              stepSize={1}
+              label="Amount in whole USDC"
+              leftIcon={
+                <span className="bridge-slider-edge" aria-hidden="true">
+                  {minWhole}
+                </span>
+              }
+              rightIcon={
+                <span className="bridge-slider-edge" aria-hidden="true">
+                  {maxWhole}
+                </span>
+              }
+              onChange={(whole: number) => setAmountInput(String(whole))}
+            />
+          </Suspense>
         </div>
 
         {/* DESTINATION + PREFLIGHT */}
@@ -335,27 +411,51 @@ export default function BridgeWidget({
             />
 
             {preflight.status === "checking" && (
-              <div className="preflight preflight-checking">
-                <span className="step-spinner small" />
-                Asking Hyperliquid whether this account exists…
+              <div className="preflight preflight-checking" role="status">
+                <span className="step-spinner small" aria-hidden="true" />
+                <span>Asking Hyperliquid whether this account exists…</span>
+                <button type="button" className="preflight-action" onClick={cancelPreflight}>
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {/* Not a verdict on the address — the network, not Hyperliquid, is
+                what failed. Rendered in a different key from a refusal on
+                purpose, with the retry attached. */}
+            {preflight.status === "unavailable" && (
+              <div className="preflight preflight-unknown" role="status">
+                <strong>Could not reach Hyperliquid.</strong>
+                <span className="preflight-reason">{preflight.reason}</span>
+                <span className="preflight-reason">
+                  This says nothing about your address — it has not been checked yet, and nothing
+                  can proceed until it has.
+                </span>
+                <button
+                  type="button"
+                  className="preflight-action"
+                  onClick={() => void runPreflight(destination)}
+                >
+                  Check again
+                </button>
               </div>
             )}
 
             {preflight.status === "malformed" && (
-              <div className="preflight preflight-bad">
+              <div className="preflight preflight-bad" role="alert">
                 <strong>Not an address.</strong> {preflight.reason}
               </div>
             )}
 
             {preflight.status === "refused" && (
-              <div className="preflight preflight-bad">
+              <div className="preflight preflight-bad" role="alert">
                 <strong>Refused — this would eat your funds.</strong>
                 <span className="preflight-reason">{preflight.reason}</span>
               </div>
             )}
 
             {preflight.status === "passed" && (
-              <div className="preflight preflight-good">
+              <div className="preflight preflight-good" role="status">
                 <strong>Exists on Hyperliquid {preflight.proof.checkedAgainst}.</strong>
                 <span className="preflight-reason">
                   Checked at {new Date(preflight.proof.checkedAt).toLocaleTimeString()}
@@ -458,12 +558,41 @@ export default function BridgeWidget({
         )}
 
         {!breakdownResult.ok && breakdownResult.reason && (
-          <div className="bridge-error-msg">{breakdownResult.reason}</div>
+          <div className="bridge-error-msg" role="alert">
+            {breakdownResult.reason}
+          </div>
         )}
 
-        {quoteState.status === "error" && (
-          <div className="bridge-error-msg">
-            Could not reach Circle for a fee quote. {quoteState.message}
+        {/* A stale quote with a refresh beats a blank panel: the Circle rate is
+            per-route and moves slowly, so the numbers above are still the right
+            shape. The age is stated so nobody has to guess. */}
+        {quoteIsStale && (
+          <div className="bridge-stale" role="status">
+            <span>
+              Fee quote is {quoteAge === null ? "stale" : `${quoteAge}s old`} — the last refresh
+              failed. {quoteState.error}
+            </span>
+            <button
+              type="button"
+              className="bridge-stale-action"
+              onClick={() => void refreshQuote()}
+              disabled={quoteState.loading}
+            >
+              {quoteState.loading ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+        )}
+
+        {quoteNeverLanded && !quoteState.loading && (
+          <div className="bridge-error-msg" role="alert">
+            Could not reach Circle for a fee quote. {quoteState.error}
+            <button
+              type="button"
+              className="bridge-stale-action"
+              onClick={() => void refreshQuote()}
+            >
+              Retry
+            </button>
           </div>
         )}
 
@@ -482,21 +611,13 @@ export default function BridgeWidget({
           <button
             className={`bridge-wallet-btn ${showRecipient ? "active" : ""}`}
             onClick={() => setShowRecipient((open) => !open)}
-            title="Destination address"
+            title={showRecipient ? "Hide the destination field" : "Show the destination field"}
+            aria-label={showRecipient ? "Hide the destination field" : "Show the destination field"}
+            aria-expanded={showRecipient}
           >
             <WalletIcon />
           </button>
         </div>
-
-        {readyToSend && (
-          <div className="bridge-deposit-banner">
-            <div className="bridge-deposit-banner-left">
-              Everything checks out. Execution runs from the CLI for now — <code>pnpm cli run</code>{" "}
-              — because the Solana CCTP instruction builder is still open (OQ-2). The plan above is
-              the one it will submit.
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

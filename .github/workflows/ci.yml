@@ -76,8 +76,31 @@ jobs:
       - name: Typecheck
         run: pnpm --filter @lethe/web typecheck
 
+      # The guard that keeps a dead deploy off the internet. Vite inlines
+      # `import.meta.env` at build time, so a production bundle with no
+      # orchestrator URL can only fail once it is already published — to
+      # whoever opened the link. `vite.config.ts` therefore refuses to build
+      # one, and this step proves the refusal still happens. Without it, the
+      # guard could be deleted and nothing would notice until a demo.
+      - name: Build must refuse with no orchestrator URL
+        run: |
+          if pnpm --filter @lethe/web build > /tmp/unconfigured.log 2>&1; then
+            echo "::error::vite build succeeded with no VITE_LETHE_ORCHESTRATOR_URL. The deploy guard in apps/web/vite.config.ts is not working."
+            exit 1
+          fi
+          grep -q "VITE_LETHE_ORCHESTRATOR_URL is not set" /tmp/unconfigured.log || {
+            echo "::error::The build failed, but not for the expected reason:"
+            cat /tmp/unconfigured.log
+            exit 1
+          }
+          echo "Refused as designed."
+
       # Also the Vercel build command, so a broken deploy fails here first.
+      # The URL is a placeholder: this job proves the bundle compiles, not that
+      # anything answers. The real value lives in the Vercel environment.
       - name: Build
+        env:
+          VITE_LETHE_ORCHESTRATOR_URL: https://orchestrator.invalid
         run: pnpm --filter @lethe/web build
 
   hygiene:

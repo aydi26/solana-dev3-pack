@@ -186,7 +186,7 @@ export const DIFF_CONCLUSION = {
 /** The caveats that must travel with the diff. Never ship the diff without them. */
 export const DIFF_CAVEATS: readonly string[] = [
   "Your deposit into the pool is public, and identifiable as a Lethe deposit.",
-  "Your Hyperliquid destination is carried in the CCTP hook, so it is public on Solana.",
+  "Hyperliquid sees your account, its balance, and both sides of the step 7 transfer out of the relay. The CCTP hook names the relay rather than you, so that edge stays off Solana — not off Hyperliquid's books.",
   "Deposit and withdrawal amounts are public. Only the hop between them is hidden.",
   "A deposit and a withdrawal of the same size, seconds apart, correlate. A live demo is the worst case for that.",
   "The orchestrator is told your destination and holds the fresh wallet's key. You are trusting us not to log it.",
