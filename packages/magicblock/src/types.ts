@@ -39,13 +39,19 @@ export interface BuiltTransaction {
   validator?: string;
 }
 
-/** `POST /v1/spl/deposit` — LEG 1, SHIELD. */
+/**
+ * `POST /v1/spl/deposit` — LEG 1, SHIELD.
+ *
+ * NOTE WHAT IS ABSENT: `private` and `cluster`, for the reason spelled out on
+ * `TransferRequest` below. A caller passing `private: false` here deposited
+ * into a readable balance, leaving the HOP nothing to hide; a public `cluster`
+ * downgraded the whole flow silently. `MagicBlockClient` pins both.
+ */
 export interface DepositRequest {
   /** Wallet performing the deposit. */
   owner: string;
   /** Base-unit amount. Minimum 1. */
   amount: number;
-  cluster?: MagicBlockCluster | string;
   /**
    * Token mint.
    *
@@ -61,8 +67,6 @@ export interface DepositRequest {
   initAtasIfMissing?: boolean;
   /** `true` uses the shuttle flow, `false` the legacy direct path. Defaults true. */
   idempotent?: boolean;
-  /** Keep the deposited balance private. Defaults to true. */
-  private?: boolean;
   /**
    * Pay fees via MagicBlock's sponsor instead of the owner's SOL.
    *
@@ -73,18 +77,21 @@ export interface DepositRequest {
   gasless?: boolean;
 }
 
-/** `POST /v1/spl/transfer` — LEG 2, HOP. */
+/**
+ * `POST /v1/spl/transfer` — LEG 2, HOP.
+ *
+ * NOTE WHAT IS ABSENT: `visibility` and `cluster`. Both used to be optional
+ * fields here, which meant a caller could pass `visibility: "public"` or a
+ * public `cluster` and get a fully visible transfer out of a method called
+ * `buildPrivateTransfer`. `MagicBlockClient` now pins both itself and the
+ * compiler refuses the override. They are the privacy switch
+ * (docs/02-privacy-model.md §4), not a knob.
+ */
 export interface TransferRequest {
   from: string;
   to: string;
   mint: string;
   amount: number;
-  /**
-   * `"private"` routes the transfer through the TEE-backed rollup so the
-   * amount and recipient are not published. Anything else is a public transfer.
-   */
-  visibility?: "private" | "public";
-  cluster?: MagicBlockCluster | string;
   /** Which balance to debit. For the HOP both sides are `ephemeral`. */
   fromBalance?: BalanceLocation;
   /** Which balance to credit. */
@@ -95,12 +102,17 @@ export interface TransferRequest {
   gasless?: boolean;
 }
 
-/** `POST /v1/spl/withdraw` — LEG 3, UNSHIELD. */
+/**
+ * `POST /v1/spl/withdraw` — LEG 3, UNSHIELD.
+ *
+ * NOTE WHAT IS ABSENT: `cluster`. An UNSHIELD aimed at the public `devnet`
+ * instead of `devnet-private` reads an empty balance rather than erroring, so
+ * `MagicBlockClient` pins it.
+ */
 export interface WithdrawRequest {
   owner: string;
   mint: string;
   amount: number;
-  cluster?: MagicBlockCluster | string;
   validator?: string;
   initIfMissing?: boolean;
   initAtasIfMissing?: boolean;
@@ -131,4 +143,14 @@ export interface ChallengeResponse {
 export interface LoginResponse {
   token: string;
   expiresAt?: string;
+}
+
+/**
+ * `GET /health` — the service-wide liveness probe.
+ *
+ * Deliberately NOT `/v1/spl/health`, which is a 404. See
+ * `MAGICBLOCK_HEALTH_PATH` in `client.ts` for the probe output.
+ */
+export interface HealthResponse {
+  status: string;
 }

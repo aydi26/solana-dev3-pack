@@ -25,7 +25,7 @@ import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { CCTP_DOMAIN, CCTP_FINALITY, CCTP_FORWARDER_HYPEREVM, USDC_MINT } from "@lethe/config";
-import { solanaPubkeyToEvmAddress } from "./address.js";
+import { evmAddressToSolanaPubkey, solanaPubkeyToEvmAddress } from "./address.js";
 import {
   BridgeError,
   DEPOSIT_FOR_BURN_WITH_HOOK_ACCOUNT_ORDER,
@@ -394,6 +394,42 @@ describe("fund-safety invariants", () => {
     expect(() =>
       encodeDepositForBurnWithHookData(plan({ mintRecipient: zero, destinationCaller: zero })),
     ).toThrow(/must be set/);
+  });
+
+  it("refuses a plan whose mintRecipient is not the forwarder for its network", () => {
+    // Agreeing with each other is not enough — they must be the RIGHT address.
+    // Two copies of the user's own HyperCore address pass the equality check and
+    // strand the funds permanently, which is exactly Circle's documented
+    // warning. This is the last check before a burn.
+    const userAsKey = evmAddressToSolanaPubkey(HYPERCORE_RECIPIENT);
+    expect(() =>
+      encodeDepositForBurnWithHookData(
+        plan({ mintRecipient: userAsKey, destinationCaller: userAsKey }),
+      ),
+    ).toThrow(/must be the CctpForwarder for devnet/);
+  });
+
+  it("refuses the mainnet forwarder on a devnet plan, and vice versa", () => {
+    // A cross-network forwarder is self-consistent, non-zero, and wrong.
+    const mainnetKey = evmAddressToSolanaPubkey(CCTP_FORWARDER_HYPEREVM.mainnet);
+    expect(() =>
+      encodeDepositForBurnWithHookData(
+        plan({ mintRecipient: mainnetKey, destinationCaller: mainnetKey }),
+      ),
+    ).toThrow(/must be the CctpForwarder for devnet/);
+
+    const devnetKey = evmAddressToSolanaPubkey(CCTP_FORWARDER_HYPEREVM.devnet);
+    expect(() =>
+      encodeDepositForBurnWithHookData(
+        plan({ network: "mainnet", mintRecipient: devnetKey, destinationCaller: devnetKey }),
+      ),
+    ).toThrow(/must be the CctpForwarder for mainnet/);
+  });
+
+  it("refuses a plan whose network has no configured forwarder", () => {
+    expect(() =>
+      encodeDepositForBurnWithHookData(plan({ network: "sepolia" as unknown as "devnet" })),
+    ).toThrow(/No CctpForwarder address is configured/);
   });
 
   it("refuses an amount that does not exceed maxFee", () => {
