@@ -1,0 +1,548 @@
+/**
+ * The deposit form.
+ *
+ * Ported structure and class names from the reference design, with the EVM
+ * contract calls replaced by the Lethe packages:
+ *
+ *   `tryPreflightRecipient`  @lethe/hyperliquid   — the gate before any burn
+ *   `quoteFees`              @lethe/cctp          — live Circle fee quote
+ *   `buildBridgePlan`        @lethe/cctp          — the validated burn plan
+ *   `usdcToBaseUnits`        @lethe/config        — parsing, never a float
+ *
+ * Three things about this component are load-bearing and should survive any
+ * redesign:
+ *
+ *   1. The destination field is checked against Hyperliquid on blur, and a
+ *      refusal is rendered as a refusal. CCTP deposits to a HyperCore account
+ *      that does not exist fail silently — the money is burned and credited
+ *      nowhere. The UI must visibly stop that, not warn about it.
+ *   2. The headline number is the *credited* amount. Never the gross. A user
+ *      who is shown 10 and receives 8.78 stops trusting the product.
+ *   3. Amounts are `bigint` base units from the input parser to the renderer.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { buildBridgePlan, type BridgePlan } from "@lethe/cctp";
+import {
+  HYPERCORE_DEX,
+  MIN_FLOW_AMOUNT,
+  baseUnitsToUsdc,
+  usdcToBaseUnits,
+} from "@lethe/config";
+import { useFeeQuote } from "../hooks/useFeeQuote.js";
+import { usePreflight } from "../hooks/usePreflight.js";
+import { buildFeeBreakdown, type FeeBreakdown } from "../lib/fees.js";
+import { validateAmount } from "../lib/fees.js";
+import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
+import {
+  ArrowDownIcon,
+  HyperliquidLogo,
+  SolanaLogo,
+  UsdcLogo,
+  WalletIcon,
+} from "./Logos.js";
+import ElasticSlider from "./ElasticSlider.jsx";
+import "./BridgeWidget.css";
+
+/** Only digits and at most six decimals. USDC has six. */
+const AMOUNT_PATTERN = /^[0-9]*\.?[0-9]{0,6}$/;
+
+function parseAmount(raw: string): bigint {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed === ".") return 0n;
+  try {
+    return usdcToBaseUnits(trimmed);
+  } catch {
+    return 0n;
+  }
+}
+
+function shortenHex(value: string): string {
+  return value.length <= 14 ? value : `${value.slice(0, 8)}…${value.slice(-6)}`;
+}
+
+export default function BridgeWidget({
+  onBreakdownChange,
+}: {
+  /** Lifted so the observer-versus-reality panel can render the same numbers. */
+  onBreakdownChange?: (breakdown: FeeBreakdown | null) => void;
+}) {
+  const { connected, publicKey } = useWallet();
+  const { state: quoteState, refresh: refreshQuote } = useFeeQuote();
+  const { state: preflight, check: runPreflight, reset: resetPreflight } = usePreflight();
+
+  const [amountInput, setAmountInput] = useState("");
+  const [destination, setDestination] = useState("");
+  const [showRecipient, setShowRecipient] = useState(true);
+  const [showPlan, setShowPlan] = useState(false);
+
+  const amount = parseAmount(amountInput);
+  const amountProblem = validateAmount(amount, NETWORK, MAX_AMOUNT);
+
+  // Whole-USDC bounds for the slider. Integer division on bigints, so no float
+  // ever touches an amount.
+  const minWhole = Number(MIN_FLOW_AMOUNT / 1_000_000n);
+  const maxWhole = Number(MAX_AMOUNT / 1_000_000n);
+  const wholeAmount = amount > 0n ? Number(amount / 1_000_000n) : minWhole;
+
+  const recipientIsNew = preflight.status === "passed" ? preflight.proof.recipientIsNew : false;
+
+  // --- Fee breakdown ------------------------------------------------------
+  const breakdownResult = useMemo((): { ok: true; value: FeeBreakdown } | { ok: false; reason: string | null } => {
+    if (quoteState.status !== "ready") return { ok: false, reason: null };
+    if (amount <= 0n) return { ok: false, reason: null };
+    if (amountProblem) return { ok: false, reason: amountProblem };
+    try {
+      return {
+        ok: true,
+        value: buildFeeBreakdown({ gross: amount, quote: quoteState.quote, recipientIsNew }),
+      };
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }, [quoteState, amount, amountProblem, recipientIsNew]);
+
+  const breakdown = breakdownResult.ok ? breakdownResult.value : null;
+
+  useEffect(() => {
+    onBreakdownChange?.(breakdown);
+  }, [breakdown, onBreakdownChange]);
+
+  // --- The burn plan ------------------------------------------------------
+  // Built with the same function the CLI uses, so the UI inherits every
+  // invariant: preflight proof required, EVM address required, amount sanity,
+  // and "something must actually arrive".
+  const plan = useMemo((): { ok: true; value: BridgePlan } | { ok: false; reason: string } | null => {
+    if (!breakdown || preflight.status !== "passed" || !publicKey) return null;
+    if (quoteState.status !== "ready") return null;
+    try {
+      return {
+        ok: true,
+        value: buildBridgePlan({
+          network: NETWORK,
+          amount: breakdown.bridgeAmount,
+          // The real burn is signed by the fresh wallet the orchestrator issues
+          // at INTENT. The connected key stands in here only so the plan's
+          // safety-critical fields can be shown before anyone commits.
+          owner: publicKey,
+          hyperCoreRecipient: preflight.address,
+          destinationDex: HYPERCORE_DEX.PERPS,
+          feeQuote: quoteState.quote,
+          preflight: preflight.proof,
+          recipientIsNew,
+        }),
+      };
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }, [breakdown, preflight, publicKey, quoteState, recipientIsNew]);
+
+  const handleAmountChange = useCallback((raw: string) => {
+    if (AMOUNT_PATTERN.test(raw)) setAmountInput(raw);
+  }, []);
+
+  const handleDestinationChange = useCallback(
+    (raw: string) => {
+      setDestination(raw);
+      resetPreflight();
+      setShowPlan(false);
+    },
+    [resetPreflight],
+  );
+
+  const readyToSend =
+    breakdown !== null && preflight.status === "passed" && connected && plan?.ok === true;
+
+  // --- Action button ------------------------------------------------------
+  const button = (() => {
+    if (amount <= 0n) return { text: "Enter an amount", disabled: true, variant: "secondary" };
+    if (amountProblem) return { text: amountProblem, disabled: true, variant: "secondary" };
+    if (quoteState.status === "loading")
+      return { text: "Quoting fees…", disabled: true, variant: "secondary" };
+    if (quoteState.status === "error")
+      return { text: "Fee quote failed — retry", disabled: false, variant: "secondary", onClick: () => void refreshQuote() };
+    if (destination.trim() === "")
+      return { text: "Enter a HyperCore address", disabled: true, variant: "secondary" };
+    if (preflight.status === "checking")
+      return { text: "Checking the destination…", disabled: true, variant: "secondary" };
+    if (preflight.status === "malformed" || preflight.status === "refused")
+      return { text: "Destination refused", disabled: true, variant: "secondary" };
+    if (preflight.status === "idle")
+      return {
+        text: "Check the destination",
+        disabled: false,
+        variant: "secondary",
+        onClick: () => void runPreflight(destination),
+      };
+    if (!breakdown)
+      return {
+        text: breakdownResult.ok ? "Enter an amount" : (breakdownResult.reason ?? "Enter an amount"),
+        disabled: true,
+        variant: "secondary",
+      };
+    if (plan && !plan.ok) return { text: "Plan refused", disabled: true, variant: "secondary" };
+    if (!connected) return { text: "Connect a wallet to continue", disabled: true, variant: "secondary" };
+    return {
+      text: showPlan ? "Hide the burn plan" : "Review the burn plan",
+      disabled: false,
+      variant: "primary",
+      onClick: () => setShowPlan((open) => !open),
+    };
+  })();
+
+  return (
+    <div className="bridge-widget">
+      <div className="bridge-header">
+        <div className="bridge-header-left">
+          <span className="bridge-title">Deposit</span>
+        </div>
+        <span className="bridge-route-path-tag">{NETWORK.toUpperCase()}</span>
+      </div>
+
+      <div className="bridge-body">
+        {/* FROM */}
+        <div className="bridge-card">
+          <div className="bridge-card-content">
+            <div className="bridge-card-label">From</div>
+            <div className="bridge-card-header">
+              <div className="bridge-badge">
+                <div className="bridge-badge-token">
+                  <UsdcLogo size={40} />
+                </div>
+                <div className="bridge-badge-chain">
+                  <SolanaLogo size={18} />
+                </div>
+              </div>
+              <div className="bridge-card-text">
+                <span className="bridge-card-title">USDC</span>
+                <span className="bridge-card-subtitle">
+                  Solana {NETWORK === "devnet" ? "devnet" : "mainnet"}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="bridge-swap-wrapper">
+          <div className="bridge-swap-pill">
+            <ArrowDownIcon />
+          </div>
+        </div>
+
+        {/* TO */}
+        <div className="bridge-card bridge-card-dest">
+          <div className="bridge-card-content">
+            <div className="bridge-card-label">To</div>
+            <div className="bridge-card-header">
+              <div className="bridge-badge">
+                <div className="bridge-badge-token">
+                  <UsdcLogo size={40} />
+                </div>
+                <div className="bridge-badge-chain">
+                  <HyperliquidLogo size={18} />
+                </div>
+              </div>
+              <div className="bridge-card-text">
+                <span className="bridge-card-title">USDC</span>
+                <span className="bridge-card-subtitle">Hyperliquid · HyperCore perps</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* AMOUNT */}
+        <div className="bridge-send-card">
+          <div className="bridge-send-header">
+            <span className="bridge-send-label">Send</span>
+            <span style={{ fontSize: 12, color: "#636366" }}>
+              {baseUnitsToUsdc(MIN_FLOW_AMOUNT)}–{baseUnitsToUsdc(MAX_AMOUNT)} USDC
+            </span>
+          </div>
+          <div className="bridge-send-body">
+            <div className="bridge-badge small">
+              <div className="bridge-badge-token">
+                <UsdcLogo size={32} />
+              </div>
+              <div className="bridge-badge-chain">
+                <SolanaLogo size={14} />
+              </div>
+            </div>
+            <div className="bridge-send-input-area">
+              <input
+                type="text"
+                inputMode="decimal"
+                className="bridge-send-input"
+                value={amountInput}
+                onChange={(event) => handleAmountChange(event.target.value)}
+                placeholder="0"
+                aria-label="Amount in USDC"
+              />
+              <div className="bridge-send-helper">
+                <span className="bridge-send-usd">
+                  {amount > 0n ? `${baseUnitsToUsdc(amount)} USDC in` : "0.00 USDC in"}
+                </span>
+                <span className="bridge-send-balance">
+                  <button
+                    className="bridge-send-max"
+                    onClick={() => setAmountInput(baseUnitsToUsdc(MIN_FLOW_AMOUNT))}
+                  >
+                    MIN
+                  </button>
+                  <button
+                    className="bridge-send-max"
+                    onClick={() => setAmountInput(baseUnitsToUsdc(MAX_AMOUNT))}
+                  >
+                    MAX
+                  </button>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Whole-USDC slider. Coarse by design: amounts that many people share
+            are harder to correlate than a precise one. Typing an exact figure
+            is still allowed, it is just not the path of least resistance. */}
+        <div className="bridge-gas-slider">
+          <ElasticSlider
+            defaultValue={wholeAmount}
+            startingValue={minWhole}
+            maxValue={maxWhole}
+            isStepped
+            stepSize={1}
+            leftIcon={<span className="bridge-slider-edge">{minWhole}</span>}
+            rightIcon={<span className="bridge-slider-edge">{maxWhole}</span>}
+            onChange={(whole: number) => setAmountInput(String(whole))}
+          />
+        </div>
+
+        {/* DESTINATION + PREFLIGHT */}
+        <div className={`bridge-recipient-area ${showRecipient ? "open" : ""}`}>
+          <div className="bridge-recipient-card">
+            <div className="bridge-recipient-header">
+              <WalletIcon />
+              <span className="bridge-recipient-title">Your Hyperliquid account</span>
+            </div>
+            <input
+              type="text"
+              className="bridge-recipient-input"
+              value={destination}
+              onChange={(event) => handleDestinationChange(event.target.value)}
+              onBlur={() => void runPreflight(destination)}
+              placeholder="0x… the HyperCore address you trade from"
+              spellCheck={false}
+              aria-label="HyperCore destination address"
+            />
+
+            {preflight.status === "checking" && (
+              <div className="preflight preflight-checking">
+                <span className="step-spinner small" />
+                Asking Hyperliquid whether this account exists…
+              </div>
+            )}
+
+            {preflight.status === "malformed" && (
+              <div className="preflight preflight-bad">
+                <strong>Not an address.</strong> {preflight.reason}
+              </div>
+            )}
+
+            {preflight.status === "refused" && (
+              <div className="preflight preflight-bad">
+                <strong>Refused — this would eat your funds.</strong>
+                <span className="preflight-reason">{preflight.reason}</span>
+              </div>
+            )}
+
+            {preflight.status === "passed" && (
+              <div className="preflight preflight-good">
+                <strong>Exists on Hyperliquid {preflight.proof.checkedAgainst}.</strong>
+                <span className="preflight-reason">
+                  Checked at {new Date(preflight.proof.checkedAt).toLocaleTimeString()}
+                  {preflight.proof.recipientIsNew
+                    ? " · this account has never transacted, so Hyperliquid will take its one-time 1 USDC activation fee"
+                    : " · no activation fee"}
+                </span>
+              </div>
+            )}
+
+            {preflight.status === "idle" && destination.trim() !== "" && (
+              <div className="preflight preflight-idle">
+                Not checked yet. Leave the field to run the check.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* HEADLINE + FEES */}
+        {breakdown && (
+          <div className="bridge-route-card">
+            <div className="bridge-route-receive">
+              <div className="bridge-route-receive-left">
+                <div className="bridge-badge small">
+                  <div className="bridge-badge-token">
+                    <UsdcLogo size={32} />
+                  </div>
+                  <div className="bridge-badge-chain">
+                    <HyperliquidLogo size={14} />
+                  </div>
+                </div>
+                <div className="bridge-route-receive-info">
+                  <span className="bridge-route-receive-amount">
+                    {baseUnitsToUsdc(breakdown.credited)} USDC
+                  </span>
+                  <span className="bridge-route-receive-chain">
+                    credited to your trading account
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bridge-route-divider" />
+
+            <div className="bridge-info">
+              <div className="bridge-info-row">
+                <span className="bridge-info-label">You send</span>
+                <span className="bridge-info-value">{baseUnitsToUsdc(breakdown.gross)}</span>
+              </div>
+              <div className="bridge-info-row">
+                <span className="bridge-info-label">
+                  Rollup relay · 3 legs, gasless so the fresh wallet never holds SOL
+                </span>
+                <span className="bridge-info-value">−{baseUnitsToUsdc(breakdown.relayFees)}</span>
+              </div>
+              <div className="bridge-info-row">
+                <span className="bridge-info-label">
+                  Circle CCTP · {breakdown.protocolFeeBps} bp protocol + forwarding
+                </span>
+                <span className="bridge-info-value">−{baseUnitsToUsdc(breakdown.maxFee)}</span>
+              </div>
+              <div className="bridge-info-row">
+                <span className="bridge-info-label">
+                  Hyperliquid activation {breakdown.activationFee === 0n ? "· not owed" : ""}
+                </span>
+                <span className="bridge-info-value">
+                  −{baseUnitsToUsdc(breakdown.activationFee)}
+                </span>
+              </div>
+              <div className="bridge-info-row">
+                <span className="bridge-info-label">
+                  <strong>Credited</strong>
+                </span>
+                <span className="bridge-info-value">
+                  <strong>{baseUnitsToUsdc(breakdown.credited)}</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="bridge-route-path">
+              <div className="bridge-route-path-meta">
+                <span className="bridge-route-meta-item">
+                  in {baseUnitsToUsdc(breakdown.gross)}
+                </span>
+                <span className="bridge-route-meta-sep" />
+                <span className="bridge-route-meta-item">
+                  fees {baseUnitsToUsdc(breakdown.relayFees + breakdown.maxFee)}
+                </span>
+                <span className="bridge-route-meta-sep" />
+                <span className="bridge-route-meta-item">
+                  activation {baseUnitsToUsdc(breakdown.activationFee)}
+                </span>
+                <span className="bridge-route-meta-sep" />
+                <span className="bridge-route-meta-item">
+                  credited {baseUnitsToUsdc(breakdown.credited)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!breakdownResult.ok && breakdownResult.reason && (
+          <div className="bridge-error-msg">{breakdownResult.reason}</div>
+        )}
+
+        {quoteState.status === "error" && (
+          <div className="bridge-error-msg">
+            Could not reach Circle for a fee quote. {quoteState.message}
+          </div>
+        )}
+
+        {/* BURN PLAN */}
+        {showPlan && plan?.ok && <BurnPlanPanel plan={plan.value} />}
+        {plan && !plan.ok && <div className="bridge-error-msg">{plan.reason}</div>}
+
+        <div className="bridge-actions">
+          <button
+            className={`bridge-btn ${button.variant}`}
+            disabled={button.disabled}
+            onClick={button.onClick}
+          >
+            {button.text}
+          </button>
+          <button
+            className={`bridge-wallet-btn ${showRecipient ? "active" : ""}`}
+            onClick={() => setShowRecipient((open) => !open)}
+            title="Destination address"
+          >
+            <WalletIcon />
+          </button>
+        </div>
+
+        {readyToSend && (
+          <div className="bridge-deposit-banner">
+            <div className="bridge-deposit-banner-left">
+              Everything checks out. Execution runs from the CLI for now —{" "}
+              <code>pnpm cli run</code> — because the Solana CCTP instruction builder is still
+              open (OQ-2). The plan above is the one it will submit.
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The safety-critical fields of the burn, shown before anyone commits.
+ *
+ * `mintRecipient` and `destinationCaller` are both the forwarder on HyperEVM,
+ * never the user's address — Circle's documentation warns verbatim that
+ * incorrect values result in permanently stuck funds. Rendering them side by
+ * side makes that invariant checkable by eye.
+ */
+function BurnPlanPanel({ plan }: { plan: BridgePlan }) {
+  const rows: [string, string][] = [
+    ["Destination domain", `${plan.destinationDomain} · HyperEVM`],
+    ["Forwarder", shortenHex(plan.summary.forwarder)],
+    ["mintRecipient", shortenHex(plan.mintRecipient.toBase58())],
+    ["destinationCaller", shortenHex(plan.destinationCaller.toBase58())],
+    ["maxFee", `${baseUnitsToUsdc(plan.maxFee)} USDC`],
+    ["Finality", `${plan.minFinalityThreshold} · fast transfer`],
+    ["HyperCore balance", plan.summary.destination],
+    ["Hook data", shortenHex(plan.hookData)],
+  ];
+
+  return (
+    <div className="bridge-result-details">
+      <div className="bridge-result-row">
+        <span className="label">
+          <strong>Burn plan</strong>
+        </span>
+        <span className="value">validated</span>
+      </div>
+      {rows.map(([label, value]) => (
+        <div className="bridge-result-row" key={label}>
+          <span className="label">{label}</span>
+          <span className="value" style={{ fontFamily: "monospace", fontSize: 12 }}>
+            {value}
+          </span>
+        </div>
+      ))}
+      <div className="bridge-result-row">
+        <span className="label">Signed by</span>
+        <span className="value">the fresh wallet issued at INTENT</span>
+      </div>
+    </div>
+  );
+}

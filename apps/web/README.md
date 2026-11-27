@@ -1,112 +1,267 @@
 # @lethe/web — demo UI
 
-**Not built yet.** Day 2 work. This README is the spec so it can be built fast and
-without re-litigating decisions.
+The judge-facing interface. Two columns: what a chain observer sees, and what
+actually happened. That contrast is the pitch; everything else is chrome.
 
-Deliberately not scaffolded during preparation: a half-broken Next.js app in the repo
-costs more than an empty directory with a plan.
+```bash
+pnpm install
+cp apps/web/.env.example apps/web/.env.local   # then edit
+pnpm --filter @lethe/web dev                   # http://localhost:5173
+pnpm --filter @lethe/web build
+```
 
 ## Why it matters
 
-The judging surface for a privacy product is **legibility**. A terminal log proves the
-flow works; it does not make anyone _feel_ the privacy. The UI's job is to show, side
-by side, what an observer sees versus what actually happened.
+The judging surface for a privacy product is **legibility**. A terminal log
+proves the flow works; it does not make anyone _feel_ the privacy. The UI's job
+is to show, side by side, what an observer sees versus what actually happened.
 
-That contrast is the pitch. Build it before polishing anything else.
+## Stack — and why it is not Next.js
 
-## Decided stack
+| Choice    | Value                                                     | Why                                                                |
+| --------- | --------------------------------------------------------- | ------------------------------------------------------------------ |
+| Framework | **Vite 5 + React 18**                                     | See below                                                          |
+| Routing   | `react-router-dom`                                        | Three routes, no server rendering needed                           |
+| Wallet    | `@solana/wallet-adapter-react` + Phantom/Solflare adapters | Phantom and Solflare out of the box                                |
+| Styling   | Plain CSS, ported design system                            | The visual identity came as hand-written CSS; Tailwind would fight it |
+| State     | React state only                                          | No store needed                                                    |
+| Animation | `motion`, `gsap`, `ogl`                                    | Came with the ported components                                    |
 
-| Choice    | Value                                                    | Why                                     |
-| --------- | -------------------------------------------------------- | --------------------------------------- |
-| Framework | Next.js 15, App Router                                   | Fastest path to a deployable demo       |
-| Wallet    | `@solana/wallet-adapter-react`                           | Phantom/Solflare out of the box         |
-| Styling   | Tailwind                                                 | No design system to build in three days |
-| State     | React state + the `onProgress` stream from `@lethe/core` | No store needed                         |
-| Hosting   | Vercel                                                   | One command                             |
+**The earlier spec in this file called for Next.js 15 and Tailwind. It is not
+what shipped, deliberately.**
 
-```bash
-pnpm create next-app@latest apps/web --ts --tailwind --app --no-src-dir --import-alias "@/*"
+The visual identity was ported wholesale from an existing Vite + React design —
+the Satoshi typeface, the Plasma WebGL background, the staggered menu, the
+profile cards, the docs layout, and roughly 2,500 lines of hand-written CSS.
+Porting Vite to Vite is a copy; porting Vite to Next.js App Router means
+rewriting every component for the server/client boundary, re-homing fonts
+through `next/font`, and rebuilding the CSS pipeline. On a three-day build that
+trade is not close. Next.js buys server rendering and image optimisation, and
+this app needs neither: it is a single-page tool with no SEO surface and no
+server of its own.
+
+There is also a privacy argument. A Next.js deploy puts a server between the
+user and the app, which is one more place a transfer amount could be logged.
+A Vite build is static files. Nothing to log.
+
+Tailwind went for the same reason: the design arrived as CSS and rewriting it as
+utility classes would have been pure risk for no gain.
+
+Hosting is still any static host. `pnpm --filter @lethe/web build` produces
+`dist/`.
+
+## The screen
+
+```
+┌────────────────────────────────┬──────────────────────────────────────────┐
+│  Deposit               DEVNET  │  The link, and where it goes             │
+├────────────────────────────────┤  ───────────────────────────────         │
+│  From   USDC · Solana devnet   │  WHAT AN OBSERVER SEES │ WHAT HAPPENS    │
+│                ↓               │  ──────────────────────┼──────────────   │
+│  To     USDC · HyperCore perps │  deposit to pool   10  │ 1. DEPOSIT  10  │
+│                                │  (nothing on chain)    │ 2. INTENT       │
+│  Send   [ 10.000000 ]  MIN MAX │  (nothing on chain)    │ 3. REDISTRIBUTE │
+│         ●────────────○         │  pool → unknown  9.4   │ 4. UNSHIELD     │
+│                                │  that wallet burned    │ 5. BRIDGE       │
+│  To     [ 0x… HyperCore ]      │  relay credited        │ 6. POLL         │
+│         ✓ exists on mainnet    │  relay sent onward     │ 7. FORWARD      │
+│         ! pays 1 USDC to open  │                        │                 │
+│                                │  "Two unrelated        │ "Both wallets   │
+│  ╔══════════════════════════╗  │   wallets."            │  are yours."    │
+│  ║  8.161390 USDC credited  ║  │                                          │
+│  ╚══════════════════════════╝  │  ▸ What this does not hide               │
+│  in 10 · fees 0.838610 ·       │                                          │
+│  activation 1 · credited 8.16  │                                          │
+│         [ Review plan ]        │                                          │
+└────────────────────────────────┴──────────────────────────────────────────┘
 ```
 
-Then add `@lethe/core` and `@lethe/config` as workspace dependencies.
+## What is built
 
-## The one screen
+| Build step                   | State  | Notes                                                                   |
+| ---------------------------- | ------ | ----------------------------------------------------------------------- |
+| 1. Preflight input           | done   | Checks on blur, renders the verdict inline, refuses visibly             |
+| 2. Fee breakdown             | done   | Live `quoteFees`, five lines, net amount as the headline                |
+| 3. Observer-vs-reality view  | done   | Always on screen, plays as a labelled dry run                           |
+| 4. Wallet connect + faucet   | done   | Phantom/Solflare, faucet posts to the orchestrator                      |
+| 5. Team, resources, nav      | done   | Ported design, Lethe content                                            |
+| Execution of the burn        | **no** | Blocked on the Solana `depositForBurnWithHook` builder (OQ-2). CLI only. |
+
+The burn plan is built with `buildBridgePlan` — the same function the CLI uses —
+so the UI inherits every invariant: preflight proof required, EVM address
+required, amount sanity, and "something must actually arrive". What the UI
+cannot do is turn that plan into a signed transaction, because
+`buildDepositForBurnWithHookInstruction` is still a `NotImplementedError`. The
+button therefore reviews the plan and tells the user to run `pnpm cli run`,
+rather than pretending.
+
+The seven-step timeline plays as a **dry run**, labelled as such on screen. It
+never claims a transfer happened. When `@lethe/core` exposes its `onProgress`
+stream through the orchestrator, `ObserverView` takes real statuses instead of
+a timer and the component does not otherwise change.
+
+## Layout
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  Lethe                              [Connect Wallet]   │
-├─────────────────────────────────────────────────────────────┤
-│  Amount    [  10.00  ] USDC                                 │
-│  To        [ 0x…  HyperCore address        ]                │
-│            ✓ exists on Hyperliquid mainnet                  │
-│            ! fresh account — pays 1 USDC activation fee      │
-├─────────────────────────────────────────────────────────────┤
-│  WHAT AN OBSERVER SEES    │  WHAT ACTUALLY HAPPENS          │
-│  ─────────────────────    │  ──────────────────────         │
-│  ✓ A → shared pool  10    │  ✓ A → shared pool        10    │
-│    (nothing)              │  ✓ A → B inside enclave   10    │
-│  ✓ shared pool → B  10    │  ✓ B → Solana             10    │
-│  ✓ B → Hyperliquid  9.78  │  ✓ B → HyperCore         8.78   │
-│                           │                                 │
-│  No link between A and B  │  A and B are the same user      │
-├─────────────────────────────────────────────────────────────┤
-│  in 10.00 · fees 0.217109 · activation 1.00 · credited 8.78  │
-│                          [ Send ]                            │
-└─────────────────────────────────────────────────────────────┘
+src/
+  App.tsx                     shell: background, header, routes, footer
+  main.tsx                    entry; installs the Buffer shim web3.js needs
+  lib/
+    network.ts                network, active cluster, RPC, orchestrator URL, caps
+    fees.ts                   the fee stack, assembled from the packages
+    orchestrator.ts           typed faucet client
+    pipeline.ts               the seven steps + the observer-vs-reality rows
+  hooks/
+    usePreflight.ts           PREFLIGHT as a hook
+    useFeeQuote.ts            live Circle quote
+  wallet/
+    WalletProviders.tsx       connection + wallet adapter
+  components/
+    BridgeWidget.tsx          the deposit form          (rewritten for Solana)
+    ObserverView.tsx          the two-column diff       (new)
+    ConnectButton.tsx         header wallet control     (ported look, useWallet)
+    FaucetButton.tsx          devnet faucet             (ported look, our endpoint)
+    ClusterBadge.tsx          which cluster is active   (new)
+    DepositPage.tsx           the one screen            (new)
+    Logos.tsx                 USDC, Solana, Hyperliquid marks
+    Plasma.jsx                WebGL background         ╮
+    DarkVeil.jsx              alternative background   │
+    StaggeredMenu.jsx         nav drawer               ├ ported verbatim,
+    ElasticSlider.jsx         amount slider            │ plain JSX on purpose
+    ProfileCard.jsx           team card                │
+    TeamPage.jsx              MEET THE TEAM            │
+    ResourcesPage.jsx         docs layout              ╯
+  assets/   css/   fonts/     Satoshi, the marks, the avatar
 ```
 
-The two-column diff **is** the product. Everything else is chrome.
+The animation-heavy components stay `.jsx` rather than being converted to
+TypeScript. They are pure presentation with no money in them, and keeping them
+byte-near the design they came from is worth more than typing their props.
+`allowJs` in `tsconfig.json` lets the TypeScript entry points import them.
 
-## Build order
-
-1. **Preflight input.** Address field that calls `tryPreflightRecipient` on blur and
-   renders the result inline. This alone is a demoable artifact: it visibly refuses an
-   address that would silently eat your money.
-2. **Fee breakdown.** Live `quoteFees`, rendered as the four-line summary. Show the
-   activation fee — never display a gross number and credit less.
-3. **The two-column view**, driven by the `onProgress` event stream.
-4. **Wallet connect + execute.**
-5. Polish.
-
-Steps 1–3 need no wallet and no funds, so they can be built and shown while the bridge
-leg is still blocked on **OQ-2**.
+`apps/web` is **not** referenced from the root `tsconfig.json`, so
+`pnpm typecheck` at the root does not build it. Run `pnpm --filter @lethe/web
+typecheck` for this app. That separation is deliberate: the root build is a
+project-references graph for Node packages, and a DOM/JSX app does not belong in
+it.
 
 ## Hard rules
 
-- **Never log or render a private key, a seed, or a bearer token.** Wallet B's keypair
-  must never reach the browser console, an error boundary, or analytics.
-- **No telemetry, no analytics, no error reporting service.** A privacy product that
-  phones home with transfer amounts is a joke. If you want error visibility, render it
-  to the user.
-- **No server-side key handling.** All signing happens in the user's wallet. There is
-  no backend that could hold a key.
-- **Show the net amount, never the gross**, as the headline number. Users who see 10
-  and get 8.78 stop trusting the product.
-- **Surface which cluster is active.** `client.isPrivate` must be visible in the UI.
-  If a build ever runs on a public cluster, the user has a right to know the privacy
-  is off.
-- Amounts are `bigint` base units everywhere except the final render.
+These are not style preferences. Breaking one is a bug report.
+
+- **Never log or render a private key, a seed, or a bearer token.** Not to the
+  console, not to an error boundary. The faucet endpoint returns transaction
+  signatures and even those are not logged — a signature is a permanent public
+  handle on the wallet that received the funds.
+- **No telemetry, no analytics, no error reporting service.** A privacy product
+  that phones home with transfer amounts is a joke. Errors render to the user.
+  `vite.config.ts` has no source-map upload and `build.sourcemap` is off.
+- **No server-side key handling.** All signing happens in the user's wallet.
+  There is no backend here that could hold a key.
+- **Show the net amount, never the gross**, as the headline number. Users who
+  see 10 and get 8.78 stop trusting the product.
+- **Surface which cluster is active.** `ClusterBadge` is in the header on every
+  screen and turns red with "no confidentiality" if the build is not on a
+  `-private` cluster. See [the privacy model](../../docs/02-privacy-model.md) §4
+  — a `visibility: "private"` transfer on a public cluster succeeds and is fully
+  visible. Silent absence of the property the user came for is the worst class
+  of bug here.
+- **Amounts are `bigint` base units everywhere except the final render.**
+  `usdcToBaseUnits` parses, `baseUnitsToUsdc` renders, nothing in between is a
+  number. The repo's ESLint config bans `parseFloat` for exactly this reason.
+- **Devnet only.** There is no network switcher and
+  `VITE_LETHE_NETWORK=mainnet` falls back to devnet rather than quietly moving
+  real money.
+
+## Copy rules
+
+Every claim on screen is bounded by
+[the privacy model](../../docs/02-privacy-model.md) §7.
+
+**Allowed:** "removes the on-chain link between your funding wallet and your
+Hyperliquid deposit"; "the transfer between your two wallets executes inside an
+Intel TDX enclave and is not published on chain".
+
+**Forbidden:** "anonymous", "untraceable", "zero-knowledge", and "private"
+standing on its own without a qualifier.
+
+`ObserverView` ships the caveats on the same screen as the diff, under "What
+this does not hide". A diff without them overclaims, and the caveats include the
+uncomfortable ones: the destination is public inside the CCTP hook, a live demo
+is the worst case for timing correlation, and the orchestrator is told the
+destination in the clear.
 
 ## Reuse, do not reimplement
 
-Everything the UI needs already exists:
-
 ```ts
 import { tryPreflightRecipient } from "@lethe/hyperliquid";
-import { quoteFees, buildBridgePlan } from "@lethe/cctp";
-import { runFlow, type ProgressEvent } from "@lethe/core";
+import { quoteFees, computeMaxFee, netAmountAfterFees, buildBridgePlan } from "@lethe/cctp";
 import { baseUnitsToUsdc, usdcToBaseUnits } from "@lethe/config";
 ```
 
-`runFlow` takes an injected `submit`, so the browser supplies a wallet-adapter version
-and the same orchestration code runs in both the CLI and the UI. No duplicated flow
-logic. If you find yourself re-deriving fees or hook data in a component, stop — that
-logic belongs in a package.
+If you find yourself re-deriving a fee, a domain ID, or hook data in a
+component, stop — that logic belongs in a package. `src/lib/fees.ts` assembles
+the stack but invents none of it: every constant in there is imported.
+
+## The faucet contract
+
+`FaucetButton` posts to the orchestrator. This is the contract it was coded
+against, agreed with the orchestrator author:
+
+```
+POST {VITE_LETHE_ORCHESTRATOR_URL}/v1/faucet
+  body   { "address": "<solana pubkey base58>" }
+
+  200    { "sol": "0.1", "usdc": "25",
+           "solSignature": "...", "usdcSignature": "...", "remaining": "475" }
+  429    { "error": "rate_limited", "retryAfterSeconds": 3600 }
+  503    { "error": "treasury_empty" }
+```
+
+All amounts are decimal strings. `remaining` is the USDC left in the shared
+treasury and is rendered next to the button, so people can watch it drain and
+take only what they need. 429 renders "Already funded, try again in N"; 503
+renders "Shared treasury is empty". A network failure renders "Could not reach
+the orchestrator". The client never throws — `src/lib/orchestrator.ts` returns a
+discriminated union and the button renders a state.
+
+## Environment
+
+See [`.env.example`](.env.example). Everything is compiled into the bundle and
+therefore public; never put a key or a token in it.
+
+| Variable                      | Default                        | Purpose                                |
+| ----------------------------- | ------------------------------ | -------------------------------------- |
+| `VITE_LETHE_NETWORK`          | `devnet`                       | Devnet only; mainnet falls back        |
+| `VITE_LETHE_PRIVATE_CLUSTER`  | `true`                         | `false` runs on the public cluster     |
+| `VITE_LETHE_ORCHESTRATOR_URL` | `http://localhost:8787`        | Faucet, and later INTENT               |
+| `VITE_SOLANA_RPC_URL`         | `https://api.devnet.solana.com` | Wallet adapter connection             |
+| `VITE_LETHE_MAX_AMOUNT_USDC`  | `10`                           | Ceiling on a single transfer           |
+
+## Notes for the next person
+
+- Both external APIs the browser calls — Circle's fee endpoint and Hyperliquid's
+  info endpoint — send `Access-Control-Allow-Origin: *`, verified against the
+  live services. No proxy is needed and none should be added; a proxy would be a
+  place to log amounts.
+- The JS bundle is ~930 kB raw, ~300 kB gzipped, almost all of it
+  `@solana/web3.js` v1. Splitting it is a nice-to-have, not a blocker.
+- `@solana/wallet-adapter-wallets` (the aggregate) is **not** used. It drags in
+  Ledger, Trezor, a Stellar SDK and a React Native tree whose peer ranges do not
+  resolve against React 18, and the install fails on it. The two adapters we
+  need are imported from their own packages.
+- `main.tsx` assigns `globalThis.Buffer`. `@solana/web3.js` v1 and several
+  adapters still reach for Node's `Buffer`; without it a wallet connection
+  throws `Buffer is not defined`.
+- The left-hand team card renders as an intentional empty placeholder, same
+  dimensions and radius as the filled one, so the grid stays balanced until the
+  seat is taken.
 
 ## Stretch
 
 - Shareable receipt showing the broken link, with no identifying data in the URL.
-- Live anonymity-set size for the private pool — the honest version of "how private is
-  this?" See [the privacy model](../../docs/02-privacy-model.md).
-- Mobile layout. The hackathon has a Solana Mobile track and Seeker phones as a prize;
-  a responsive single column is most of the way there.
+- Live anonymity-set size for the shared pool — the honest version of "how
+  private is this?", and only once §3.4 of the privacy model is measured.
+- Coarse denominations as the default input, to blunt amount correlation.
+- Mobile layout is already a responsive single column; the Solana Mobile track
+  would want a Mobile Wallet Adapter path on top of it.
