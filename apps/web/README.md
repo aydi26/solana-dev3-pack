@@ -79,15 +79,15 @@ Hosting is still any static host. `pnpm --filter @lethe/web build` produces
 
 ## What is built
 
-| Build step                    | State  | Notes                                                                      |
-| ----------------------------- | ------ | -------------------------------------------------------------------------- |
-| 1. Preflight input            | done   | Checks on blur, renders the verdict inline, refuses visibly                |
-| 2. Fee breakdown              | done   | Live `quoteFees`, five lines, net amount as the headline                   |
-| 3. Observer-vs-reality view   | done   | Always on screen; a labelled dry run until a real flow takes it over       |
-| 4. Wallet connect + faucet    | done   | Phantom/Solflare, faucet posts to the orchestrator                         |
-| 5. Team, resources, nav       | done   | Ported design, Lethe content                                               |
-| 6. Steps 1–3 from the browser | done   | One `signAllTransactions` popup, submitted through the orchestrator        |
-| Execution of the burn         | **no** | Step 5 stops in `engine.submitBridge`. The funds wait in the fresh wallet. |
+| Build step                    | State  | Notes                                                                          |
+| ----------------------------- | ------ | ------------------------------------------------------------------------------ |
+| 1. Preflight input            | done   | Checks on blur, renders the verdict inline, refuses visibly                    |
+| 2. Fee breakdown              | done   | Live `quoteFees`, five lines, net amount as the headline                       |
+| 3. Observer-vs-reality view   | done   | Always on screen; a labelled dry run until a real flow takes it over           |
+| 4. Wallet connect + faucet    | done   | Phantom/Solflare, faucet posts to the orchestrator                             |
+| 5. Team, resources, nav       | done   | Ported design, Lethe content                                                   |
+| 6. Steps 1–3 from the browser | done   | One `signAllTransactions` popup, submitted through the orchestrator            |
+| Execution of steps 4–7        | **no** | The engine stops at the private-balance read (OQ-1), and step 5 cannot submit. |
 
 The burn plan is built with `buildBridgePlan` — the same function the CLI uses —
 so the UI inherits every invariant: preflight proof required, EVM address
@@ -112,10 +112,13 @@ third-party base URL out of the JavaScript visitors download.
 
 Steps 4–7 are polled from `GET /v1/flows/:flowId` every 2.5 s and drive the
 same timeline the dry run drives — `stepStatuses` in `lib/pipeline.ts` maps one
-flow record onto a status per row. Today that walk ends at step 5: the engine
-refuses to submit the burn, the flow is marked failed, and the UI says the USDC
-is in the fresh wallet and reachable only by the orchestrator. The banner at
-the top of the widget says so **before** anyone signs.
+flow record onto a status per row. Today that walk does not reach the end: the
+engine's private-balance read after step 3 is blocked on the MagicBlock login
+handshake (**OQ-1**, a live 422), and `engine.submitBridge` cannot submit the
+burn. The flow is marked failed, and the UI renders the engine's own message —
+which says the USDC is in the fresh wallet, safe, and reachable only by the
+orchestrator. The banner at the top of the widget says so **before** anyone
+signs.
 
 ## Layout
 

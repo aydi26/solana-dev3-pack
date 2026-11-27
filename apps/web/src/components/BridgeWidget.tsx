@@ -371,10 +371,11 @@ export default function BridgeWidget({
             exact burn plan, then asks your wallet once — that approval covers step 1 and step 3,
             which stay separate transactions because merging them would publish the link this
             product exists to remove. The orchestrator takes it from there; it is told your
-            destination and it holds the fresh wallet&apos;s key. Step 5, the CCTP burn, cannot be
-            submitted yet — the flow stops there with your USDC in the fresh wallet, where only the
-            orchestrator can reach it. <code>pnpm cli run</code> is the same pipeline from a
-            terminal.
+            destination and it holds the fresh wallet&apos;s key. It does not finish today: the
+            private-balance read after step 3 is unresolved (OQ-1) and the step 5 burn cannot be
+            submitted yet, so the flow stops with your USDC in the fresh wallet, which only the
+            orchestrator can move. The screen says where it stopped. <code>pnpm cli run</code> is
+            the same pipeline from a terminal.
             {readyToSend && (
               <span className="bridge-honesty-ready"> Everything below checks out.</span>
             )}
