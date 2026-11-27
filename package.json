@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "cli": "tsx --conditions=development apps/cli/src/index.ts",
+    "orchestrator": "tsx --conditions=development apps/orchestrator/src/index.ts",
     "faucet:status": "tsx --conditions=development apps/orchestrator/src/faucet-status.ts",
     "spike": "tsx --conditions=development"
   },
