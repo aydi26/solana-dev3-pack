@@ -5,24 +5,31 @@ on:
     branches: [main]
   pull_request:
 
-# Cancel superseded runs — during the hackathon we push often and don't want to
-# queue behind stale jobs.
+# Cancel superseded runs on branches, but never on main — a cancelled main run
+# leaves no record of whether the merge was green.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 jobs:
   verify:
     name: typecheck · lint · test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
 
+      # NO `version:` HERE. pnpm/action-setup errors out with "Multiple
+      # versions of pnpm specified" when both this input and the root
+      # package.json `packageManager` field are present — which is what made
+      # every one of the first 14 runs in this repo's history die in under 15
+      # seconds, before a single test had executed. `packageManager` pins
+      # 9.12.0 for humans too, so it is the one that stays.
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
 
       - uses: actions/setup-node@v4
         with:
@@ -46,6 +53,33 @@ jobs:
       - name: Test
         run: pnpm test
 
+  web:
+    name: web typecheck · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # `apps/web` is deliberately outside the root tsconfig project graph, so
+    # `pnpm typecheck` does not cover it. Without this job it is the one
+    # package where a type error reaches main green — and it is the package a
+    # judge actually looks at.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm --filter @lethe/web typecheck
+
+      # Also the Vercel build command, so a broken deploy fails here first.
+      - name: Build
+        run: pnpm --filter @lethe/web build
+
   hygiene:
     name: repo hygiene
     runs-on: ubuntu-latest
@@ -56,7 +90,9 @@ jobs:
 
       - name: No secret-shaped files tracked
         run: |
-          matches=$(git ls-files | grep -Ei '(^|/)(\.env|id\.json|keypair.*\.json|wallet.*\.json)$|\.(pem|key)$' | grep -v '^\.env\.example$' || true)
+          matches=$(git ls-files \
+            | grep -Ei '(^|/)(\.env|id\.json|keypair.*\.json|wallet.*\.json|.*treasury.*\.json|.*sponsor.*\.json|.*relay.*\.json)$|\.(pem|key)$' \
+            | grep -v '^\.env\.example$' || true)
           if [ -n "$matches" ]; then
             echo "::error::Secret-shaped files are tracked:"
             echo "$matches"
@@ -65,14 +101,22 @@ jobs:
           fi
           echo "OK — no secret-shaped files tracked."
 
-      - name: Every .env.example var is read by packages/config
+      # Both directions. A variable documented but never read is stale docs; a
+      # variable read but never documented is the first wall a new contributor
+      # hits. Faucet config is parsed in packages/config/src/faucet.ts, so the
+      # search covers the whole directory rather than env.ts alone.
+      - name: .env.example and packages/config agree
         run: |
           status=0
-          vars=$(grep -oE '^[A-Z0-9_]+=' .env.example | tr -d '=')
-          for var in $vars; do
+          for var in $(grep -oE '^[A-Z0-9_]+=' .env.example | tr -d '='); do
             if ! grep -rqF "$var" packages/config/src/; then
               echo "::error::$var is documented in .env.example but never read in packages/config/src/"
               status=1
+            fi
+          done
+          for var in $(grep -rhoE 'env\.[A-Z][A-Z0-9_]{3,}' packages/config/src/ | sed 's/^env\.//' | sort -u); do
+            if ! grep -qE "^${var}=" .env.example; then
+              echo "::warning::$var is read in packages/config/src/ but not documented in .env.example"
             fi
           done
           [ "$status" -eq 0 ] && echo "OK — .env.example and packages/config agree."
