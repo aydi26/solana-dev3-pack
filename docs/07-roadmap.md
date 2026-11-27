@@ -9,7 +9,7 @@ Three days. 27–29 November 2026. Prioritised by what kills the project if it i
 
 ## Priority order, and why
 
-**Risk first, features second.** Six [open questions](03-open-questions.md) are
+**Risk first, features second.** The [open questions](03-open-questions.md) are
 unresolved, and OQ-2 (can we land a CCTP burn from Solana at all?) can invalidate the
 whole approach. Discovering that on day three is fatal; discovering it on day one leaves
 time for the Arbitrum fallback.
@@ -20,22 +20,29 @@ The cheapest unknown, OQ-4, was already retired during preparation — it was on
 Apply the same instinct to the rest: do the free check before the expensive one. **OQ-3**
 and **OQ-7** are the next two freebies.
 
+**Status note, 2026-11-27 — the plan below is mostly built and mostly unrun.** Day 2's
+code tasks have landed: the instruction builder, the sponsor fee payer, the orchestrator
+service, steps 1 and 3 from the browser in one popup, and the UI that shows all seven.
+What has **not** happened is a single spike. So the sequencing inverted: this was written
+expecting unknowns to gate code, and instead the code arrived first and the unknowns are
+all that is left. Re-read day 1 as the whole of the remaining critical path.
+
 ---
 
 ## Day 1 (27 Nov) — retire the unknowns
 
 Goal by end of day: **we know whether the architecture works.**
 
-| #   | Task                                                  | Why                                                              | Blocks               |
-| --- | ----------------------------------------------------- | ---------------------------------------------------------------- | -------------------- |
-| 1   | **Spike OQ-3** — verify the testnet forwarder         | Two minutes; prevents an unrecoverable loss                      | any testnet bridge   |
-| 2   | **Spike OQ-7** — do TEE-derived keys survive redeploy | Free, one trivial deployment; getting it backwards loses a relay | ADR-0009 key loading |
-| 3   | **Spike OQ-1** — MagicBlock devnet round trip         | Steps 1, 3 and 4 — most of the product                           | everything           |
-| 4   | **Spike OQ-2** — `depositForBurnWithHook` from Solana | The highest-risk unknown. If it fails we pivot to Arbitrum.      | step 5               |
-| 5   | **Spike OQ-5** — `usdSend` from a relay stand-in      | Step 7's plumbing. ~2 USDC. Decides whether steps 6–7 survive.   | step 7               |
-| 6   | **Pre-activate the relay on Hyperliquid mainnet**     | Circle refuses deposits to it otherwise, even on testnet         | the demo             |
-| 7   | Paid RPC endpoint configured                          | Public endpoints will rate-limit the demo                        | the demo             |
-| 8   | **Decide OQ-6** — the escape hatch                    | Not a spike, a decision. Gates mainnet entirely.                 | any mainnet run      |
+| #   | Task                                                  | Why                                                                                                                                                         | Blocks               |
+| --- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| 1   | **Spike OQ-3** — verify the testnet forwarder         | Two minutes; prevents an unrecoverable loss. **Attempted 2026-11-27 and the RPC did not answer** — budget for finding another one.                          | any testnet bridge   |
+| 2   | **Spike OQ-7** — do TEE-derived keys survive redeploy | Free, one trivial deployment; getting it backwards loses a relay                                                                                            | ADR-0009 key loading |
+| 3   | **Spike OQ-1** — MagicBlock devnet round trip         | Steps 1, 3 and 4 — most of the product, and none of it has run                                                                                              | everything           |
+| 4   | **Spike OQ-2** — land a burn, not a simulation        | The instruction is built and simulates clean. What is missing is a transaction on the ledger.                                                               | step 5               |
+| 5   | **Spike OQ-5** — `usdSend` from a relay stand-in      | **Urgent for a new reason:** step 7 now calls `usdSend` for real, so without this the first live FORWARD happens with a user's money in the relay. ~2 USDC. | step 7               |
+| 6   | **Pre-activate the relay on Hyperliquid mainnet**     | Circle refuses deposits to it otherwise, even on testnet                                                                                                    | the demo             |
+| 7   | Paid RPC endpoint configured                          | Public endpoints will rate-limit the demo                                                                                                                   | the demo             |
+| 8   | **Decide OQ-6** — the escape hatch                    | Not a spike, a decision. Gates mainnet entirely.                                                                                                            | any mainnet run      |
 
 **Two decision points, both at the end of day 1. Neither can wait until day 3.**
 
@@ -45,7 +52,9 @@ property, and per the OQ-4 measurement marginally _cheaper_ per transfer. The ho
 before the bridge either way.
 
 **If OQ-5 is ❌** — drop steps 6 and 7. Step 5 names the user's destination directly in
-`hookData`: no relay, no pool, no EVM signer, no second service. It is a one-line change.
+`hookData`: no relay, no pool, no EVM signer, no second service. It is still a one-line
+change, now in the other direction — `stepBridge` passes `record.relay` today and would
+pass `record.destination` instead.
 The cost is one specific, nameable leak — an observer learns that account X was funded
 through the pool, and for how much — not the whole privacy property. See
 [ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md), "the relay pool, and
@@ -65,16 +74,20 @@ there are two of you.
 
 Goal by end of day: **one successful end-to-end run on devnet, and a UI that shows it.**
 
-| #   | Task                                               | Why                                                                                                                         |
-| --- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Implement `buildDepositForBurnWithHookInstruction` | Port from Circle's `examples/v2/solana.ts`. Do not re-derive the PDAs.                                                      |
-| 2   | Sponsor fee payer for the bridge transaction       | The fresh wallet has no SOL and the user must never fund it                                                                 |
-| 3   | Route `sendTo: "ephemeral"` correctly              | Blocked on OQ-1                                                                                                             |
-| 4   | **Orchestrator service — steps 2, 6, 7**           | Nothing drives steps 4–7 today. This is the product, not an extra.                                                          |
-| 5   | **First successful end-to-end run on devnet**      | The milestone that matters                                                                                                  |
-| 6   | `cli rescue` — withdraw a stranded private balance | **Required before any mainnet run.** Without it, a failed flow can leave funds unreachable in practice.                     |
-| 7   | **Demo UI, steps 1–3**                             | Preflight input, fee breakdown, the two-column observer-vs-reality view. See [`apps/web/README.md`](../apps/web/README.md). |
-| 8   | Amount rounding to coarse denominations            | Cheap mitigation for [privacy model §3.2](02-privacy-model.md); also a good talking point                                   |
+| #   | Task                                               | State                                                                                        |
+| --- | -------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 1   | Implement `buildDepositForBurnWithHookInstruction` | ✅ done; ported, not re-derived. Devnet simulation clean, **no burn landed**.                |
+| 2   | Sponsor fee payer for the bridge transaction       | ✅ done in `FlowEngine.submitBridge`, with the fresh-wallet-is-not-fee-payer assertion       |
+| 3   | Route `sendTo: "ephemeral"` correctly              | ⬜ still blocked on OQ-1 — nobody has confirmed where those transactions go                  |
+| 4   | **Orchestrator service — steps 2, 6, 7**           | ✅ done, plus 4, 5 and the durable flow store. Wired, not live-verified.                     |
+| 5   | **First successful end-to-end run on devnet**      | ⬜ **the milestone that matters, and the only one still open**                               |
+| 6   | `cli rescue` — withdraw a stranded private balance | ⬜ required before any mainnet run; needs the OQ-1 handshake to read a private balance       |
+| 7   | **Demo UI, steps 1–3**                             | ✅ done — one-popup deposit, live pipeline view, retry only when nothing was submitted       |
+| 8   | Amount rounding to coarse denominations            | ⬜ cheap mitigation for [privacy model §3.2](02-privacy-model.md); also a good talking point |
+
+**What is left on day 2 is rows 3, 5, 6 and 8 — and row 5 is the one that counts.**
+Everything else on this table is code that exists and has never been executed against a
+network.
 
 ### The TEE is day 2, and it is cheap
 
@@ -191,10 +204,11 @@ Saying no on day 0 is cheaper than saying no on day 2.
 Ranked. Each line is worth more than everything below it.
 
 1. **One successful end-to-end run on devnet, recorded.** Everything else is
-   commentary.
+   commentary — and as of 2026-11-27 everything else is _done_, which makes this line the
+   entire remaining project rather than the top of a list.
 2. A UI that makes the privacy property legible to someone who has never heard of CCTP.
 3. An honest privacy model we can defend under questioning.
-4. The six open questions resolved and documented.
+4. The open questions resolved and documented — with pasted output, not merged branches.
 5. A repo a stranger can clone and run.
 
 If only (1) happens, we have a real demo. If (2)–(5) happen without (1), we have a

@@ -107,10 +107,13 @@ Be fast and be specific. Prefix comments so intent is unambiguous:
 What to actually look for, in priority order:
 
 1. Can this lose or strand funds?
-2. Does this create an on-chain link between wallet A and wallet B?
+2. Does this create an on-chain link between wallet A and the fresh wallet? Including by
+   merging two transactions that are separate on purpose — see
+   [ADR-0010](docs/adr/0010-four-on-chain-transactions-is-the-floor.md).
 3. Is `preflight` still enforced on every path to a burn?
 4. Are amounts integers in base units throughout?
-5. Is an unverified claim being presented as verified?
+5. Is an unverified claim being presented as verified? "The code landed" is not
+   "it works".
 
 Everything else is a nit.
 
@@ -121,15 +124,18 @@ Everything else is a nit.
 A spike is a throwaway script that answers exactly one question from
 [`docs/03-open-questions.md`](docs/03-open-questions.md) by hitting a real network.
 
-Spikes are first-class work, not cheating. The four unknowns in that document are the
-project's real risk; retiring one is worth more than a feature.
+Spikes are first-class work, not cheating. The unknowns in that document are the
+project's real risk; retiring one is worth more than a feature — and since every step of
+the pipeline is now written and none has run against a live network, they are **the only
+risk left**.
 
 Workflow:
 
 1. Branch `spike/<slug>`.
 2. Write or extend the script in `spikes/`.
 3. Run it. Capture the actual output — transaction signatures, response bodies, errors.
-4. **Update `docs/03-open-questions.md`**: flip ❓ to ✅ or ❌, paste the evidence, date it.
+4. **Update `docs/03-open-questions.md`**: flip ❓ to ✅ / ❌ / ⏳, paste the evidence,
+   date it. A spike that half-worked gets ⏳ and a precise statement of which half.
 5. PR with the output in the description.
 
 Spike code is held to a lower standard than package code — hardcoded values and

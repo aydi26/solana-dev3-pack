@@ -54,21 +54,33 @@ sequenceDiagram
 |   6 | POLL         | —            | Hyperliquid `clearinghouseState`                                      | —                                           |
 |   7 | FORWARD      | orchestrator | `usdSend`, EIP-712                                                    | HyperCore-internal                          |
 
-**The user signs twice.** Steps 1 and 3, and nothing else. A third signature means you
-have drifted back to the retired four-leg design — re-read
+**The user signs two transactions, in one wallet approval.** Steps 1 and 3, and nothing
+else. They are built together by the orchestrator and signed in a single
+`signAllTransactions` popup, then submitted in order — **two transactions on chain, one
+approval.** Merging them into one Solana transaction would publish the A→F edge and
+destroy the only privacy property the product has; see
+[ADR-0010](adr/0010-four-on-chain-transactions-is-the-floor.md), which also records why
+steps 4 and 5 may not be merged. A third approval means you have drifted back to the
+retired four-leg design — re-read
 [ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md).
+
+**Four on-chain transactions is the floor.** Steps 1, 3 and 4 are fee-paid by MagicBlock's
+gasless relay; step 5 is fee-paid by our sponsor. Nothing below four is reachable without
+either leaking the edge or spending a third party's fee budget.
 
 The chain of custody is public at both ends and **broken in the middle**. An observer sees
 "someone deposited into a shared pool" and "a relay credited an account", with no on-chain
 edge between them — and the destination address never appears in a Solana transaction at
 all.
 
-**That last clause describes the design, not the current code.** There is no relay in the
-implementation: `packages/core/src/flow.ts` and `apps/cli/src/commands/plan.ts` pass the
-user's own destination as `hyperCoreRecipient`, so today it still ends up in `hookData`
-inside a public Solana burn. Steps 6 and 7 are what move it off chain, and neither
-exists. Do not claim the destination is hidden until they do — see
-[privacy model §7](02-privacy-model.md).
+**That last clause is now true of the orchestrator's code and still false of the CLI's.**
+`FlowEngine.stepBridge` passes `record.relay` as `hyperCoreRecipient` and preflights the
+**relay**, so on that path the destination appears only in the intent and in the step 7
+`usdSend`. The legacy `runFlow` path — `packages/core/src/flow.ts` and
+`apps/cli/src/commands/plan.ts` — still passes the user's own destination, so a plan or a
+`cli run` still puts it in `hookData`. Neither path has landed a burn, so **no observed
+transaction has yet carried either value.** Until one has, do not claim the destination is
+hidden — see [privacy model §7](02-privacy-model.md), which states the precise condition.
 
 How strong the break is depends on the pool's anonymity set, on the orchestrator not
 leaking the mapping it is given in step 2, and on five side channels. That is the subject
@@ -76,21 +88,40 @@ of [the privacy model](02-privacy-model.md), which you must read before claiming
 
 ### What is actually built
 
-The pipeline **does not run end to end.** Where each step stands:
+**Every step is wired. No step has been run end to end against a live network.** Those
+are different claims and the difference is the whole status of this project: there is no
+longer a missing function anywhere in the pipeline, and there is also not one landed
+flow. Where each step stands:
 
-|   # | Step         | State                                                           |
-| --: | ------------ | --------------------------------------------------------------- |
-|   1 | DEPOSIT      | ✅ client + flow sequencing in `packages/core`                  |
-|   2 | INTENT       | 🚧 TDX client exists; no orchestrator service to receive it     |
-|   3 | REDISTRIBUTE | ✅ client + flow sequencing                                     |
-|   4 | UNSHIELD     | ✅ client + flow sequencing                                     |
-|   5 | BRIDGE       | 🚧 plan fully validated; instruction assembly throws — **OQ-2** |
-|   6 | POLL         | ✅ `waitForCredit` in `packages/hyperliquid`                    |
-|   7 | FORWARD      | ⬜ `usdSend` unimplemented and unverified — **OQ-5**            |
+|   # | Step         | Code                                                    | Live evidence                                             |
+| --: | ------------ | ------------------------------------------------------- | --------------------------------------------------------- |
+|   1 | DEPOSIT      | ✅ built by the orchestrator, signed in the browser     | ⬜ none — **OQ-1**                                        |
+|   2 | INTENT       | ✅ `POST /v1/intent`, preflights before returning       | ⏳ runs locally; the destination is **not** encrypted yet |
+|   3 | REDISTRIBUTE | ✅ built by the orchestrator, same approval as step 1   | ⬜ none — **OQ-1**                                        |
+|   4 | UNSHIELD     | ✅ `FlowEngine.stepUnshield`, gasless                   | ⬜ none — **OQ-1**                                        |
+|   5 | BRIDGE       | ✅ instruction + `submitBridge`, sponsor pays           | ⏳ devnet simulation clean; **no burn** — **OQ-2**        |
+|   6 | POLL         | ✅ `waitForCredit` on the relay                         | ⬜ nothing to poll yet                                    |
+|   7 | FORWARD      | ✅ static `usdSend`, contract pinned by type assertions | ⏳ signature server-confirmed; **no transfer** — **OQ-5** |
 
-`packages/core` sequences PREFLIGHT, 1, 3, 4 and 5. Steps 2, 6 and 7 belong to
-[`apps/orchestrator`](../apps/orchestrator/README.md), which holds custody from step 3
-onward and does **not** yet run in an enclave.
+Read "wired, not live-verified" everywhere this document says a step works. What would
+verify each one is named in [open questions](03-open-questions.md); the short version is
+one devnet flow with a landed burn.
+
+Step 2 is the one asymmetry worth stating twice: the orchestrator can decrypt an ECIES
+intent, and **the browser does not encrypt one** — `apps/web` has no ECIES dependency — so
+the destination currently arrives as plaintext over TLS. See
+[privacy model §2](02-privacy-model.md).
+
+Two paths exist, and only one of them is complete:
+
+- **[`apps/orchestrator`](../apps/orchestrator/README.md) + [`apps/web`](../apps/web/README.md)**
+  — the product path. Builds steps 1 and 3 for the browser, drives 4–7 itself, names the
+  relay in `hookData`. Holds custody from step 3 onward and does **not** yet run in an
+  enclave.
+- **`packages/core`'s `runFlow` + `apps/cli`** — the earlier local path. Sequences
+  PREFLIGHT, 1, 3, 4 and 5, but its `submitBridge` is still a stub that throws, and it
+  passes the user's destination rather than a relay. Useful for `doctor`, `preflight`,
+  `quote` and `plan`; **`cli run` cannot complete a flow.**
 
 ### Why UNSHIELD exists
 
@@ -184,20 +215,23 @@ browser bundle.
 
 ## What lives where
 
-| Concern                                        | Home                                 |
-| ---------------------------------------------- | ------------------------------------ |
-| Addresses, domains, fees, endpoints            | `packages/config/src/addresses.ts`   |
-| Env parsing, USDC ↔ base units                 | `packages/config/src/env.ts`         |
-| Deposit / transfer / withdraw                  | `packages/magicblock/src/client.ts`  |
-| Hook-data encoding                             | `packages/cctp/src/hook-data.ts`     |
-| Fee quoting and `maxFee` math                  | `packages/cctp/src/fees.ts`          |
-| Bridge validation and invariants               | `packages/cctp/src/bridge.ts`        |
-| Recipient existence check                      | `packages/hyperliquid/src/info.ts`   |
-| Credit polling                                 | `packages/hyperliquid/src/credit.ts` |
-| Step sequencing, guardrails                    | `packages/core/src/flow.ts`          |
-| Fresh-wallet lifecycle, the never-funded rule  | `packages/core/src/wallet.ts`        |
-| Typed errors that name the step                | `packages/core/src/errors.ts`        |
-| Key derivation, intent decryption, attestation | `apps/orchestrator/src/tee.ts`       |
+| Concern                                        | Home                                         |
+| ---------------------------------------------- | -------------------------------------------- |
+| Addresses, domains, fees, endpoints            | `packages/config/src/addresses.ts`           |
+| Env parsing, USDC ↔ base units                 | `packages/config/src/env.ts`                 |
+| Deposit / transfer / withdraw                  | `packages/magicblock/src/client.ts`          |
+| Hook-data encoding                             | `packages/cctp/src/hook-data.ts`             |
+| Fee quoting and `maxFee` math                  | `packages/cctp/src/fees.ts`                  |
+| Bridge validation and invariants               | `packages/cctp/src/bridge.ts`                |
+| Recipient existence check                      | `packages/hyperliquid/src/info.ts`           |
+| Credit polling                                 | `packages/hyperliquid/src/credit.ts`         |
+| Step sequencing, guardrails (local path)       | `packages/core/src/flow.ts`                  |
+| Steps 4–7 as the orchestrator drives them      | `apps/orchestrator/src/engine.ts`            |
+| Building steps 1 and 3 for the browser         | `apps/orchestrator/src/user-transactions.ts` |
+| Durable flow records, step claims, resume      | `apps/orchestrator/src/store.ts`             |
+| Fresh-wallet lifecycle, the never-funded rule  | `packages/core/src/wallet.ts`                |
+| Typed errors that name the step                | `packages/core/src/errors.ts`                |
+| Key derivation, intent decryption, attestation | `apps/orchestrator/src/tee.ts`               |
 
 ## The split in `packages/cctp`
 
@@ -206,10 +240,12 @@ The bridge module is deliberately cut in two:
 - **`buildBridgePlan`** holds every judgement call: fee math, hook encoding, forwarder
   addressing, the testnet cap, the activation fee, and the preflight gate. Pure,
   offline, fully unit-tested.
-- **`buildDepositForBurnWithHookInstruction`** is mechanical Anchor plumbing.
+- **`buildDepositForBurnWithHookInstruction`** is mechanical Anchor plumbing — account
+  metas and the Borsh layout, ported from Circle's program sources rather than guessed.
 
-So the dangerous part is reviewable without a network, and the remaining work is
-transcription rather than design. Only the second half is unimplemented.
+So the dangerous part is reviewable without a network. **Both halves are implemented**;
+the second one has been exercised by a devnet `simulateTransaction` (18 accounts, every
+PDA resolved, `err: null`, 44,232 CU) and by nothing stronger — see **OQ-2**.
 
 ## Fee stack
 
@@ -281,14 +317,17 @@ mainnet before Circle will deposit to it — even during a testnet rehearsal.
 
 ## Known gaps
 
-| Gap                                            | Tracking                                              |
-| ---------------------------------------------- | ----------------------------------------------------- |
-| `depositForBurnWithHook` instruction builder   | **OQ-2**                                              |
-| `sendTo: "ephemeral"` submission routing       | **OQ-1**                                              |
-| Testnet `CctpForwarder` address unverified     | **OQ-3**                                              |
-| `usdSend` from the relay (step 7)              | **OQ-5**                                              |
-| No escape hatch if the orchestrator dies       | **OQ-6** — blocks any mainnet run                     |
-| TEE-derived keys across a redeploy             | **OQ-7**                                              |
-| Orchestrator service, and deploying it to TDX  | [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) |
-| `rescue` command for stranded private balances | [roadmap](07-roadmap.md)                              |
-| Demo UI                                        | [`apps/web/README.md`](../apps/web/README.md)         |
+All of these are **runs and decisions, not unwritten code** — except the last two rows.
+
+| Gap                                             | Tracking                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| No landed CCTP burn (the instruction is built)  | **OQ-2** ⏳                                                       |
+| No accepted `usdSend` (the signature is proven) | **OQ-5** ⏳                                                       |
+| No private round trip on devnet                 | **OQ-1**                                                          |
+| `sendTo: "ephemeral"` submission routing        | **OQ-1**                                                          |
+| Testnet `CctpForwarder` **unverifiable so far** | **OQ-3** — a live check was attempted and could not reach the RPC |
+| No escape hatch if the orchestrator dies        | **OQ-6** — blocks any mainnet run                                 |
+| TEE-derived keys across a redeploy              | **OQ-7**                                                          |
+| Orchestrator not deployed to TDX                | [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md)             |
+| `rescue` command for stranded private balances  | [roadmap](07-roadmap.md)                                          |
+| `packages/core`'s `submitBridge` still a stub   | [`packages/core/README.md`](../packages/core/README.md)           |

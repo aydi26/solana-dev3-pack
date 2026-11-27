@@ -3,23 +3,30 @@
 Throwaway scripts that each answer **one** question from
 [`docs/03-open-questions.md`](../docs/03-open-questions.md) by hitting a real network.
 
-Spikes are first-class work, not cheating. The four unknowns are the project's real
-risk; retiring one is worth more than a feature.
+Spikes are first-class work, not cheating. The unknowns are the project's real risk;
+retiring one is worth more than a feature.
+
+**As of 2026-11-27 they are the _only_ remaining risk.** Every step of the pipeline is
+written and wired; not one has run against a live network. So these five scripts are no
+longer the thing you do before building — they are the thing that is left.
 
 ## Run them in this order
 
 Cheapest first. Each one unblocks real work.
 
-| #   | Spike                                                                    | Answers  | Cost           | Needs                             |
-| --- | ------------------------------------------------------------------------ | -------- | -------------- | --------------------------------- |
-| 1   | [`01-magicblock-devnet-roundtrip.ts`](01-magicblock-devnet-roundtrip.ts) | **OQ-1** | ~5 devnet USDC | devnet SOL + USDC                 |
-| 2   | [`02-cctp-fees-quote.ts`](02-cctp-fees-quote.ts)                         | **OQ-4** | free           | nothing                           |
-| 3   | [`03-verify-forwarder.ts`](03-verify-forwarder.ts)                       | **OQ-3** | free           | nothing                           |
-| 4   | [`04-solana-to-hypercore.ts`](04-solana-to-hypercore.ts)                 | **OQ-2** | ~2 USDC        | a preflight-green recipient       |
-| 5   | [`05-hypercore-usdsend.ts`](05-hypercore-usdsend.ts)                     | **OQ-5** | ~2 USDC        | an EVM key with HyperCore balance |
+| #   | Spike                                                                    | Answers  | Cost           | Needs                                         | State                                        |
+| --- | ------------------------------------------------------------------------ | -------- | -------------- | --------------------------------------------- | -------------------------------------------- |
+| 1   | [`01-magicblock-devnet-roundtrip.ts`](01-magicblock-devnet-roundtrip.ts) | **OQ-1** | ~5 devnet USDC | devnet SOL + USDC                             | ❓ never run                                 |
+| 2   | [`02-cctp-fees-quote.ts`](02-cctp-fees-quote.ts)                         | **OQ-4** | free           | nothing                                       | ✅ resolved 2026-11-26                       |
+| 3   | [`03-verify-forwarder.ts`](03-verify-forwarder.ts)                       | **OQ-3** | free           | a reachable HyperEVM testnet RPC              | ❓ attempted; the RPC did not answer         |
+| 4   | [`04-solana-to-hypercore.ts`](04-solana-to-hypercore.ts)                 | **OQ-2** | ~2 USDC        | a preflight-green recipient, a funded sponsor | ⏳ simulation clean, no burn landed          |
+| 5   | [`05-hypercore-usdsend.ts`](05-hypercore-usdsend.ts)                     | **OQ-5** | ~2 USDC        | an EVM key with HyperCore balance             | ⏳ signature confirmed, no transfer accepted |
 
-Actually run **2 and 3 first** — they are free and take two minutes between them. Then
-1 and 4, which can go in parallel if there are two of you; they do not interact.
+Run **3 first** — it is free, and until it passes the testnet forwarder address that
+`mintRecipient` points at is unverified, which is the one failure mode here that cannot be
+undone. Then **5**, which is now more urgent than its cost suggests: step 7 calls `usdSend`
+for real, so skipping the spike means the first live FORWARD happens with a user's money in
+the relay. Then 1 and 4; they can go in parallel if there are two of you.
 
 ```bash
 pnpm spike spikes/02-cctp-fees-quote.ts
@@ -72,15 +79,25 @@ HYPERCORE_EVM_PRIVATE_KEY=0x...   # spike-only, not in .env.example
 ```
 
 It is deliberately absent from `.env.example`: CI asserts that every variable there is
-read by `packages/config`, and this one is read only by a spike. If ADR-0007 is accepted
-it graduates into real config, and _then_ it belongs in both places.
+read by `packages/config`, and this one is read only by a spike. The production equivalent
+already exists and is a different thing — the orchestrator reads the relay's signing key
+from `LETHE_RELAY_EVM_KEY_SEALED`, index-aligned with `LETHE_RELAY_POOL`, and under
+[ADR-0009](../docs/adr/0009-run-the-orchestrator-in-a-tee.md) it is a **sealed secret,
+never a derived key** (OQ-7). Do not reuse a spike key as a relay key.
 
 Devnet funds:
 
 ```bash
-solana airdrop 2 --url devnet
-# devnet USDC: https://faucet.circle.com  (mint 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU)
+# `solana airdrop` is DEAD on the public devnet RPC — 410 Gone.
+# SOL:  https://faucet.solana.com, or a provider endpoint that serves requestAirdrop
+# USDC: https://faucet.circle.com  (mint 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU)
+# or:   pnpm faucet:reclaim --dir .lethe/wallets --execute   # sweep earlier test wallets
 ```
+
+Spike 04 additionally needs a **funded sponsor keypair**
+(`LETHE_SPONSOR_KEYPAIR` / `LETHE_SPONSOR_KEYPAIR_PATH`) with devnet SOL, because the
+burn's fee payer must not be the fresh wallet. That is the ADR-0004 lever and the thing
+OQ-2 still has to prove on a landed transaction.
 
 ## Writing a new spike
 

@@ -1,18 +1,23 @@
 # @lethe/hyperliquid
 
-**PREFLIGHT and STEP 6 — POLL.** The safety check that gates every burn, and the wait
-that tells you the deposit actually landed.
+**PREFLIGHT, STEP 6 — POLL, and STEP 7 — FORWARD.** The safety check that gates every
+burn, the wait that tells you the deposit actually landed, and the transfer that gets the
+USDC out of the relay.
 
-| Concern          | Implemented?                                                      |
-| ---------------- | ----------------------------------------------------------------- |
-| PREFLIGHT        | ✅ `preflightRecipient`, `tryPreflightRecipient`                  |
-| Step 6 · POLL    | ✅ `waitForCredit`, `getAccountValue`                             |
-| Step 7 · FORWARD | ⬜ **not here.** `usdSend` is unwritten and unverified — **OQ-5** |
+| Concern          | Implemented?                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| PREFLIGHT        | ✅ `preflightRecipient`, `tryPreflightRecipient`                                   |
+| Step 6 · POLL    | ✅ `waitForCredit`, `getAccountValue`                                              |
+| Step 7 · FORWARD | ✅ `usdSend` — signature server-confirmed, **no transfer accepted yet** (**OQ-5**) |
 
-Step 7 is the relay's EIP-712 `usdSend` to the user's destination. It is on the critical
-path and currently exists only as [`spikes/05-hypercore-usdsend.ts`](../../spikes/README.md).
-Until it lands, a flow that reaches the relay stops there — which is the worst place for
-it to stop.
+Step 7 is the relay's EIP-712 `usdSend` to the user's destination. It lives in
+[`src/usdsend.ts`](src/usdsend.ts), is called by the orchestrator through a **static
+import**, and its digest is pinned against Hyperliquid's published test vector and
+confirmed by the server recovering our signer. What it has never done is move money: no
+`usdSend` has been accepted, so the fee, the latency and the credited amount are all
+unmeasured. Run [`spikes/05-hypercore-usdsend.ts`](../../spikes/README.md) **before** the
+first live FORWARD, because otherwise the first one happens with a user's USDC in the
+relay — the worst place for it to be.
 
 ## Why this package exists
 

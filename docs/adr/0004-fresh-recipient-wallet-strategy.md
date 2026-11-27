@@ -16,6 +16,16 @@
 >
 > One claim here is **no longer true**: the flow is not self-custodial. Custody moves to
 > the orchestrator at step 3. See [the privacy model](../02-privacy-model.md).
+>
+> **The lever this ADR rests on has now been exercised, 2026-11-27.** A devnet
+> `simulateTransaction` of the real `depositForBurnWithHook` — fee payer
+> `GxVQ1n7DXnb…`, burn authority `75AjMdh7Gn1T…`, two different accounts — returned
+> `err: null` in 44,232 compute units. **A sponsor fee payer distinct from the burn
+> authority is accepted by this instruction's account layout**, which was the open
+> question that could have forced the user's wallet to fund the fresh wallet. Evidence in
+> [OQ-2](../03-open-questions.md#oq-2--can-we-build-and-land-depositforburnwithhook-from-solana-).
+> `FlowEngine.submitBridge` implements it and asserts the fresh wallet is never the fee
+> payer; no burn has landed yet.
 
 ## Context
 

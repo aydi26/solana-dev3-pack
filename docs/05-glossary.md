@@ -35,13 +35,15 @@ exists. Since the destination is the user's own account, this is a typo catcher 
 than a product blocker — but a typo is exactly the input that triggers an unrecoverable
 silent failure.
 
-**Orchestrator** — The service that performs steps 2 and 4–7. Derives and holds the
-fresh wallet, pays its fees, drives the bridge and the forward. **The user signs only
-steps 1 and 3.** It is also the trust weak point and holds custody between steps 3 and 7.
+**Orchestrator** — The service that performs steps 2 and 4–7, and that _builds_ steps 1
+and 3 for the browser to sign. Derives and holds the fresh wallet, pays its fees, drives
+the bridge and the forward, and persists every flow before acting so a restart resumes
+rather than guesses. **The user signs only steps 1 and 3, in one approval.** It is also
+the trust weak point and holds custody between steps 3 and 7.
 [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) puts it in an Intel TDX enclave and
 is accepted — **but not yet shipped**, so today it is a plainly trusted server, which is
-weaker than the earlier implementation this derives from. The service itself does not
-exist yet; only its TDX client does.
+weaker than the earlier implementation this derives from. `apps/orchestrator` exists and
+is wired; no flow has run through it against a live network.
 
 **Fresh wallet** — A Solana keypair derived per flow by the orchestrator at
 `lethe/orchestrator/fresh-wallet/<flowId>`, which holds its key. Receives the
@@ -240,7 +242,20 @@ only at the edges.
 program ID, with no private key.
 
 **Fee payer** — The account that pays for a transaction. **Can be different from the
-signers** — the mechanism that lets the fresh wallet transact with zero SOL.
+signers** — the mechanism that lets the fresh wallet transact with zero SOL. Confirmed for
+the CCTP burn by a devnet simulation with a sponsor distinct from the burn authority
+(**OQ-2**).
+
+**`signAllTransactions`** — The wallet-adapter method that signs several transactions in
+one approval. How steps 1 and 3 cost the user a single popup while remaining two separate
+transactions on chain. Optional in the adapter interface, so the UI falls back to two
+prompts and says so. See
+[ADR-0010](adr/0010-four-on-chain-transactions-is-the-floor.md).
+
+**Blockhash expiry** — A signed Solana transaction is only valid for a short window after
+the blockhash it names. It is why the one-approval flow has a recovery path: step 3 can go
+stale while step 1 confirms, which the orchestrator reports as `blockhash_expired` and the
+UI fixes with exactly one more signature.
 
 **Devnet USDC** — `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`. Not interchangeable
 with the mainnet mint, and the MagicBlock API defaults to the _mainnet_ mint even on
@@ -267,7 +282,8 @@ ADR-0009 ships) Phala are all inside the trust boundary.
 **"Self-custodial"** — Retired with the four-leg flow. The orchestrator holds the funds
 between steps 3 and 7; see [ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md).
 
-**"Works end to end"** — It does not. Step 5's instruction assembly and step 7 are
-unimplemented, and six open questions are unresolved.
+**"Works end to end"** — It has not been shown to. Every step is wired; no flow has run
+against a live network, no CCTP burn has landed, and no `usdSend` has been accepted. Say
+"wired, not live-verified" and name what would verify it.
 
 See [privacy model §7](02-privacy-model.md) for what we are allowed to claim.

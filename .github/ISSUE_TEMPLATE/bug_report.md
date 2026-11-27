@@ -35,4 +35,4 @@ labels: bug
 
 ## Privacy impact
 
-<!-- Did this leak, or could it leak, the link between wallet A and wallet B? -->
+<!-- Did this leak, or could it leak, the link between wallet A and the fresh wallet? -->

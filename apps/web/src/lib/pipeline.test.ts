@@ -21,7 +21,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DIFF_CAVEATS, DIFF_CONCLUSION, STEPS, buildDiffRows } from "./pipeline.js";
+import {
+  DIFF_CAVEATS,
+  DIFF_CONCLUSION,
+  STEPS,
+  buildDiffRows,
+  stepStatuses,
+  type LiveFlow,
+} from "./pipeline.js";
 
 const WEB_SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -127,6 +134,83 @@ describe("STEPS", () => {
       "POLL",
       "FORWARD",
     ]);
+  });
+});
+
+describe("stepStatuses", () => {
+  const flow = (over: Partial<LiveFlow> = {}): LiveFlow => ({
+    step: "intent",
+    status: "running",
+    signatures: {},
+    ...over,
+  });
+
+  it("lights the signature the user still owes while the record sits at INTENT", () => {
+    // The flow record stays at `step: "intent"` for the whole time the browser
+    // is collecting signatures, so this is the only window where the UI knows
+    // more than the orchestrator does.
+    const fresh = stepStatuses(flow());
+    expect(fresh.intent).toBe("completed");
+    expect(fresh.deposit).toBe("active");
+    expect(fresh.redistribute).toBe("pending");
+
+    const deposited = stepStatuses(flow({ signatures: { deposit: "sig1" } }));
+    expect(deposited.deposit).toBe("completed");
+    expect(deposited.redistribute).toBe("active");
+  });
+
+  it("does not read step 1 as done just because INTENT comes second in the list", () => {
+    // The display order is DEPOSIT, INTENT, REDISTRIBUTE and the execution
+    // order is INTENT, DEPOSIT, REDISTRIBUTE. A positional comparison against
+    // `step` would mark DEPOSIT completed before the user had signed anything.
+    expect(stepStatuses(flow()).deposit).not.toBe("completed");
+  });
+
+  it("never shows a user step as pending once the engine is driving", () => {
+    // `engine.start` runs after step 3 is submitted and
+    // `requireSignableFlow` refuses to build either transaction past it, so
+    // both are behind anything the engine reports.
+    const statuses = stepStatuses(flow({ step: "bridge", signatures: {} }));
+    expect(statuses.deposit).toBe("completed");
+    expect(statuses.redistribute).toBe("completed");
+    expect(statuses.unshield).toBe("completed");
+    expect(statuses.bridge).toBe("active");
+    expect(statuses.poll).toBe("pending");
+    expect(statuses.forward).toBe("pending");
+  });
+
+  it("treats PREFLIGHT as INTENT, because it has no row of its own", () => {
+    expect(stepStatuses(flow({ step: "preflight" })).intent).toBe("completed");
+  });
+
+  it("reads a finished flow as finished rather than as still running step 7", () => {
+    // `step: "forward", status: "done"` is the completion signal —
+    // `fundsLocation` has no terminal value. See `toStatusBody`.
+    const statuses = stepStatuses(
+      flow({ step: "forward", status: "done", signatures: { deposit: "a", redistribute: "b" } }),
+    );
+    expect(Object.values(statuses).every((status) => status === "completed")).toBe(true);
+  });
+
+  it("marks the step that failed as failed and leaves the rest alone", () => {
+    const statuses = stepStatuses(flow({ step: "unshield", status: "failed" }));
+    expect(statuses.unshield).toBe("failed");
+    expect(statuses.bridge).toBe("pending");
+    expect(statuses.redistribute).toBe("completed");
+  });
+
+  it("fails the step the browser stopped on, not the step the record is at", () => {
+    // A declined or expired signature is about step 1 or step 3; the record
+    // still says `intent`. `useFlowRun` synthesises the step, and nothing
+    // else in the system reports `deposit` or `redistribute` as current.
+    const statuses = stepStatuses(flow({ step: "redistribute", status: "failed" }));
+    expect(statuses.redistribute).toBe("failed");
+    expect(statuses.unshield).toBe("pending");
+  });
+
+  it("covers every row, so no step renders without a status", () => {
+    const statuses = stepStatuses(flow({ step: "poll" }));
+    for (const step of STEPS) expect(statuses[step.key]).toBeDefined();
   });
 });
 

@@ -31,11 +31,17 @@ names the **relay**, an account the orchestrator operates — not the user's des
 which is reached by a HyperCore-internal `usdSend` at step 7 and therefore never touches
 Solana.
 
-**No caller does that yet.** `buildBridgePlan` takes whatever `hyperCoreRecipient` it is
-given, and both `packages/core/src/flow.ts` and `apps/cli/src/commands/plan.ts` currently
-give it the **user's** destination. So the destination is still public on Solana, exactly
-as in the four-leg flow. Passing the relay is the caller's job and part of building the
-orchestrator; until then, do not describe the destination as hidden
+**One caller does that now, and one does not.** `buildBridgePlan` takes whatever
+`hyperCoreRecipient` it is given:
+
+| Caller                                              | Passes                     | Consequence                              |
+| --------------------------------------------------- | -------------------------- | ---------------------------------------- |
+| `FlowEngine.stepBridge` (`apps/orchestrator`)       | `record.relay`             | the destination stays off Solana         |
+| `packages/core/src/flow.ts`, `apps/cli/.../plan.ts` | the **user's** destination | the destination is encoded in `hookData` |
+
+The orchestrator also preflights the **relay** rather than the destination, which is the
+account the hook actually credits. Note that neither caller has landed a burn, so no
+`hookData` has reached a chain either way — do not describe the destination as hidden
 ([privacy model §7](../../docs/02-privacy-model.md)).
 
 ### 2. Burning towards a HyperCore account that does not exist
@@ -136,37 +142,63 @@ const plan = buildBridgePlan({
 
 console.log(plan.summary); // show this to the user BEFORE they sign
 
-// 4. Instruction. 🚧 Not implemented yet — see below.
-const ix = buildDepositForBurnWithHookInstruction(plan);
+// 4. Instruction. Implemented. The fee payer is a SEPARATE parameter from plan.owner.
+const eventData = Keypair.generate(); // fresh per burn — see below
+const ix = buildDepositForBurnWithHookInstruction(plan, {
+  feePayer: sponsor.publicKey,
+  messageSentEventData: eventData.publicKey,
+});
+const tx = new Transaction({ feePayer: sponsor.publicKey }).add(ix);
+tx.sign(sponsor, freshWallet, eventData); // three signers, three reasons
 ```
 
 The deliberate split: **all judgement lives in `buildBridgePlan`**, which is pure and
-fully unit-tested offline. The instruction builder is mechanical Anchor plumbing.
+fully unit-tested offline. The instruction builder is mechanical Anchor plumbing — account
+metas and the Borsh layout ported from Circle's own program sources, not re-derived.
 
-## What is not implemented
+Three things about that call that are easy to get wrong:
 
-`buildDepositForBurnWithHookInstruction` throws `NotImplementedError`. It needs:
+- **The fee payer is the sponsor, not `plan.owner`.** It is a separate parameter for that
+  reason. The fresh wallet holds zero SOL and the user's wallet must never fund it — see
+  [ADR-0004](../../docs/adr/0004-fresh-recipient-wallet-strategy.md). `owner` appears as a
+  non-writable signer; the sponsor appears as `event_rent_payer`, writable.
+- **`messageSentEventData` must be a fresh keypair per burn**, and must co-sign. The CCTP
+  program allocates its `MessageSent` account at that address, so reusing one collides
+  with the previous burn.
+- **No compute-budget instruction is needed.** The whole burn measured 44,232 of the
+  200,000 default compute units in devnet simulation.
 
-- The IDL for `CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe` — fetch from chain with
-  `anchor idl fetch`, or vendor from
-  [`circlefin/solana-cctp-contracts`](https://github.com/circlefin/solana-cctp-contracts).
-- PDA derivations: `token_messenger`, `remote_token_messenger` (seeded by destination
-  domain), `token_minter`, `local_token`, `message_transmitter`,
-  `message_sent_event_data`, `denylist_account`.
-- **Port, do not re-derive**, from
-  [Circle's reference example](https://github.com/circlefin/solana-cctp-contracts/blob/master/examples/v2/solana.ts).
+## What is verified, and what is not
 
-One non-obvious requirement: **the fee payer is the sponsor, not `plan.owner`.** The
-fresh wallet has zero SOL, and the user's wallet must never fund it — see
-[ADR-0004](../../docs/adr/0004-fresh-recipient-wallet-strategy.md).
+`buildDepositForBurnWithHookInstruction` is **implemented**. A read-only devnet
+`simulateTransaction` (`sigVerify: false`, nothing signed, nothing burned) returned
+`err: null` in 44,232 CU, with the 18-account layout accepted, every PDA resolved, the
+Borsh payload decoded, and — the one that mattered for ADR-0004 — **a sponsor fee payer
+distinct from the burn authority accepted.** The full log is in the module doc comment of
+[`src/bridge.ts`](src/bridge.ts) and in
+[OQ-2](../../docs/03-open-questions.md#oq-2--can-we-build-and-land-depositforburnwithhook-from-solana-).
 
-Tracked as **OQ-2** in [`docs/03-open-questions.md`](../../docs/03-open-questions.md).
+**A clean simulation is not a landed burn.** Still unverified: whether a submitted burn
+lands, whether Iris attests, whether the `cctp-forward` hook actually credits HyperCore,
+and the end-to-end latency. `FlowEngine.submitBridge` in `apps/orchestrator` assembles and
+sends the transaction; it has never been run against a cluster.
+
+Tracked as **OQ-2** (⏳ partial) in
+[`docs/03-open-questions.md`](../../docs/03-open-questions.md).
 
 ## Unverified constants
 
 The **testnet** `CctpForwarder` address (`0x02e39…E2a2`) came from Circle's
-Arbitrum-Sepolia how-to rather than from a reference page. Re-confirm it on a HyperEVM
-testnet explorer before any run — **OQ-3**.
+Arbitrum-Sepolia how-to rather than from a reference page. The `CoreDepositWallet` it
+calls is doc-sourced in the same way and we hold no constant for it at all. Re-confirm on
+a HyperEVM testnet explorer before any run — **OQ-3**.
+
+**That check was attempted on 2026-11-27 and could not be completed:**
+`https://rpc.hyperliquid-testnet.xyz/evm` did not answer at all (HTTP 000, a connection
+failure rather than a node error). So these addresses are still doc-sourced, and they are
+what `mintRecipient` and `destinationCaller` point at — the one mistake in this package
+whose failure mode is permanent loss. Find a working RPC or an explorer API, then run
+`spikes/03-verify-forwarder.ts`. Until then, **do not run a testnet bridge.**
 
 ## Constants
 
