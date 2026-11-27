@@ -12,6 +12,8 @@
     "build": "tsc --build"
   },
   "dependencies": {
-    "@lethe/config": "workspace:*"
+    "@lethe/config": "workspace:*",
+    "@noble/curves": "^1.9.1",
+    "@noble/hashes": "^1.8.0"
   }
 }
