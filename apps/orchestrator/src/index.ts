@@ -10,9 +10,14 @@
  *   5. flow store      — durable records loaded before we accept new work
  *   6. resume          — drive anything a previous process left mid-flight
  *   7. listen
+ *   8. faucet top-up   — optional, devnet, off by default
  *
  * Resume happens *before* the socket opens so that a restart finishes what it
  * started rather than racing a fresh intent for the same relay.
+ *
+ * The top-up loop comes *last* on purpose: it is an operator convenience that
+ * talks to a third party, and nothing about it should be able to delay the
+ * moment the pipeline starts accepting work.
  */
 
 import { resolve } from "node:path";
@@ -22,6 +27,7 @@ import { assertSafeToOperate, loadOrchestratorConfig } from "./config.js";
 import { FlowEngine } from "./engine.js";
 import { loadKeys } from "./keys.js";
 import { describe, logger } from "./log.js";
+import { startDevnetTopupBot } from "./faucet-topup.js";
 import { createServer } from "./server.js";
 import { FlowStore } from "./store.js";
 import { TeeClient } from "./tee.js";
@@ -41,6 +47,20 @@ export type { KeyProvenance, OrchestratorKeys, RelaySigner } from "./keys.js";
 export { createIntent } from "./intent.js";
 export type { IntentResponse } from "./intent.js";
 export { buildRouter, createServer, Router, toStatusBody } from "./server.js";
+export {
+  createDevnetTopupBot,
+  createFaucetTopupBot,
+  requestCircleDrip,
+  startDevnetTopupBot,
+} from "./faucet-topup.js";
+export type {
+  CircleDripOutcome,
+  FaucetTopupBot,
+  FaucetTopupState,
+  TopupRunOutcome,
+} from "./faucet-topup.js";
+export { reclaimWallets, collectKeypairPaths, planReclaim } from "./faucet-reclaim.js";
+export type { ReclaimSummary, ReclaimWalletResult } from "./faucet-reclaim.js";
 export type {
   FaucetRegistrar,
   RequestContext,
@@ -108,8 +128,20 @@ export async function main(): Promise<void> {
     });
   });
 
+  // Optional, devnet-only, and off unless both LETHE_FAUCET_TOPUP_ENABLED and
+  // CIRCLE_API_KEY are set. Returns null — with a logged reason — rather than
+  // throwing, because a misconfigured faucet convenience must never be the thing
+  // that stops this service from running the pipeline.
+  const topupBot = startDevnetTopupBot({
+    network: config.network,
+    solanaRpcUrl: config.solanaRpcUrl,
+  });
+
   const shutdown = (signal: string) => {
     logger.info(`${signal} received; closing the listener.`);
+    // The top-up loop is the one thing worth stopping eagerly: its durable state
+    // means a restart resumes the cooldown rather than re-requesting.
+    topupBot?.stop();
     // In-flight flows keep running: the store knows where each one is, so a
     // hard stop is recoverable. Dropping the socket mid-burn is not.
     server.close(() => process.exit(0));

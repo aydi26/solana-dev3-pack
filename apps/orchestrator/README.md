@@ -104,7 +104,7 @@ errand: a new wallet needs devnet SOL for fees and devnet USDC to move, and this
 endpoint is both, from one button.
 
 Implementation: [`src/faucet.ts`](src/faucet.ts). Tests:
-[`src/faucet.test.ts`](src/faucet.test.ts) — 50 of them, all offline.
+[`src/faucet.test.ts`](src/faucet.test.ts) — 51 of them, all offline.
 
 ```jsonc
 // request
@@ -113,10 +113,10 @@ Implementation: [`src/faucet.ts`](src/faucet.ts). Tests:
 // 200
 {
   "sol": "0.1",                        // SOL actually sent; "0" if the leg was skipped
-  "usdc": "25",
+  "usdc": "10",                        // LETHE_FAUCET_USDC_AMOUNT; 10 by default
   "solSignature": "…",                 // null when the SOL leg did not run
   "usdcSignature": "…",                // always present on a 200
-  "remaining": "475",                  // treasury USDC left, floored to whole USDC
+  "remaining": "490",                  // treasury USDC left, floored to whole USDC
   "ataCreated": true,                  // we created the recipient's token account
   "solNote": "skipped: already holds 1.4 SOL", // only when solSignature is null
 }
@@ -140,9 +140,19 @@ fix.
 #### Why a treasury wallet and not a mint
 
 Circle holds the mint authority for devnet USDC, so **nothing here can mint it**.
-The faucet transfers from a pre-funded treasury wallet that an operator seeds by
-hand from [faucet.circle.com](https://faucet.circle.com). That pot is finite,
-which is why every success reports `remaining` — the UI can show it draining.
+The faucet transfers from a pre-funded treasury wallet. That pot is finite, which
+is why every success reports `remaining` — the UI can show it draining.
+
+Three things put USDC into it, in ascending order of how much work they are:
+
+| Source                                                   | What it costs you                     |
+| -------------------------------------------------------- | ------------------------------------- |
+| [`pnpm faucet:reclaim`](#pnpm-faucetreclaim---recycling) | one command, no account               |
+| [the top-up bot](#the-top-up-bot)                        | a Circle API key, upgraded to mainnet |
+| [faucet.circle.com](https://faucet.circle.com) by hand   | a browser visit every two hours       |
+
+**Reclaim first.** Devnet USDC is not consumed by testing, so most of what the
+faucet hands out is still sitting in a wallet whose keypair you already have.
 
 #### The SOL leg usually fails, and that is expected
 
@@ -187,6 +197,11 @@ setting that cannot drain anything.
   before the response. Watching the airdrop land is the client's business.
 - **One claim per address per hour, persisted.** A restart does not reset it; the
   claim is written _before_ the transfer and rolled back if the transfer fails.
+- **A claim is 10 USDC, not 25.** `MIN_FLOW_AMOUNT` is 5, so 10 is two complete
+  minimum flows with headroom — or one plus the 1 USDC HyperCore activation fee
+  and change. The old 25 funded five minimum flows per claim, which made a
+  500 USDC pot 20 claims instead of 50. Override with
+  `LETHE_FAUCET_USDC_AMOUNT`.
 - **Devnet only, hard guard.** On any other network the handler answers 503 to
   everything and never reads the treasury key. The mainnet USDC mint does not
   appear anywhere in `faucet.ts`.
@@ -238,57 +253,318 @@ Lethe devnet faucet — treasury status
   rpc                https://api.devnet.solana.com
   treasury           9xQe…vT4k
   claim store        /home/me/lethe/.lethe/faucet-claims.json
-  per claim          25 USDC + 0.1 SOL, once per address per 3600s
+  per claim          10 USDC + 0.1 SOL, once per address per 3600s
   SOL source         cluster airdrop only — 0.00204428 SOL per claim
 
   SOL balance        1.98 SOL
-  USDC balance       475 USDC
+  USDC balance       190 USDC
 
   claims served      1 to 1 address(es)
-  USDC dispensed     25 USDC
+  USDC dispensed     10 USDC
 
   claims remaining   ~19   (limited by USDC)
                        USDC covers 19, SOL covers 966
 
-Top up
+Top-up bot
 
-  USDC  https://faucet.circle.com → Solana Devnet → paste the treasury pubkey
-        20 USDC per request, one request every 2 hours per address.
-        25 USDC per claim, so one claim costs 1.25 requests.
+  target             200 USDC — skips while the treasury is at or above it
+  cadence            one attempt per 8640s at most (floor 3600s, Circle published 10/day/account)
+  state file         /home/me/lethe/.lethe/faucet-topup.json
+
+  last attempt       2026-11-27T09:14:02.511Z
+  last claim         2026-11-27T09:14:02.511Z
+  next eligible      2026-11-27T11:38:02.511Z
+  total claimed      20 USDC over 1 drip(s)
+  last X-Request-Id  6f1a4c2e-0b3d-4e5f-8a9b-1c2d3e4f5a6b
+
+Refill by hand
+
+  USDC  pnpm faucet:reclaim --dir .lethe/wallets
+        Sweep spent test wallets back. Devnet USDC is not consumed by
+        testing — only the step 5 burn destroys it — so this is usually
+        the cheapest source there is. Dry run by default.
+
+        https://faucet.circle.com → Solana Devnet → the treasury pubkey
+        20 USDC per request, one every 2 hours per address. At 10 USDC per
+        claim that is 2 claims per request.
   SOL   https://faucet.solana.com → paste the treasury pubkey
-        `solana airdrop` against the public devnet RPC is no longer served.
+        `solana airdrop` against the public devnet RPC is no longer served,
+        and Circle's web faucet does not dispense native SOL at all.
 ```
 
-Read-only; signs nothing. `--json` for scripting. Lives in
-[`src/faucet-status.ts`](src/faucet-status.ts) rather than `apps/cli` because it
-is an orchestrator operations tool, not part of the demo flow.
+Read-only; signs nothing, and never reads `CIRCLE_API_KEY` at all. `--json` for
+scripting. Lives in [`src/faucet-status.ts`](src/faucet-status.ts) rather than
+`apps/cli` because it is an orchestrator operations tool, not part of the demo
+flow.
 
-#### What the operator has to provide
+### The top-up bot
 
-Per claim the treasury spends **25 USDC** and either ~0.00204 SOL (airdrop path:
+An optional loop inside this process that refills the treasury from Circle's
+authenticated faucet API, so that assembling a pot is not two days of visiting a
+web page every two hours.
+
+Implementation: [`src/faucet-topup.ts`](src/faucet-topup.ts). Tests:
+[`src/faucet-topup.test.ts`](src/faucet-topup.test.ts) — 42, all offline,
+`fetch` injected.
+
+```http
+POST https://api.circle.com/v1/faucet/drips
+Authorization: Bearer <PREFIX:ID:SECRET>
+X-Request-Id: <uuid v4>
+Content-Type: application/json
+
+{ "address": "<treasury pubkey base58>", "blockchain": "SOL-DEVNET",
+  "usdc": true, "native": true }
+
+204 No Content   success, empty body, X-Request-Id header
+400              { "code": <int>, "message": "<string>" }, X-Request-Id header
+403              in practice: the account has not been upgraded to mainnet
+```
+
+`native: true` matters more than it looks. `requestAirdrop` answers 410 on the
+public devnet RPC, **and Circle's web faucet dispenses no native SOL at all** —
+its Solana entry offers USDC and EURC only. This endpoint is therefore the only
+programmatic source of devnet SOL we have. It is a thin one: 0.01 SOL per drip
+against the 0.1 a claim hands out, so SOL still mostly comes from
+[faucet.solana.com](https://faucet.solana.com).
+
+#### You need a Circle API key, and the key needs an upgraded account
+
+Circle's own page says it plainly: **"Calling the `/v1/faucet/drips` API requires
+upgrading to mainnet."** A plain testnet developer account answers **403** to
+this endpoint with any key — restricted, standard, or absent — even though only
+400 is documented. That is the single most likely thing to go wrong, so the bot
+says so in the failure message rather than leaving you to find out.
+
+What the upgrade actually involves, from Circle's own (since-deleted)
+documentation:
+
+> Within your Circle Developer Account, click **UPGRADE TO PROD**. You'll be
+> directed to select whether you want to upgrade **as an individual or a
+> business**. […] Confirm personal information; Pricing and payment; Account
+> security; Accept Terms! Once your information is submitted, you'll receive
+> access to Circle's Production environment **within minutes**.
+
+So: **not onerous.** No legal entity required — individual is an explicit
+option — no business website, no application form, no review period. It does ask
+for personal information and a payment method, and new users are sanctions-
+screened. Circle Wallets pricing is free below 1000 monthly active wallets, so a
+faucet bot costs nothing: you are attaching a card, not spending on it.
+
+If you would rather not hand Circle a payment method for a devnet convenience,
+that is a reasonable call. `pnpm faucet:reclaim` plus the web faucet needs no
+account at all and recovers more USDC than the bot pulls in. Leave
+`CIRCLE_API_KEY` empty and the bot logs one line at boot explaining itself.
+
+#### The rate limit, as far as it can be established
+
+| Claim                                            | Status                                 |
+| ------------------------------------------------ | -------------------------------------- |
+| Ten requests per developer **account** per 24 h  | documented, then **deleted** by Circle |
+| ~20 USDC + 0.01 SOL per drip on `SOL-DEVNET`     | same deleted page                      |
+| A 429 response for this endpoint                 | **not** declared in Circle's spec      |
+| A `Retry-After` header anywhere in Circle's docs | **zero** occurrences                   |
+| "5–10 claims per day per key"                    | hearsay; no first-party source         |
+
+Note the unit on the real figure: per _account_, not per key and not per
+address. Rotating keys inside one account buys nothing, and requesting to
+several addresses you control draws on the same budget.
+
+The live API reference states no limit at all. So the bot is built for a limit
+it cannot see:
+
+- **Default interval 8640s** = `86400 / 10`, the published budget spread evenly.
+- **Hard floor 3600s.** `LETHE_FAUCET_TOPUP_INTERVAL_SECONDS` can raise it and
+  cannot lower it; a smaller value is clamped up rather than rejected, because a
+  config typo must not be able to produce a request loop.
+- **`Retry-After` honoured** when present, clamped up to the floor. It probably
+  never will be present.
+- **Exponential backoff on every refusal, including 400.** A 400 means Circle
+  refused on the merits, and hammering that is abuse rather than resilience.
+- **Stops after `LETHE_FAUCET_TOPUP_MAX_FAILURES`** (default 5) and says why.
+
+#### Boundaries it does not cross
+
+- **It never touches the captcha on `faucet.circle.com`.** No browser, no
+  captcha-solving service, no HTML scraping, no fallback of any kind. That
+  captcha is an anti-abuse control on a shared free resource; the authenticated
+  API is the sanctioned path, and when the API is unavailable the bot **reports
+  and stops**. If a change to this module starts to look like a workaround for
+  the captcha, the answer is still "report and stop".
+- **It never claims when it does not need to.** The treasury balance is read
+  first and a balance at or above `LETHE_FAUCET_TOPUP_TARGET_USDC` skips the
+  drip entirely. A faucet claim you did not need is one someone else could have
+  had.
+- **It never logs the key**, not even truncated, and it is not in the state file
+  either. There are tests for both.
+- **It never holds key material.** It needs the treasury _pubkey_: it reads a
+  balance and asks Circle to send money to an address. No signing, so no
+  keypair.
+- **Devnet only.** Hard guard, like the handler.
+
+#### Durable state
+
+`.lethe/faucet-topup.json`, atomic writes, the same pattern as the claim store
+and the flow store. Last attempt, last success, next eligible attempt,
+consecutive failures, drips, total claimed, last `X-Request-Id`, last error.
+
+The cooldown lives in that file rather than in memory, which is the whole point:
+a process that forgets its cooldown on restart is a process that asks Circle for
+money every time you edit a source file. `pnpm faucet:status` reads the same
+file.
+
+`totalClaimedUsdc` is `drips × 20 USDC` — **expected, not measured.** A 204
+carries no body, so the bot cannot know what arrived; the treasury balance on
+the next pass is the truth, and `faucet:status` prints both next to each other.
+
+#### Wiring
+
+Started last in the boot sequence, after the socket opens, because an operator
+convenience that talks to a third party must never delay the moment the pipeline
+accepts work.
+
+```ts
+const topupBot = startDevnetTopupBot({
+  network: config.network,
+  solanaRpcUrl: config.solanaRpcUrl,
+});
+// returns null — with a logged reason — when it is not going to run
+```
+
+### `pnpm faucet:reclaim` — recycling
+
+**Devnet USDC is not consumed by testing.** Steps 1–4 move it: wallet A's
+balance becomes an ephemeral balance, becomes a different ephemeral balance,
+becomes wallet B's base-layer balance. Only **step 5, the CCTP burn, actually
+destroys it.** So every test run that stops before the burn — which is most of
+them, because the UI and steps 1–4 are what you iterate on — leaves its USDC
+sitting in a wallet B whose keypair is already on disk at `.lethe/wallets/`.
+
+Recovering that is worth more than the top-up bot. 20 USDC every two hours is a
+trickle; one reclaim pass over a day's testing is most of a pot back.
+
+Implementation: [`src/faucet-reclaim.ts`](src/faucet-reclaim.ts), CLI in
+[`src/faucet-reclaim-cli.ts`](src/faucet-reclaim-cli.ts). Tests:
+[`src/faucet-reclaim.test.ts`](src/faucet-reclaim.test.ts) — 28, all offline.
+
+```bash
+pnpm faucet:reclaim --dir .lethe/wallets             # dry run — the default
+pnpm faucet:reclaim --dir .lethe/wallets --execute   # actually sweep
+pnpm faucet:reclaim ./wallet-b-7Kq2mN4x.json --execute
+```
+
+| Option                  | Effect                                                            |
+| ----------------------- | ----------------------------------------------------------------- |
+| `--dir <path>`          | sweep the immediate `*.json` children of `<path>`. Not recursive. |
+| `--execute`, `--yes`    | actually move funds. Without it, nothing moves.                   |
+| `--dry-run`             | the default, stated explicitly for scripts.                       |
+| `--keep-token-accounts` | leave emptied token accounts open, forgoing their rent.           |
+| `--json`                | machine-readable output.                                          |
+
+What it does per wallet, in one transaction: `TransferChecked` the USDC to the
+treasury's token account, `CloseAccount` the now-empty ATA with its ~0.00204 SOL
+of rent going straight to the treasury, then `SystemProgram.transfer` the surplus
+SOL. One transaction per wallet, not one for all of them — a wallet can only sign
+for itself, and batching would let one bad account fail the whole pass.
+
+#### The five rules it is built to
+
+1. **Dry run by default.** Nothing moves without `--execute`. The default output
+   is a plan, which is also the only sensible thing to read before letting
+   something sweep eight wallets.
+2. **It never touches a wallet it was not given.** Paths and directories come
+   from the command line. There is no filesystem scan and no walking up from the
+   cwd. A named directory expands to its immediate `*.json` children and no
+   deeper — "sweep everything under here" is how you accidentally sweep a real
+   keypair that happened to be filed nearby.
+3. **Each wallet pays its own way.** The wallet being swept is the fee payer and
+   the sole signer, so rule 4 of [`CLAUDE.md`](../../CLAUDE.md) holds by
+   construction rather than by review.
+4. **The rent-exempt minimum is respected.** The SOL sweep leaves the wallet at
+   `getMinimumBalanceForRentExemption(0)` plus two signature fees of headroom,
+   never at zero. Below that threshold it sweeps nothing and says so; dust under
+   four signature fees is left alone unless the transaction is happening anyway
+   for the USDC, in which case the fee is already sunk and the surplus rides
+   along free.
+5. **A token account is closed only when it is empty** — and the SPL program
+   enforces that independently of anything this code believes, so a short
+   transfer reverts the whole transaction rather than stranding a remainder in a
+   dead account.
+
+#### Devnet only, and this one is not just hygiene
+
+A sweep writes a **public** transaction from wallet B to the treasury. On devnet
+that is play money and nobody cares. On mainnet it would be a privacy leak: it
+links every swept wallet B to one well-known address, which is precisely the
+edge this product exists not to create. See
+[ADR-0004](../../docs/adr/0004-fresh-recipient-wallet-strategy.md) and
+[the privacy model](../../docs/02-privacy-model.md). The guard is a product
+requirement, not a formality.
+
+#### What it reports
+
+Per wallet: what was found, what was swept, and what was skipped with the
+reason. A wallet with no token account is skipped cleanly. A keypair that will
+not load is skipped, not fatal. A sweep that fails is reported against that
+wallet and the pass continues; the exit code is non-zero so a script notices.
+
+### What the operator has to provide
+
+Per claim the treasury spends **10 USDC** and either ~0.00204 SOL (airdrop path:
 transfer fee plus token-account rent) or ~0.102 SOL (fallback path).
 
-| Resource    | Where it comes from                                           | Rate                                           | 1 claim costs     |
-| ----------- | ------------------------------------------------------------- | ---------------------------------------------- | ----------------- |
-| devnet USDC | [faucet.circle.com](https://faucet.circle.com), Solana Devnet | 20 USDC per request, one request per 2 h       | **1.25 requests** |
-| devnet SOL  | [faucet.solana.com](https://faucet.solana.com)                | 2 requests per 8 h, more with a GitHub sign-in | ~0.002 or ~0.102  |
+| Resource    | Where it comes from                                           | Rate                                           | 1 claim costs    |
+| ----------- | ------------------------------------------------------------- | ---------------------------------------------- | ---------------- |
+| devnet USDC | `pnpm faucet:reclaim`                                         | whatever testing left behind                   | **~0 net**       |
+| devnet USDC | `/v1/faucet/drips` via the bot                                | 20 USDC per drip, ~10 drips/day/account        | **0.5 drips**    |
+| devnet USDC | [faucet.circle.com](https://faucet.circle.com), Solana Devnet | 20 USDC per request, one request per 2 h       | **0.5 requests** |
+| devnet SOL  | [faucet.solana.com](https://faucet.solana.com)                | 2 requests per 8 h, more with a GitHub sign-in | ~0.002 or ~0.102 |
 
-**USDC is what runs dry, and its refill rate is the real constraint.** Circle's
-faucet gives 20 USDC every two hours per address, and a claim costs 25 — so each
-claim you want available is about 2.5 hours of faucet cooldown. Targets:
+#### Hand-seeding, if that is all you have
 
-| Treasury USDC | Claims | Circle requests | Wall-clock to assemble |
-| ------------: | -----: | --------------: | ---------------------- |
-|            50 |      2 |               3 | ~4 h                   |
-|           200 |      8 |              10 | ~18 h                  |
-|           500 |     20 |              25 | ~48 h                  |
+20 USDC every two hours, 10 USDC per claim — so **one request buys two claims**,
+and one hour of cooldown buys one. That is half of what the old 25 USDC claim
+cost:
 
-**Start seeding early.** If you need a pot faster than that, request to several
-addresses you control in parallel and consolidate them into the treasury, or ask
-in Circle's Discord — their own FAQ points there for higher limits.
+| Treasury USDC | Claims | Circle requests | Wall-clock to assemble | Was (at 25/claim) |
+| ------------: | -----: | --------------: | ---------------------- | ----------------- |
+|            50 |      5 |               3 | ~4 h                   | 2 claims          |
+|           100 |     10 |               5 | ~8 h                   | 4 claims          |
+|           200 |     20 |              10 | ~18 h                  | 8 claims          |
+|           500 |     50 |              25 | ~48 h                  | 20 claims         |
+
+#### How much seed USDC we actually need
+
+With 10 USDC claims **and** recycling, the question changes shape. The treasury
+no longer has to cover every test that will ever run — only the USDC in flight at
+any moment, plus whatever genuinely burns:
+
+```
+seed = (claims in flight at once × 10) + (end-to-end burns before the next refill × 10)
+```
+
+Everything in the first term comes back the moment you run reclaim, because
+steps 1–4 move USDC rather than consuming it. Only the second term is a real
+expense, and it is one 10 USDC claim per _successful_ step-5 burn.
+
+So for a realistic hackathon shape — up to ten wallets funded at once, five full
+end-to-end demos between refills:
+
+| Need                               | USDC | Circle requests | Wall-clock |
+| ---------------------------------- | ---: | --------------: | ---------- |
+| 10 claims in flight, recycled      |  100 |               5 | ~8 h       |
+| \+ 5 real burns of headroom        |  150 |               8 | ~14 h      |
+| comfortable, rarely think about it |  200 |              10 | ~18 h      |
+
+**150 USDC is the number**, against 500 before this change. Eight web-faucet
+requests instead of twenty-five, and well under one day of the bot's published
+allowance. The UI-and-steps-1–4 work that makes up most of the testing is
+self-sustaining: run `pnpm faucet:reclaim --execute` at the end of a session and
+the pot comes back.
 
 SOL is comfortable either way: 2 SOL is ~980 claims on the airdrop path, ~19 on
-the fallback path. One or two visits to the Solana faucet covers it.
+the fallback path, and reclaim returns most of it. One or two visits to the
+Solana faucet covers it.
 
 Setup, once:
 
@@ -301,19 +577,29 @@ solana-keygen pubkey ~/.config/solana/lethe-faucet-treasury.json   # copy this
 #    `solana airdrop` against the public devnet RPC is no longer served.
 
 # 3. USDC — https://faucet.circle.com, chain "Solana Devnet", same pubkey.
-#    20 USDC per request, every 2 hours. Repeat until `pnpm faucet:status`
-#    reports the number of claims you want.
+#    20 USDC per request, every 2 hours. Eight requests is 150 USDC, which is
+#    enough — see the arithmetic above.
 
 # 4. point the orchestrator at it
 echo 'LETHE_FAUCET_TREASURY_KEYPAIR_PATH=~/.config/solana/lethe-faucet-treasury.json' >> .env
 
-# 5. confirm
+# 5. optional: let the bot keep it topped up. Needs a Circle account upgraded
+#    to mainnet — see "You need a Circle API key" above.
+# echo 'LETHE_FAUCET_TOPUP_ENABLED=true' >> .env
+# echo 'CIRCLE_API_KEY=…' >> .env
+
+# 6. confirm
 pnpm faucet:status
+
+# 7. at the end of a testing session, put it back
+pnpm faucet:reclaim --dir .lethe/wallets            # look first
+pnpm faucet:reclaim --dir .lethe/wallets --execute
 ```
 
-The operator learns it has run dry three ways: `pnpm faucet:status` prints a
+The operator learns it has run dry four ways: `pnpm faucet:status` prints a
 `DRY` warning at zero and `LOW` under five claims; the server logs
-`treasury holds … USDC, a claim needs 25 … Top it up` on every refusal; and the
+`treasury holds … USDC, a claim needs 10 … Refill it` on every refusal, naming
+reclaim first; the top-up bot's state says whether it is still trying; and the
 UI's `remaining` counts down to `0` in front of the user.
 
 ## Non-negotiable requirements
