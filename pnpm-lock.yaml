@@ -148,6 +148,12 @@ importers:
       '@lethe/config':
         specifier: workspace:*
         version: link:../config
+      '@noble/curves':
+        specifier: ^1.9.1
+        version: 1.9.7
+      '@noble/hashes':
+        specifier: ^1.8.0
+        version: 1.8.0
 
   packages/magicblock:
     dependencies:

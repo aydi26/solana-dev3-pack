@@ -127,15 +127,131 @@ Declaring success at the burn is wrong in both directions. It over-reports when 
 forwarding leg fails, and it under-sells a working demo: watching the balance tick up on
 the destination is the moment the flow becomes believable to an audience.
 
+## Forwarding the credit — step 7
+
+Steps 5 and 6 leave the user's USDC in the **relay's** HyperCore account, which is
+the worst possible place for it. `usdSend` is what gets it out.
+
+```ts
+import { usdSend } from "@lethe/hyperliquid";
+
+const result = await usdSend({
+  network: "devnet",
+  destination: userAccount, // the account the user trades from
+  amount: 5_000_000n, // base units, as everywhere else
+  privateKey: relayEvmKey, // secp256k1 — an EVM key, not a Solana keypair
+});
+
+result.raw; // the /exchange response, verbatim
+result.digest; // the EIP-712 digest that was signed
+result.request; // exactly what went on the wire, nonce included
+result.check; // the preTransferCheck that gated the send
+```
+
+`{"status":"err"}` throws `UsdSendFailedError` with the server's own words in the
+message and the envelope in `detail.raw`. That text is the only diagnostic a
+rejected action produces — a stale nonce, a thin balance and a bad signature all
+arrive the same way — so it is never summarised away.
+
+### Why it does not call `preflightRecipient`
+
+It calls `preTransferCheck` directly and refuses on `userExists: false` or
+`isSanctioned: true`. The gate has no bypass. But the preflight above would be the
+wrong gate, for three reasons worth stating so nobody "fixes" it:
+
+1. `preflightRecipient` queries the **mainnet** info API on a devnet run, because
+   Circle's sandbox enforces mainnet existence. No Circle here — a testnet
+   `usdSend` credits a _testnet_ account.
+2. It passes the recipient as its own `source`. We have a real sender, and naming
+   it is what makes the returned `fee` mean anything.
+3. Its failure text explains that a CCTP burn would vanish. True for step 5,
+   misleading here: this is a readable error and the relay keeps the funds.
+
+### The EIP-712 part, and how it was verified
+
+`usdSend` is a _user-signed_ action: EIP-712 typed data over secp256k1, POSTed to
+`/exchange`. We build the digest by hand — `ethers` and `viem` are both too heavy
+for a client that has to stay importable from a browser bundle, and the encoding
+is four keccak calls. The price of that is a failure mode with no error message:
+a wrong digest yields a valid signature _by some other key_, and the server says
+only that that key must deposit first.
+
+So it is pinned three ways, in `usdsend.test.ts`:
+
+| Check                                                                                                                                      | What it rules out                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| Reproduces the published `test_sign_usd_transfer_action` vector from Hyperliquid's Python SDK — same key, same message, same `r`, `s`, `v` | every encoding error at once, against `eth_account` |
+| Recovers the signer's address from that signature and our digest                                                                           | a digest that merely happens to be self-consistent  |
+| `keccak256("")` and the `EIP712Domain` type hash published in Solady, solbase and OpenZeppelin                                             | a SHA3-vs-keccak mix-up, a wrong domain type string |
+
+And it is confirmed by the server itself: a `usdSend` signed with a random
+unfunded key comes back as `"Must deposit before performing actions. User: 0x…"`
+naming **the address we derived locally**. Hyperliquid recovered our signer from
+our digest. That probe costs nothing and is worth repeating whenever the encoding
+is touched.
+
+### `signatureChainId` is not the network
+
+The one real trap. `signatureChainId` is the chain the _wallet_ thinks it is
+signing for; Hyperliquid's own SDK hardcodes `0x66eee` on both networks and
+comments that it "can be any chain", while the web frontend sends `0xa4b1`. What
+stops a testnet signature replaying on mainnet is `hyperliquidChain`, the string
+_inside_ the signed struct. The only invariant is
+
+```
+domain.chainId === Number(action.signatureChainId)
+```
+
+so `usdSendDomain` derives one from the other rather than letting a caller pass
+both and desync them. `hyperliquidChain` comes from `network` and is never taken
+from a caller.
+
+**Mainnet throws.** Not because the encoding is unknown — it is network-agnostic
+and tested for both — but because nothing here has run on mainnet and OQ-6 is
+still open. Record a mainnet run in `docs/03-open-questions.md` before removing
+the guard.
+
+### Lower-level pieces
+
+`signUsdSend` builds and signs without touching the network; `postExchange` posts
+a signed request and returns the body verbatim. Together they are what a spike
+uses to probe a destination the product gate refuses — which is OQ-5's original
+question. `postExchange` is never retried: the action carries a nonce, and a
+retry after a timeout is indistinguishable from a success we did not see. Re-read
+the balance instead.
+
+### Still unverified
+
+Nothing below can be answered without a funded relay account:
+
+- whether `usdSend` charges a fee, and whether it comes out of the transfer —
+  `preTransferCheck` returns a `fee` field, and step 7 surfaces it in
+  `result.check` without interpreting it. One observation so far: on testnet a
+  destination that does **not** exist reports `fee: "1.0"`, which is the
+  activation fee, not a transfer fee. What an existing destination reports is
+  the number that matters and it needs a funded run;
+- whether there is a minimum transfer, so no minimum is enforced;
+- the rate limit a rotating relay pool would hit;
+- how fast `clearinghouseState` reflects the credit. `spikes/05-hypercore-usdsend.ts`
+  measures it with `waitForCredit`.
+
+## Dependencies
+
+`@lethe/config`, plus `@noble/curves` and `@noble/hashes` for step 7's signature.
+Both are already in the lockfile via `@solana/web3.js`, both are zero-dependency
+and browser-safe, and between them they are ~90 kB against ethers' ~1 MB. The
+rule they are an exception to still holds: **no wallet library in this package.**
+
 ## Endpoints
 
-| Network | URL                                        |
-| ------- | ------------------------------------------ |
-| mainnet | `https://api.hyperliquid.xyz/info`         |
-| testnet | `https://api.hyperliquid-testnet.xyz/info` |
+| Network | URL                                   |
+| ------- | ------------------------------------- |
+| mainnet | `https://api.hyperliquid.xyz`         |
+| testnet | `https://api.hyperliquid-testnet.xyz` |
 
-Requests are `POST` with a JSON body and a 10-second timeout. A transport failure
-throws — it never degrades to "probably fine".
+`/info` for reads, `/exchange` for `usdSend`. Requests are `POST` with a JSON body
+and a 10-second timeout. A transport failure throws — it never degrades to
+"probably fine".
 
 ## Tests
 
