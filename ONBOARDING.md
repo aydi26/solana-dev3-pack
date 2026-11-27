@@ -7,6 +7,12 @@ not spend an hour debugging a healthy dependency.
 
 Read [`CONTEXT.md`](CONTEXT.md) first for the architecture. Read this for the setup.
 
+For **amounts, costs and lead times** — how much devnet USDC, how much real money, how
+many hours before each item is usable, and what fails without it — see
+[`docs/09-funding.md`](docs/09-funding.md). This file says who gets what and what is
+currently broken; that one is the shopping list. Keep the numbers in one place: if you
+find yourself editing an amount here, edit it there instead.
+
 ---
 
 ## Hour one: start the slow things

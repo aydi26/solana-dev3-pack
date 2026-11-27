@@ -120,32 +120,41 @@ That sentence is the source of [privacy model §3.2 and §3.3](02-privacy-model.
 
 ## Hyperliquid
 
-| Page                                                                                                                                        | What we took from it                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| [Hyperliquid API docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api)                                                  | Info endpoint. Mainnet and testnet base URLs.                                                                       |
-| [`preTransferCheck` reference](https://www.quicknode.com/docs/hyperliquid/info-endpoints/preTransferCheck)                                  | Response fields: `userExists`, `isSanctioned`, `fee`, `userHasSentTx`. **The basis of PREFLIGHT.**                  |
-| [Withdraw USDC from HyperCore to Solana](https://developers.circle.com/cctp/howtos/withdraw-usdc-from-hypercore-to-solana)                  | The reverse direction, for reference. Confirms HyperCore→Solana withdrawals are **not** supported by the forwarder. |
-| [Exchange endpoint](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint)                                   | `usdSend` as a user-signed action: EIP-712 typed data POSTed to `/exchange`. Step 7.                                |
-| [`hyperliquid-python-sdk` `signing.py`](https://github.com/hyperliquid-dex/hyperliquid-python-sdk/blob/master/hyperliquid/utils/signing.py) | `USD_SEND_SIGN_TYPES` field order, and the published `test_sign_usd_transfer_action` vector our digest reproduces.  |
+| Page                                                                                                                                        | What we took from it                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Hyperliquid API docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api)                                                  | Info endpoint. Mainnet and testnet base URLs.                                                                                              |
+| [`preTransferCheck` reference](https://www.quicknode.com/docs/hyperliquid/info-endpoints/preTransferCheck)                                  | Response fields: `userExists`, `isSanctioned`, `fee`, `userHasSentTx`. **The basis of PREFLIGHT.**                                         |
+| [Withdraw USDC from HyperCore to Solana](https://developers.circle.com/cctp/howtos/withdraw-usdc-from-hypercore-to-solana)                  | The reverse direction, for reference. Confirms HyperCore→Solana withdrawals are **not** supported by the forwarder.                        |
+| [Exchange endpoint](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint)                                   | `usdSend` as a user-signed action: EIP-712 typed data POSTed to `/exchange`. Step 7.                                                       |
+| [`hyperliquid-python-sdk` `signing.py`](https://github.com/hyperliquid-dex/hyperliquid-python-sdk/blob/master/hyperliquid/utils/signing.py) | `USD_SEND_SIGN_TYPES` field order, and the published `test_sign_usd_transfer_action` vector our digest reproduces.                         |
+| [Bridge2](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/bridge2)                                                       | Hyperliquid's own legacy USDC bridge. Its **5 USDC minimum deposit**, and the fact that the legacy bridge is deprecated in favour of CCTP. |
 
-| Fact                                    | Value                                      | Confidence                      |
-| --------------------------------------- | ------------------------------------------ | ------------------------------- |
-| Info API mainnet                        | `https://api.hyperliquid.xyz/info`         | VERIFIED                        |
-| Info API testnet                        | `https://api.hyperliquid-testnet.xyz/info` | VERIFIED                        |
-| `preTransferCheck` returns `userExists` | yes                                        | VERIFIED                        |
-| Activation fee                          | 1 USDC, one-time, new accounts             | VERIFIED                        |
-| `destinationDex` perps / spot           | `0` / `4294967295`                         | VERIFIED                        |
-| **Legacy Bridge2 is deprecated**        | CCTP is the sanctioned deposit rail        | recorded 2026-11-27             |
-| `usdSend` signature, server-recovered   | testnet `/exchange` named our own signer   | VERIFIED by probe (**OQ-5**)    |
-| HyperEVM testnet RPC reachable          | `rpc.hyperliquid-testnet.xyz/evm`          | **NO — HTTP 000 on 2026-11-27** |
+| Fact                                    | Value                                      | Confidence                                  |
+| --------------------------------------- | ------------------------------------------ | ------------------------------------------- |
+| Info API mainnet                        | `https://api.hyperliquid.xyz/info`         | VERIFIED                                    |
+| Info API testnet                        | `https://api.hyperliquid-testnet.xyz/info` | VERIFIED                                    |
+| `preTransferCheck` returns `userExists` | yes                                        | VERIFIED                                    |
+| Activation fee                          | 1 USDC, one-time, new accounts             | VERIFIED                                    |
+| `destinationDex` perps / spot           | `0` / `4294967295`                         | VERIFIED                                    |
+| **Bridge2 minimum deposit**             | **5 USDC; below it the deposit is lost**   | VERIFIED as documented 2026-11-27, verbatim |
+| **Legacy Bridge2 is deprecated**        | CCTP is the sanctioned deposit rail        | VERIFIED as documented 2026-11-27           |
+| `usdSend` signature, server-recovered   | testnet `/exchange` named our own signer   | VERIFIED by probe (**OQ-5**)                |
+| HyperEVM testnet RPC reachable          | `rpc.hyperliquid-testnet.xyz/evm`          | **NO — HTTP 000 on 2026-11-27**             |
 
-**On Bridge2.** Hyperliquid's own legacy bridge contract is deprecated and CCTP is the
-sanctioned route for USDC deposits, which is why this project has one rail and no
-fallback. That matters most on **mainnet**: if Circle stalls or refuses, the flow waits —
-it does not reroute. Consequences for the privacy model and for what to say when asked are
-in [privacy model §2](02-privacy-model.md), "Circle is not swappable". This row records
-the fact, not a URL: re-read Hyperliquid's deposit documentation before quoting it to
-anyone, and add the page here when you do.
+**On Bridge2.** It is **not a route this project uses** — step 5 goes through CCTP, and
+Hyperliquid's legacy bridge is deprecated in favour of it. Two reasons it is recorded
+anyway. First, it is the hardest floor in the ecosystem and therefore bounds any mainnet
+path:
+
+> The minimum deposit amount is 5 USDC. If you send an amount less than this, it will not
+> be credited and be lost forever.
+
+That is why "test it with 1 USDC first" is the wrong instinct anywhere near a Hyperliquid
+_bridge_ deposit, and it is quoted in [funding and credentials](09-funding.md). Second,
+having one rail and no fallback matters most on **mainnet**: if Circle stalls or refuses,
+the flow waits — it does not reroute. The consequences for the privacy model, and for
+what to say when asked, are in [privacy model §2](02-privacy-model.md), "Circle is not
+swappable".
 
 **On the unreachable RPC.** The row above is evidence of an _absence_ and it is here
 deliberately: **OQ-3** needs a HyperEVM testnet JSON-RPC and this endpoint returned no
