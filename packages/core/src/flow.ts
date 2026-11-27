@@ -363,11 +363,13 @@ export async function runFlow(input: FlowInput): Promise<FlowResult> {
     message: `Depositing ${baseUnitsToUsdc(amount)} USDC`,
   });
   try {
+    // No `private: true` here — the client pins it, and `DepositRequest` no
+    // longer accepts it. Passing it from the call site was the hole: whatever a
+    // caller passed won the spread.
     const tx = await client.buildDeposit({
       owner: walletA.publicKey.toBase58(),
       amount: Number(amount),
       mint,
-      private: true,
       gasless: config.gasless,
     });
     signatures.deposit = await submit(tx, [walletA]);

@@ -39,13 +39,19 @@ export interface BuiltTransaction {
   validator?: string;
 }
 
-/** `POST /v1/spl/deposit` — LEG 1, SHIELD. */
+/**
+ * `POST /v1/spl/deposit` — LEG 1, SHIELD.
+ *
+ * NOTE WHAT IS ABSENT: `private` and `cluster`, for the reason spelled out on
+ * `TransferRequest` below. A caller passing `private: false` here deposited
+ * into a readable balance, leaving the HOP nothing to hide; a public `cluster`
+ * downgraded the whole flow silently. `MagicBlockClient` pins both.
+ */
 export interface DepositRequest {
   /** Wallet performing the deposit. */
   owner: string;
   /** Base-unit amount. Minimum 1. */
   amount: number;
-  cluster?: MagicBlockCluster | string;
   /**
    * Token mint.
    *
@@ -61,8 +67,6 @@ export interface DepositRequest {
   initAtasIfMissing?: boolean;
   /** `true` uses the shuttle flow, `false` the legacy direct path. Defaults true. */
   idempotent?: boolean;
-  /** Keep the deposited balance private. Defaults to true. */
-  private?: boolean;
   /**
    * Pay fees via MagicBlock's sponsor instead of the owner's SOL.
    *
@@ -98,12 +102,17 @@ export interface TransferRequest {
   gasless?: boolean;
 }
 
-/** `POST /v1/spl/withdraw` — LEG 3, UNSHIELD. */
+/**
+ * `POST /v1/spl/withdraw` — LEG 3, UNSHIELD.
+ *
+ * NOTE WHAT IS ABSENT: `cluster`. An UNSHIELD aimed at the public `devnet`
+ * instead of `devnet-private` reads an empty balance rather than erroring, so
+ * `MagicBlockClient` pins it.
+ */
 export interface WithdrawRequest {
   owner: string;
   mint: string;
   amount: number;
-  cluster?: MagicBlockCluster | string;
   validator?: string;
   initIfMissing?: boolean;
   initAtasIfMissing?: boolean;

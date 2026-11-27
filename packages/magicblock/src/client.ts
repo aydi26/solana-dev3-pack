@@ -110,15 +110,25 @@ export class MagicBlockClient {
    * This leg is PUBLIC on chain: an observer sees that `owner` deposited
    * `amount`. That is expected and unavoidable — the privacy comes from the HOP
    * that follows. See docs/02-privacy-model.md.
+   *
+   * `private` and `cluster` are pinned LAST for the same reason as in
+   * `buildPrivateTransfer`: spread is last-wins, so with `...request` at the end
+   * a caller passing `private: false` deposited into a readable balance and the
+   * HOP that follows had nothing left to hide. `DepositRequest` no longer
+   * declares either field, so the compiler refuses the override too.
+   *
+   * Do not reorder these keys.
    */
   async buildDeposit(request: DepositRequest): Promise<BuiltTransaction> {
     return this.post<BuiltTransaction>("/v1/spl/deposit", {
-      private: true,
+      // Defaults a caller may legitimately override.
       initIfMissing: true,
       initVaultIfMissing: true,
       initAtasIfMissing: true,
-      cluster: this.cluster,
       ...request,
+      // The privacy switch. Pinned last, deliberately unoverridable.
+      private: true,
+      cluster: this.cluster,
     });
   }
 
@@ -182,13 +192,23 @@ export class MagicBlockClient {
    *
    * Public on chain — an observer sees B receive `amount`. Again expected: the
    * link they cannot make is the one back to A.
+   *
+   * `cluster` is pinned LAST. There is no `visibility` here — the withdrawal is
+   * public by nature — but the cluster still decides whether this call lands on
+   * `devnet-private` or the public `devnet`, and an UNSHIELD against the wrong
+   * cluster reads an empty balance rather than failing loudly (see the
+   * `DepositRequest.mint` note for the same trap on the mint).
+   *
+   * Do not reorder these keys.
    */
   async buildWithdraw(request: WithdrawRequest): Promise<BuiltTransaction> {
     return this.post<BuiltTransaction>("/v1/spl/withdraw", {
+      // Defaults a caller may legitimately override.
       initIfMissing: true,
       initAtasIfMissing: true,
-      cluster: this.cluster,
       ...request,
+      // Pinned last, deliberately unoverridable.
+      cluster: this.cluster,
     });
   }
 
