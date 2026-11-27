@@ -47,7 +47,7 @@ rest of the demo simple.
 |   4 | The relay HyperCore account: address **and** its secp256k1 key                               | whoever holds mainnet USDC | hours           | Real money. Start today.                                                             |
 |   5 | ~2 USDC on a HyperCore account for the OQ-5 spike                                            | same holder                | hours           | Without it step 7 stays unverified                                                   |
 |   6 | A devnet sponsor fee-payer keypair, funded **from a source unrelated to wallet A**           | you                        | 30 min after #3 | Non-negotiable, see below                                                            |
-|   7 | A faucet treasury keypair, seeded, held **outside** the repo                                 | you                        | gated by #2     | Hot wallet. Play money only.                                                         |
+|   7 | A faucet treasury keypair, seeded, held **outside** the repo                                 | you                        | gated by #2     | Hot wallet. Play money only. Two tools refill it — see below.                        |
 |   8 | The presenter's own HyperCore destination address                                            | presenter                  | instant         | Already exists on mainnet                                                            |
 |   9 | A Phala Cloud account + CLI credentials                                                      | one of us                  | 30 min–hours    | Only for the TDX deploy, which the roadmap marks droppable                           |
 |  10 | Venue facts: projector resolution, wired internet or not, the hotspot, the presenting laptop | team lead                  | 1 day           | The rehearsal checklist assumes a tested recording and a hotspot; neither is a given |
@@ -62,6 +62,38 @@ rest of the demo simple.
 The public devnet RPC closed its faucet. Use [`faucet.solana.com`](https://faucet.solana.com).
 Only paid providers still answer `requestAirdrop` — which is the **second** reason to get
 the RPC key in item #3, alongside not being rate-limited live during the demo.
+
+### Two ways the faucet treasury refills itself
+
+Item #2 is the worst lead time on the list, so do not plan on walking to
+[`faucet.circle.com`](https://faucet.circle.com) every two hours.
+
+```bash
+pnpm faucet:status                                    # balance, claims served, what is left
+pnpm faucet:reclaim --dir .lethe/wallets              # dry run: what a sweep would recover
+pnpm faucet:reclaim --dir .lethe/wallets --execute    # actually sweep it back
+```
+
+It will not guess where your wallets are: with no `--dir` and no file names it prints
+usage and exits 0. `--dir` expands to that directory's immediate `*.json` children and no
+deeper — "sweep everything under here" is how you accidentally sweep a real keypair that
+happened to be filed nearby.
+
+**`faucet:reclaim` is usually the cheapest source of devnet USDC there is**, because
+devnet USDC is not consumed by testing. Only the step 5 CCTP burn destroys it, so every
+run that stops earlier — most of them, since the UI and steps 1–4 are what you iterate on
+— leaves its USDC in a wallet whose keypair is already on disk. The sweep sends it back,
+closes the emptied token account for its rent, and returns surplus SOL. Dry run by
+default; `--execute` is the only thing that moves anything; devnet only, and that guard is
+a product requirement rather than hygiene — a sweep writes a public transaction linking
+each test wallet to the treasury, which on mainnet is exactly the edge this product
+exists to remove.
+
+The second is the **top-up bot**, off by default, which pulls from Circle's authenticated
+API instead of their web page. It needs `CIRCLE_API_KEY` _and_ a Circle account upgraded
+to mainnet — a plain testnet account answers 403 to every key. If you would rather not
+attach a payment method, reclaim plus the web faucet is a complete answer. See the
+`LETHE_FAUCET_TOPUP_*` block in `.env.example`.
 
 ### Why the sponsor must not come from wallet A
 
@@ -85,24 +117,35 @@ separate source. If a judge checks one thing on chain, it will be this.
 ```bash
 corepack enable                 # pnpm 9.12.0 is pinned via packageManager
 pnpm install
-cp .env.example .env            # then read on — it is incomplete by design
+cp .env.example .env            # read the comments; they are the real docs
 pnpm verify                     # should be green
 ```
 
-### `.env.example` does not list everything
+### The one variable that will stop you
 
-It documents the CLI and the packages. It documents **none of the twelve
-orchestrator-only variables** — the real list is the doc comment at
-`apps/orchestrator/src/config.ts:30-48`.
+In the default `mock` TEE mode the orchestrator **refuses to boot without
+`LETHE_TEE_MOCK_SEED`**:
 
-The one that will stop you: in the default `mock` TEE mode the orchestrator **will not
-boot without `LETHE_TEE_MOCK_SEED`**, and that variable appears in no markdown file in the
-repo. Set it to anything:
+```
+[lethe] error Orchestrator failed to start: Mock mode needs a mockSeed.
+              Set LETHE_TEE_MOCK_SEED, or use the simulator.
+```
+
+Set it to anything — it seeds a deterministic fake of the enclave's key derivation so a
+local run is reproducible. It is not a secret and not a key.
 
 ```bash
 LETHE_TEE_MODE=mock
 LETHE_TEE_MOCK_SEED=dev
 ```
+
+`.env.example` now documents this and the rest of the orchestrator-only block at the
+bottom of the file. It did not until recently, and the reason is worth knowing because it
+is a pattern: the CI check that keeps `.env.example` honest only looked at
+`packages/config`, so documenting an orchestrator variable _failed the build_, and the one
+variable that blocks a first boot appeared in no markdown file in the repo. The check now
+covers the orchestrator too. If a guard ever makes your documentation worse, the guard is
+pointed the wrong way.
 
 ### Run the orchestrator the documented way
 
@@ -117,7 +160,13 @@ real dstack SDK calls against a local simulator, so "it works locally" means som
 npx tsx apps/orchestrator/src/index.ts     # also fine, binds :8787
 ```
 
-**Do not run `pnpm --filter @lethe/orchestrator start`.** It is broken — see below.
+```bash
+pnpm build && node apps/orchestrator/dist/index.js    # the compiled path, also :8787
+```
+
+Both work. The compiled path is the one the Docker image and the Phala CVM use, and CI
+boots it on every push and asks it for `/v1/health`, so if it is broken you will hear
+about it from CI rather than from a demo.
 
 ### The web app
 
@@ -135,19 +184,30 @@ explains why an RPC **API key must never** go in `VITE_SOLANA_RPC_URL`.
 
 ## Known broken. Do not debug these.
 
-Every one of these is a real defect we have diagnosed. Some are being fixed as you read
-this. Knowing about them is worth an hour each.
+Every one of these was a real defect we diagnosed. Most are now fixed; the table keeps
+them because you may read an older branch, an older doc, or a stale screenshot and wonder.
+**Only the `open` rows are still true.**
 
-| What you will see                                                  | Why                                                                                                                                                                         | Status          |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| `pnpm cli doctor` reports MagicBlock unreachable and exits 1       | It polls `/v1/spl/health`, which 404s. `/health` returns 200.                                                                                                               | **being fixed** |
-| `pnpm --filter @lethe/orchestrator start` → `ERR_MODULE_NOT_FOUND` | All five workspace packages export `./src/index.ts`, so a compiled `dist/index.js` cannot resolve them. The Docker `CMD` and any Phala deploy fail the same way. Use `tsx`. | **being fixed** |
-| The faucet button shows `Faucet returned 404`                      | `POST /v1/faucet` is never registered — the module exports neither name the server's hook looks for.                                                                        | **being fixed** |
-| The faucet button shows `unexpected body` after it delivered USDC  | The web client requires `solSignature` to be a string; the orchestrator returns `null` whenever the SOL leg is skipped, which is the default path.                          | **being fixed** |
-| A live run stops before the burn                                   | Two reasons: `POST /v1/spl/login` returns **422** (OQ-1, the first real blocker on the money path), and the bridge step is not submitted yet (OQ-2's remaining half).       | **open**        |
-| `/resources` and `/team` 404 on refresh                            | No SPA rewrite on the static host. `vercel.json` now fixes this for Vercel.                                                                                                 | **fixed**       |
-| The money widget is unusable on a phone                            | `BridgeWidget.css` has no media query at all.                                                                                                                               | **being fixed** |
-| Mobile wallet connect does nothing                                 | Only the Phantom and Solflare browser extensions are registered; there is no Mobile Wallet Adapter.                                                                         | **being fixed** |
+| What you would see                                                 | Why                                                                                                                                                                   | Status    |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| A live run stops before the burn                                   | Two reasons: `POST /v1/spl/login` returns **422** (OQ-1, the first real blocker on the money path), and the bridge step is not submitted yet (OQ-2's remaining half). | **open**  |
+| `pnpm cli doctor` reports MagicBlock unreachable and exits 1       | It polled `/v1/spl/health`, which 404s. The probe is `/health`. Fixed in #10.                                                                                         | **fixed** |
+| `pnpm --filter @lethe/orchestrator start` → `ERR_MODULE_NOT_FOUND` | All five workspace packages exported `./src/index.ts`, so a compiled `dist/index.js` could not resolve them. Fixed in #9; CI now boots the built artifact every push. | **fixed** |
+| The faucet button shows `Faucet returned 404`                      | `POST /v1/faucet` was never registered — the module exported neither name the server's hook probes for. Fixed in #11, and CI asserts the route registers.             | **fixed** |
+| The faucet button shows `unexpected body` after it delivered USDC  | The web client required `solSignature` to be a string; the orchestrator returns `null` whenever the SOL leg is skipped, which is the default path. Fixed in #11.      | **fixed** |
+| `/resources` and `/team` 404 on refresh                            | No SPA rewrite on the static host. `vercel.json` fixes this for Vercel.                                                                                               | **fixed** |
+| The money widget is unusable on a phone                            | `BridgeWidget.css` had no media query at all. Fixed in #12; usable at 390×844 and keyboard-reachable.                                                                 | **fixed** |
+| Mobile wallet connect does nothing                                 | Only the Phantom and Solflare browser extensions were registered. Mobile Wallet Adapter added in #12.                                                                 | **fixed** |
+| PREFLIGHT says your own address would eat your funds               | `tryPreflightRecipient` collapsed a timeout and a genuine refusal into the same result, so a dropped packet read as a verdict. Fixed in #12 — transport failures now  | **fixed** |
+|                                                                    | report `unavailable` with a retry, and only a real refusal says `refused`.                                                                                            |           |
+
+### One thing that is not a bug
+
+`pnpm build:web` **refuses** without `VITE_LETHE_ORCHESTRATOR_URL`. That is deliberate:
+Vite inlines the variable at build time, so a bundle built without it has nowhere to send
+a faucet or INTENT call, and the failure would surface to whoever opened the deployed
+link. Set the variable, or use `pnpm --filter @lethe/web dev` locally. Root `pnpm build`
+skips the web app entirely, so it never needs the variable.
 
 ---
 

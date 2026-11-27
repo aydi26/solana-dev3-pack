@@ -179,21 +179,29 @@ jobs:
 
       # Both directions. A variable documented but never read is stale docs; a
       # variable read but never documented is the first wall a new contributor
-      # hits. Faucet config is parsed in packages/config/src/faucet.ts, so the
-      # search covers the whole directory rather than env.ts alone.
-      - name: .env.example and packages/config agree
+      # hits.
+      #
+      # The search covers the orchestrator as well as packages/config. It used
+      # to look at packages/config alone, and that narrowness had a real cost:
+      # the orchestrator's twelve variables could not be documented here
+      # without failing this very check, so they lived in a doc comment and
+      # `LETHE_TEE_MOCK_SEED` — without which the orchestrator refuses to boot
+      # — appeared in no markdown file in the repo. A guard that makes the
+      # documentation worse is pointed the wrong way.
+      - name: .env.example and the code agree
         run: |
+          ROOTS="packages/config/src/ apps/orchestrator/src/ apps/cli/src/"
           status=0
           for var in $(grep -oE '^[A-Z0-9_]+=' .env.example | tr -d '='); do
-            if ! grep -rqF "$var" packages/config/src/; then
-              echo "::error::$var is documented in .env.example but never read in packages/config/src/"
+            if ! grep -rqF "$var" $ROOTS; then
+              echo "::error::$var is documented in .env.example but never read in $ROOTS"
               status=1
             fi
           done
-          for var in $(grep -rhoE 'env\.[A-Z][A-Z0-9_]{3,}' packages/config/src/ | sed 's/^env\.//' | sort -u); do
+          for var in $(grep -rhoE 'env\.[A-Z][A-Z0-9_]{3,}' $ROOTS | sed 's/^env\.//' | sort -u); do
             if ! grep -qE "^${var}=" .env.example; then
-              echo "::warning::$var is read in packages/config/src/ but not documented in .env.example"
+              echo "::warning::$var is read in the code but not documented in .env.example"
             fi
           done
-          [ "$status" -eq 0 ] && echo "OK — .env.example and packages/config agree."
+          [ "$status" -eq 0 ] && echo "OK — .env.example and the code agree."
           exit $status
