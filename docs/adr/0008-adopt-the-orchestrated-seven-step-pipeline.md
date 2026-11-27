@@ -8,6 +8,14 @@
 > [ADR-0006](0006-preflight-is-mandatory.md). Those remain accurate about _why_ the fresh
 > wallet must not be funded by the user and _why_ preflight is mandatory; this ADR changes
 > _who performs the steps_.
+>
+> **Two of its costs were answered afterwards by
+> [ADR-0009](0009-run-the-orchestrator-in-a-tee.md):** "the orchestrator is not in an
+> enclave" (below) and the "run the orchestrator inside a TEE" alternative dismissed at
+> the end of this document. ADR-0009 found an option on this timeline — Phala Cloud /
+> dstack on Intel TDX, attested on Solana — and is accepted. Read it before acting on
+> either passage. It is **not yet deployed**, so the custody and trust costs listed here
+> are still the truth today.
 
 ## Premise: the user is paying themselves
 

@@ -1,6 +1,18 @@
 # @lethe/hyperliquid
 
-**PREFLIGHT.** The safety check that gates every burn.
+**PREFLIGHT and STEP 6 — POLL.** The safety check that gates every burn, and the wait
+that tells you the deposit actually landed.
+
+| Concern          | Implemented?                                                      |
+| ---------------- | ----------------------------------------------------------------- |
+| PREFLIGHT        | ✅ `preflightRecipient`, `tryPreflightRecipient`                  |
+| Step 6 · POLL    | ✅ `waitForCredit`, `getAccountValue`                             |
+| Step 7 · FORWARD | ⬜ **not here.** `usdSend` is unwritten and unverified — **OQ-5** |
+
+Step 7 is the relay's EIP-712 `usdSend` to the user's destination. It is on the critical
+path and currently exists only as [`spikes/05-hypercore-usdsend.ts`](../../spikes/README.md).
+Until it lands, a flow that reaches the relay stops there — which is the worst place for
+it to stop.
 
 ## Why this package exists
 
@@ -28,8 +40,14 @@ that do not exist on Hyperliquid **mainnet**, regardless of their testnet state.
 Checking the testnet API would tell us the wrong thing — it would report "exists" for
 an address Circle will still refuse.
 
-This single constraint is why a genuinely fresh address **cannot** be demonstrated on
-testnet, and therefore why [the runbook](../../docs/04-demo-runbook.md) has two paths.
+**Where this constraint actually bites is the relay.** It used to be presented as the
+reason a demo needed two paths: a genuinely fresh destination cannot be shown on testnet.
+Under [ADR-0008](../../docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md)'s
+premise that is not the product — the destination is an account the user already trades
+from on mainnet, so the rule is satisfied for free. The **relay** is the one genuinely
+new account, and it must be pre-activated on Hyperliquid **mainnet** before Circle will
+deposit to it, even during a devnet rehearsal. See
+[the runbook](../../docs/04-demo-runbook.md), which now has one path.
 
 `queryOwnNetwork: true` overrides the routing. It exists for spikes that want to
 measure testnet behaviour directly. **Never set it in the product flow.**
@@ -85,9 +103,9 @@ When preflight fails, the error text tells the user what to actually do — incl
 the testnet-needs-mainnet rule, which is otherwise baffling. Do not shorten these
 messages. Somebody reading one at 3 a.m. with ten dollars on the line is the audience.
 
-## Waiting for the credit
+## Waiting for the credit — step 6
 
-A successful Solana burn is **not** a successful deposit. The BRIDGE leg ends with USDC
+A successful Solana burn is **not** a successful deposit. Step 5 (BRIDGE) ends with USDC
 burned and a Circle attestation in flight; whether HyperCore credits the recipient is a
 separate question, answered 15–30 seconds later by polling.
 
@@ -95,7 +113,7 @@ separate question, answered 15–30 seconds later by polling.
 import { getAccountValue, waitForCredit } from "@lethe/hyperliquid";
 
 const baseline = await getAccountValue(recipient, { network });
-// ... run the bridge leg ...
+// ... run step 5 ...
 const result = await waitForCredit({
   network,
   address: recipient,
@@ -117,6 +135,9 @@ known balance and retry until the real deadline.
 `baseline` matters when the destination already has funds: without it, a pre-existing
 balance looks like a successful credit.
 
+In the seven-step pipeline, poll the **relay** at step 6 and the user's destination after
+step 7 — two different accounts, and `baseline` matters for both.
+
 Note the unit mismatch this module exists to absorb: the info API is a trading API and
 returns **decimal strings in whole USDC** (`"9.78"`), while everything in this repo is
 `bigint` base units. `decimalUsdcToBaseUnits` converts without ever touching a float, and
@@ -124,7 +145,7 @@ returns **decimal strings in whole USDC** (`"9.78"`), while everything in this r
 under-reporting.
 
 Declaring success at the burn is wrong in both directions. It over-reports when the
-forwarding leg fails, and it under-sells a working demo: watching the balance tick up on
+forwarding step fails, and it under-sells a working demo: watching the balance tick up on
 the destination is the moment the flow becomes believable to an audience.
 
 ## Forwarding the credit — step 7

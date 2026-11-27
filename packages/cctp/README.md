@@ -8,22 +8,35 @@ error — it permanently strands money. Read this file before changing anything 
 
 ## The three ways to lose funds here
 
-### 1. Sending `mintRecipient` the user's address
+### 1. Sending `mintRecipient` a wallet address
 
 CCTP to HyperCore is a **two-hop** transfer: Solana burns → Circle mints on HyperEVM →
 the `CctpForwarder` contract pushes the balance into HyperCore.
 
-That means the CCTP message is addressed to the **forwarder**, not to the user. Both
+That means the CCTP message is addressed to the **forwarder**, never to an account. Both
 `mintRecipient` and `destinationCaller` must be `CctpForwarder` on HyperEVM. Circle's
 own documentation carries the warning verbatim:
 
 > `mintRecipient` and `destinationCaller` must both point to the CctpForwarder address
 > on HyperEVM. Incorrect values result in permanently stuck funds.
 
-The user's HyperCore address travels inside `hookData` and nowhere else.
+The HyperCore address being credited travels inside `hookData` and nowhere else.
 `buildBridgePlan` enforces this structurally — it sets both fields itself and the
-caller cannot override them. There is a test asserting the user's address never appears
-in either field.
+caller cannot override them. There is a test asserting the recipient's address never
+appears in either field.
+
+Note which address that is meant to be. Under
+[ADR-0008](../../docs/adr/0008-adopt-the-orchestrated-seven-step-pipeline.md) the hook
+names the **relay**, an account the orchestrator operates — not the user's destination,
+which is reached by a HyperCore-internal `usdSend` at step 7 and therefore never touches
+Solana.
+
+**No caller does that yet.** `buildBridgePlan` takes whatever `hyperCoreRecipient` it is
+given, and both `packages/core/src/flow.ts` and `apps/cli/src/commands/plan.ts` currently
+give it the **user's** destination. So the destination is still public on Solana, exactly
+as in the four-leg flow. Passing the relay is the caller's job and part of building the
+orchestrator; until then, do not describe the destination as hidden
+([privacy model §7](../../docs/02-privacy-model.md)).
 
 ### 2. Burning towards a HyperCore account that does not exist
 
@@ -48,7 +61,7 @@ offset (hex chars) | bytes | field                   | value
   0 –  47          |  24   | magicBytes              | "cctp-forward" + zero padding
  48 –  55          |   4   | version                 | 0
  56 –  63          |   4   | dataLength              | 0x18 (24), or 0 if no recipient
- 64 – 103          |  20   | hyperCoreMintRecipient  | the user's EVM address
+ 64 – 103          |  20   | hyperCoreMintRecipient  | the credited EVM address, lowercased
 104 – 111          |   4   | hyperCoreDestinationDex | 0 = perps, 0xFFFFFFFF = spot
 ```
 
@@ -74,19 +87,29 @@ maxFee = ceil(amount × bps / 10_000) + forwardFee
 The protocol fee rounds **up**. Rounding down risks rejection; rounding up costs at
 most one base unit — a millionth of a dollar.
 
-Circle's worked example for 10 USDC Solana → HyperCore, reproduced as a unit test:
+Circle's worked example for 10 USDC Solana → HyperCore, reproduced as a unit test
+fixture:
 
 ```
 protocol  0.001000 USDC   (1 bp of 10)
-forward   0.216109 USDC   (dynamic)
+forward   0.216109 USDC   (dynamic — Circle's example figure)
 maxFee    0.217109 USDC
 net       9.782891 USDC
 ```
 
+**That forward figure is stale as a real number.** The live API returned ~0.236 USDC when
+measured — see [OQ-4's evidence](../../docs/03-open-questions.md#resolved). It stays in
+the test because a fixture needs a fixed value; never show a user a fee that did not come
+from a live quote.
+
 Then, separately, **Hyperliquid charges a one-time 1 USDC activation fee** on a
 brand-new HyperCore account. No CCTP quote includes it. `buildBridgePlan` subtracts it
-when `recipientIsNew` is set, and refuses the transfer outright if the user would be
+when `recipientIsNew` is set, and refuses the transfer outright if the recipient would be
 credited zero — which is exactly what a naive 1 USDC deposit to a fresh account does.
+
+In the current pipeline that case should not arise: the hook names the pre-activated
+**relay**, and the user's own destination is not new either. The guard stays because a
+mistyped address can still land on an account Hyperliquid has never seen.
 
 ## API
 
@@ -104,11 +127,11 @@ const feeQuote = await quoteFees({ network });
 const plan = buildBridgePlan({
   network,
   amount: 10_000_000n, // base units, always
-  owner: walletB.publicKey,
-  hyperCoreRecipient: recipient,
+  owner: freshWallet.publicKey, // burn authority
+  hyperCoreRecipient: recipient, // today the user's address; should be the relay
   feeQuote,
   preflight,
-  recipientIsNew: true,
+  recipientIsNew: false, // pre-activated relay, or the user's own account
 });
 
 console.log(plan.summary); // show this to the user BEFORE they sign
@@ -133,8 +156,8 @@ fully unit-tested offline. The instruction builder is mechanical Anchor plumbing
 - **Port, do not re-derive**, from
   [Circle's reference example](https://github.com/circlefin/solana-cctp-contracts/blob/master/examples/v2/solana.ts).
 
-One non-obvious requirement: **the fee payer is the sponsor, not `plan.owner`.** Wallet
-B is a fresh keypair with zero SOL, and wallet A must never fund it — see
+One non-obvious requirement: **the fee payer is the sponsor, not `plan.owner`.** The
+fresh wallet has zero SOL, and the user's wallet must never fund it — see
 [ADR-0004](../../docs/adr/0004-fresh-recipient-wallet-strategy.md).
 
 Tracked as **OQ-2** in [`docs/03-open-questions.md`](../../docs/03-open-questions.md).
