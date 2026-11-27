@@ -28,7 +28,27 @@ services:
       dockerfile: apps/orchestrator/Dockerfile
     environment:
       LETHE_TEE_MODE: dstack
-      LETHE_NETWORK: mainnet
+      # devnet, deliberately. The build refuses mainnet unless
+      # LETHE_ALLOW_MAINNET is also true (apps/orchestrator/src/config.ts,
+      # assertSafeToOperate), so pinning mainnet here produced an image that
+      # could only ever fail closed at the first intent. Flip this to mainnet in
+      # the same change that adds the switch below, never before.
+      LETHE_NETWORK: devnet
+      #
+      # Pre-activated HyperCore relay addresses, comma-separated. PUBLIC by
+      # design — it is an address, not a key — so it belongs in this measured
+      # file rather than in the sealed env. Left empty: there is no correct
+      # value to commit, and an empty pool fails closed (boot warns, /v1/health
+      # answers, /v1/intent refuses). Fill it with the account you activated
+      # and note that doing so changes the compose hash, hence the enclave
+      # measurement, hence every derived key — so drain in-flight flows first.
+      LETHE_RELAY_POOL: ""
+      #
+      # LETHE_ALLOW_MAINNET is the second mainnet switch and arrives through the
+      # sealed env file the header passes to `phala deploy` (-e
+      # apps/orchestrator/.env.sealed), not from here. That file is gitignored
+      # and MUST NOT be committed: it carries the relay key.
+      #
       # Injected as dstack encrypted secrets, NOT written here:
       #   LETHE_RELAY_EVM_KEY_SEALED   relay signer for step 7 (usdSend)
       #   SOLANA_RPC_URL               paid endpoint; a key is a secret
