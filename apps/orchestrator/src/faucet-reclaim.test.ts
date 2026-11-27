@@ -313,7 +313,7 @@ describe("reclaimWallets — the sweep transaction", () => {
     await h.sweep([wallet], { dryRun: false });
 
     const sent = h.rpc.sent[0];
-    // Rule 4 of CLAUDE.md, true by construction here: one signer, and it is the
+    // Rule 4 of CONTEXT.md, true by construction here: one signer, and it is the
     // wallet whose funds are moving.
     expect(sent?.signers.map((signer) => signer.publicKey.toBase58())).toEqual([
       wallet.keypair.publicKey.toBase58(),
