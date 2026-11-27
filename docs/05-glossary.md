@@ -9,9 +9,10 @@ Seven words appear in every doc, commit, branch and function name. Use them.
 
 **DEPOSIT** — Step 1. The user deposits USDC from Solana into the private rollup. Public.
 
-**INTENT** — Step 2. The user tells the orchestrator `{ destination, amount }`. Off-chain,
-over TLS. The destination never enters a transaction. No counterpart in the four-step
-design this replaced, and the reason the destination stays off the public record.
+**INTENT** — Step 2. The user tells the orchestrator `{ destination, amount }` with the
+destination ECIES-encrypted to an enclave-derived key. Off-chain; the destination never
+enters a transaction. No counterpart in the retired four-leg flow, and the reason the
+destination stays off the public record.
 
 **REDISTRIBUTE** — Step 3. The user's private balance moves to the fresh wallet's private
 balance, inside the enclave. Invisible on chain. The step that does the actual work.
@@ -34,14 +35,20 @@ exists. Since the destination is the user's own account, this is a typo catcher 
 than a product blocker — but a typo is exactly the input that triggers an unrecoverable
 silent failure.
 
-**Orchestrator** — The service that performs steps 2 and 4–7. Generates and holds the
+**Orchestrator** — The service that performs steps 2 and 4–7. Derives and holds the
 fresh wallet, pays its fees, drives the bridge and the forward. **The user signs only
-steps 1 and 3.** It is also the trust weak point: unlike the design this derives from, it
-does not run in an enclave.
+steps 1 and 3.** It is also the trust weak point and holds custody between steps 3 and 7.
+[ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) puts it in an Intel TDX enclave and
+is accepted — **but not yet shipped**, so today it is a plainly trusted server, which is
+weaker than the earlier implementation this derives from. The service itself does not
+exist yet; only its TDX client does.
 
-**Fresh wallet** — A Solana keypair generated per flow by the orchestrator, which holds
-its key. Receives the redistribute, performs UNSHIELD and the bridge burn. Discarded
-afterwards. The user never sees it.
+**Fresh wallet** — A Solana keypair derived per flow by the orchestrator at
+`lethe/orchestrator/fresh-wallet/<flowId>`, which holds its key. Receives the
+redistribute, performs UNSHIELD and the bridge burn. The user never sees it. Because
+derivation is deterministic in `(measurement, flowId)`, a crashed orchestrator re-derives
+the same key rather than losing the funds. Still called `walletB` in
+`packages/core/src/wallet.ts` — a name the code has not caught up on.
 
 **Relay** — An EVM-keyed HyperCore account the orchestrator operates, drawn from a
 pre-activated pool. Receives the CCTP deposit and forwards to the user. Pre-activated
@@ -62,12 +69,13 @@ delegated to it, executed off the base layer, and committed back.
 
 **Private Ephemeral Rollup (PER)** — An ER whose execution runs inside an **Intel TDX**
 secure enclave, so transaction contents stay confidential while remaining verifiable.
-The mechanism behind the HOP.
+The mechanism behind REDISTRIBUTE.
 
 **Intel TDX** (Trust Domain Extensions) — Hardware virtualisation-based confidential
 computing. Creates a "trust domain" the host cannot read. The hardware root of our
-privacy claim — and therefore the thing to be honest about. See
-[privacy model §2](02-privacy-model.md).
+privacy claim — and therefore the thing to be honest about. Used twice in this design:
+by MagicBlock for the rollup (live) and by us for the orchestrator (decided, not
+deployed). See [privacy model §2](02-privacy-model.md).
 
 **Cluster** — Which rollup an operation runs on: `mainnet`, `devnet`,
 `mainnet-private`, `devnet-private`. **Only the `-private` variants execute in TDX.**
@@ -78,7 +86,7 @@ confidential SPL transfers. Returns _unsigned_ transactions; you sign and submit
 
 **Gasless mode** — `gasless: true`. MagicBlock's sponsor pays the fee instead of the
 wallet's SOL. Flat 0.2 USDC/USDT, minimum 0.5 tokens. Structural for us, not a
-convenience: it is how wallet B operates without ever being funded.
+convenience: it is how the fresh wallet operates without ever being funded by the user.
 
 **Stealth handle** — A handle-to-key mapping (`/v1/spl/stealth-pool`) so a sender never
 names the recipient's key directly. Breaks linkability at the API layer as well as on
@@ -86,14 +94,67 @@ chain. Not yet wrapped — the highest-value stretch goal.
 
 **Magic Actions** — Solana instructions scheduled to execute immediately after an ER
 commit, using freshly committed state as input. Could in principle let the enclave
-trigger the CCTP burn directly, collapsing legs 3 and 4. Interesting, unexplored, and
-not on the critical path.
+trigger the CCTP burn directly, collapsing UNSHIELD and BRIDGE (steps 4 and 5) and
+removing the public UNSHIELD entirely. Interesting, unexplored, and not on the critical
+path.
 
 **Magic Router** — Transaction routing between base layer and rollups.
 
-**`base` vs `ephemeral`** — Where a balance lives: on Solana, or inside the rollup. The
-HOP is `ephemeral → ephemeral`; an `ephemeral → base` transfer would publish the
+**`base` vs `ephemeral`** — Where a balance lives: on Solana, or inside the rollup.
+REDISTRIBUTE is `ephemeral → ephemeral`; an `ephemeral → base` transfer would publish the
 recipient and defeat the flow.
+
+## Orchestrator TEE
+
+Vocabulary from [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md). The decision is
+accepted; the deployment is not done. Use these words carefully — several of them name
+properties we do not have yet.
+
+**CVM** (Confidential VM) — A virtual machine whose memory the host cannot read. Where
+the orchestrator container is meant to run.
+
+**dstack / Phala Cloud** — The open-source TDX runtime (Phala + Flashbots) and the
+hosted service we chose to run it on. Containers as-is, app secrets, per-app key
+derivation. `dstack-cloud` also targets GCP CVM and AWS Nitro, so the host is swappable.
+
+**TEE mode** — `mock` | `simulator` | `dstack`. Mock derives keys from a seed for unit
+tests; simulator talks to the local dstack simulator on `:8090` (real SDK, fake
+hardware) and is where you develop; `dstack` is real Intel TDX. **Only `dstack` provides
+any privacy.**
+
+**`isHardwareBacked`** — True only in `dstack` mode. Gate anything touching real funds on
+it, and surface it in the UI. A privacy product that is silently not private is the worst
+failure mode available to us.
+
+**Measurement** — The hash of the enclave's code and configuration. Key derivation is
+bound to it, so **any code change produces different derived keys.** Hence: never derive
+the relay key, and never redeploy while flows are in flight.
+
+**Derivation path** — A namespaced string the enclave turns into a key:
+`lethe/orchestrator/fresh-wallet/<flowId>`, `lethe/orchestrator/intent-encryption`,
+`lethe/orchestrator/flow-id-secret`. **The strings are part of the enclave's identity** —
+change one and it produces a different key.
+
+**Sealed app secret** — A secret encrypted _to the enclave_ and supplied at deploy time.
+Survives redeploys by construction while staying unreadable outside. How the **relay EVM
+key** is supplied, and why a redeploy does not orphan a funded account.
+
+**ECIES** — Elliptic-curve hybrid encryption (`eciesjs`). The client encrypts the
+destination to the enclave's secp256k1 public key, so the ciphertext can cross any number
+of untrusted hops. Replaced "terminate TLS inside the CVM" as the mechanism that makes
+INTENT confidential; TLS remains good practice but is no longer load-bearing.
+
+**Attestation quote** — A hardware-signed statement of the measurement. Null in
+`simulator` and `mock` modes, because there is no hardware to ask.
+
+**Mode A attestation** — Attest once per deployment, cache the workload key, then sign
+with it (~355 CU to verify on Solana). The Solana Foundation's confidential-compute
+verifier is **devnet-only and explicitly not production-ready**; it must never be
+presented as securing a mainnet run.
+
+**SGX** — The older Intel enclave technology, process-level rather than VM-level. What
+the earlier implementation this derives from used. Named here only because the comparison
+appears throughout the ADRs.
 
 ## Circle / CCTP
 
@@ -107,7 +168,8 @@ on the source chain, mints on the destination. No wrapped assets, no liquidity p
 mainnet.
 
 **`depositForBurnWithHook`** — The CCTP V2 instruction that burns USDC and attaches
-arbitrary `hookData` to the attested message, for the destination to act on. Our leg 4.
+arbitrary `hookData` to the attested message, for the destination to act on. Our step 5,
+BRIDGE.
 
 **`hookData`** — Opaque bytes carried with the CCTP message. For HyperCore it is a
 fixed-offset `cctp-forward` payload. **Not ABI encoding** — see
@@ -154,7 +216,8 @@ intermediate hop.
 
 **Activation fee** — A one-time **1 USDC** charge Hyperliquid levies on a brand-new
 HyperCore account. Charged by Hyperliquid, in no CCTP quote. A 1 USDC deposit to a fresh
-account credits exactly zero.
+account credits exactly zero. The user's destination does not pay it (they already trade
+from that account); the **relay** does, once, when it is pre-activated.
 
 **`preTransferCheck`** — The info-API query that tells us whether an account exists
 (`userExists`), is sanctioned (`isSanctioned`), and has ever transacted
@@ -177,7 +240,7 @@ only at the edges.
 program ID, with no private key.
 
 **Fee payer** — The account that pays for a transaction. **Can be different from the
-signers** — the mechanism that lets wallet B transact with zero SOL.
+signers** — the mechanism that lets the fresh wallet transact with zero SOL.
 
 **Devnet USDC** — `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`. Not interchangeable
 with the mainnet mint, and the MagicBlock API defaults to the _mainnet_ mint even on
@@ -189,7 +252,8 @@ Words we do **not** use about this project, and why:
 
 **"Anonymous"** — We break one on-chain link. Using the tool is public.
 
-**"Untraceable"** — Three of four public legs are fully traceable.
+**"Untraceable"** — Three of the seven steps are public on Solana (DEPOSIT, UNSHIELD,
+BRIDGE) and fully traceable. Only the edge between them is hidden.
 
 **"Zero-knowledge"** — This is a TEE. Hardware isolation, not a mathematical proof. A
 different and weaker guarantee, and conflating them is dishonest.
@@ -197,6 +261,13 @@ different and weaker guarantee, and conflating them is dishonest.
 **"Mixer"** — Legally and technically loaded, and inaccurate: there is no pooling of
 multiple users' funds by design, only a shared private execution environment.
 
-**"Trustless"** — MagicBlock, Circle, and Intel are all inside the trust boundary.
+**"Trustless"** — MagicBlock, Circle, Intel, **our own orchestrator**, and (once
+ADR-0009 ships) Phala are all inside the trust boundary.
+
+**"Self-custodial"** — Retired with the four-leg flow. The orchestrator holds the funds
+between steps 3 and 7; see [ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md).
+
+**"Works end to end"** — It does not. Step 5's instruction assembly and step 7 are
+unimplemented, and six open questions are unresolved.
 
 See [privacy model §7](02-privacy-model.md) for what we are allowed to claim.

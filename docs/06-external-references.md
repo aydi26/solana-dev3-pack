@@ -16,11 +16,11 @@ Last reviewed: **2026-11-26**. Vendor documentation moves; re-check before a mai
 
 | Page                                                                                                                           | What we took from it                                                                                                                                                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Transfer USDC from Solana to HyperCore](https://developers.circle.com/cctp/howtos/transfer-usdc-from-solana-to-hypercore)     | **The canonical page for leg 4.** The route exists and is supported. Fees endpoint, `hookData` encoder, `mintRecipient`/`destinationCaller` warning, `maxFee` worked example, `minFinalityThreshold` 1000.                                          |
+| [Transfer USDC from Solana to HyperCore](https://developers.circle.com/cctp/howtos/transfer-usdc-from-solana-to-hypercore)     | **The canonical page for step 5, BRIDGE.** The route exists and is supported. Fees endpoint, `hookData` encoder, `mintRecipient`/`destinationCaller` warning, `maxFee` worked example, `minFinalityThreshold` 1000.                                 |
 | [CCTP on HyperCore](https://developers.circle.com/cctp/concepts/cctp-on-hypercore)                                             | Two-hop architecture via `CctpForwarder` → `CoreDepositWallet`. **"The recipient address must already exist on HyperCore mainnet."** **Transfers to non-existent addresses "fail silently."** Testnet cap of $1000. One-time 1 USDC activation fee. |
 | [Transfer USDC from Arbitrum to HyperCore](https://developers.circle.com/cctp/howtos/transfer-usdc-from-arbitrum-to-hypercore) | Full `hookData` byte layout table. Testnet `CctpForwarder` address (the UNVERIFIED one). The `forward=true&hyperCoreDeposit=true` query parameters.                                                                                                 |
 | [CCTP Solana programs and interfaces](https://developers.circle.com/cctp/references/solana-programs)                           | `MessageTransmitterV2` and `TokenMessengerMinterV2` program IDs, identical on mainnet and devnet. Domain IDs. `depositForBurnWithHook` parameters. Base58 ↔ hex address conversion.                                                                 |
-| [`circlefin/solana-cctp-contracts`](https://github.com/circlefin/solana-cctp-contracts)                                        | Source and the `examples/v2/solana.ts` reference implementation. **Port leg 4's instruction from here; do not re-derive the PDAs.**                                                                                                                 |
+| [`circlefin/solana-cctp-contracts`](https://github.com/circlefin/solana-cctp-contracts)                                        | Source and the `examples/v2/solana.ts` reference implementation. **Port step 5's instruction from here; do not re-derive the PDAs.**                                                                                                                |
 | [`circlefin/hyperevm-circle-contracts`](https://github.com/circlefin/hyperevm-circle-contracts)                                | `CctpExtension` and forwarder contract source, for the Arbitrum fallback path.                                                                                                                                                                      |
 
 ### Extracted facts
@@ -36,7 +36,7 @@ Last reviewed: **2026-11-26**. Vendor documentation moves; re-check before a mai
 | Fast Transfer threshold               | 1000                                                                    | VERIFIED                       |
 | Standard Transfer threshold           | 2000                                                                    | VERIFIED                       |
 | Protocol fee, fast, Solana → HyperEVM | 1 bp (0.01%)                                                            | VERIFIED                       |
-| Forward fee, Solana → HyperCore       | ~0.216109 USDC in Circle's example, dynamic                             | VERIFIED as an example         |
+| Forward fee, Solana → HyperCore       | ~0.216109 USDC in Circle's example; **~0.236 USDC measured live**       | VERIFIED 2026-11-26 (spike 02) |
 | Testnet transfer cap                  | 1000 USDC                                                               | VERIFIED                       |
 | Iris production                       | `https://iris-api.circle.com`                                           | VERIFIED                       |
 | Iris sandbox                          | `https://iris-api-sandbox.circle.com`                                   | VERIFIED                       |
@@ -85,7 +85,7 @@ offset-by-offset in `hook-data.test.ts`:
 | [Withdraw SPL Tokens](https://docs.magicblock.gg/pages/private-ephemeral-rollups-pers/api-reference/per/withdraw)   | Full `POST /v1/spl/withdraw` schema. `escrowIndex`, `feeBalance`.                                                                       |
 | [Private payments blog post](https://www.magicblock.xyz/blog/agentic-private-payments)                              | Worked `POST /v1/spl/transfer` example with `visibility: "private"` and `fromBalance`/`toBalance`.                                      |
 | [Privacy on Solana with Ephemeral Rollups](https://www.magicblock.xyz/privacy)                                      | PER / Intel TDX architecture.                                                                                                           |
-| [Magic Actions](https://docs.magicblock.gg/pages/ephemeral-rollups-ers/magic-actions/implementation)                | Post-commit scheduled instructions. Relevant to a possible collapse of legs 3 and 4; unexplored.                                        |
+| [Magic Actions](https://docs.magicblock.gg/pages/ephemeral-rollups-ers/magic-actions/implementation)                | Post-commit scheduled instructions. Relevant to a possible collapse of steps 4 and 5; unexplored.                                       |
 | [`magicblock-labs/one`](https://github.com/magicblock-labs/one)                                                     | Reference implementation of a private-payments app. Read this before implementing anything in `packages/magicblock`.                    |
 | [Docs index](https://docs.magicblock.gg/llms.txt)                                                                   | Machine-readable doc map — the fastest way to find a page.                                                                              |
 
@@ -136,6 +136,35 @@ That sentence is the source of [privacy model §3.2 and §3.3](02-privacy-model.
 
 ---
 
+## Orchestrator TEE
+
+Sources behind [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md). **This section is
+thinner than the others, and that is a finding, not a style choice** — none of these
+constants are in `packages/config` yet, so by this repository's own rule they are not
+yet usable in code.
+
+| Source                                                                                                | What we took from it                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`solana-foundation/confidential-compute`](https://github.com/solana-foundation/confidential-compute) | On-chain attestation of an enclave measurement. Mode A vs Mode B, ~355 CU to verify, TDX / SEV-SNP / Nitro / GCP backends. Devnet only.                               |
+| `@phala/dstack-sdk` (npm, pinned in `apps/orchestrator/package.json`)                                 | TDX quote retrieval and per-app key derivation. The API surface `apps/orchestrator/src/tee.ts` is written against.                                                    |
+| `eciesjs` (npm)                                                                                       | ECIES over secp256k1 for the encrypted INTENT.                                                                                                                        |
+| Marlin Oyster documentation                                                                           | The statement that changing any part of the enclave changes the image ID and breaks key derivation. The basis of **OQ-7** and of the never-derive-the-relay-key rule. |
+
+| Fact                                         | Value                                                                           | Confidence                                                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Confidential-compute verifier, Solana devnet | `EKfHCTnsbRQfURsdmzkmuoxUx7DVt8WsQ5X7t49ZZZh`                                   | **UNVERIFIED** — quoted in ADR-0009 and the root README, not in `packages/config`, not confirmed against chain |
+| Attestation Mode A verify cost               | ~355 CU                                                                         | **UNVERIFIED** — vendor figure, not measured                                                                   |
+| dstack simulator endpoint                    | `127.0.0.1:8090`                                                                | VERIFIED in `apps/orchestrator/docker-compose.yml`                                                             |
+| Derivation paths                             | `lethe/orchestrator/{fresh-wallet/<flowId>, intent-encryption, flow-id-secret}` | VERIFIED in `apps/orchestrator/src/tee.ts`                                                                     |
+| Marlin deployments are metered and expire    | yes                                                                             | VERIFIED as documented — the reason Marlin lost                                                                |
+
+**Before anything in this section is used on a network:** find the authoritative vendor
+page, record it above, then add the constant to `packages/config` with a `@source`. The
+verifier address in particular is currently a number with no entry in the config
+package — which, per the rule at the top of this file, makes it a guess.
+
+---
+
 ## Hackathon
 
 | Fact              | Value                                                                                 |
@@ -154,11 +183,13 @@ That sentence is the source of [privacy model §3.2 and §3.3](02-privacy-model.
 
 ## Reading order for a new contributor
 
-1. [Circle: Solana → HyperCore](https://developers.circle.com/cctp/howtos/transfer-usdc-from-solana-to-hypercore) — the canonical page for leg 4.
+1. [Circle: Solana → HyperCore](https://developers.circle.com/cctp/howtos/transfer-usdc-from-solana-to-hypercore) — the canonical page for step 5.
 2. [Circle: CCTP on HyperCore](https://developers.circle.com/cctp/concepts/cctp-on-hypercore) — the constraints that shape the product.
-3. [MagicBlock: private payments](https://docs.magicblock.gg/pages/ephemeral-spl-token/private-payments) — legs 1–3.
+3. [MagicBlock: private payments](https://docs.magicblock.gg/pages/ephemeral-spl-token/private-payments) — steps 1, 3 and 4.
 4. [`magicblock-labs/one`](https://github.com/magicblock-labs/one) — what a working private-payments app looks like.
-5. [`circlefin/solana-cctp-contracts/examples/v2/solana.ts`](https://github.com/circlefin/solana-cctp-contracts) — the code to port for leg 4.
+5. [`circlefin/solana-cctp-contracts/examples/v2/solana.ts`](https://github.com/circlefin/solana-cctp-contracts) — the code to port for step 5.
+6. [`solana-foundation/confidential-compute`](https://github.com/solana-foundation/confidential-compute)
+   — the on-chain attestation primitive ADR-0009 consumes.
 
 Then [open questions](03-open-questions.md), to see what the documentation does _not_
 tell us.
