@@ -96,6 +96,17 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
         </div>
       </header>
 
+      {/* The step the walkthrough is on, announced rather than only highlighted
+          — the highlight is a colour change on a rail dot, which is exactly the
+          kind of signal a screen reader gets nothing from. */}
+      <p className="observer-sr-only" role="status">
+        {cursor < 0
+          ? "Walkthrough not started."
+          : done
+            ? "Walkthrough finished."
+            : `Step ${cursor + 1} of ${STEPS.length}: ${STEPS[cursor]?.label ?? ""}.`}
+      </p>
+
       <div className="observer-dryrun">
         Dry run. Nothing is signed, nothing moves, no funds are at risk — this is the shape of the
         flow, with your amounts in it.
@@ -116,7 +127,10 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
         </div>
       </div>
 
-      <ol className="observer-rows">
+      <ol
+        className="observer-rows"
+        aria-label="The seven steps, as an observer sees them and as they are"
+      >
         {rows.map((row) => {
           const descriptor = STEPS.find((s) => s.key === row.step);
           const status = statusFor(row.step);
@@ -135,7 +149,7 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
                 )}
               </div>
 
-              <div className="observer-rail">
+              <div className="observer-rail" aria-hidden="true">
                 <span className={`observer-rail-dot ${status}`} />
               </div>
 

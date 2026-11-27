@@ -1,7 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Buffer } from "buffer";
-import "./css/satoshi.css";
+// `index.css` declares the one font family this app uses. The vendored
+// `css/satoshi.css` that used to be imported here declared twelve more that no
+// selector ever referenced, and pulled 1.8 MB of font files in behind them.
 import "./index.css";
 import App from "./App.js";
 

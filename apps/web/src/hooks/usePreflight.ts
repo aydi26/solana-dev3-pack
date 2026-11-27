@@ -6,23 +6,41 @@
  * Solana and credited nowhere. There is no refund path, so the only defence is
  * to ask Hyperliquid before we commit.
  *
- * The hook wraps `tryPreflightRecipient`, the non-throwing variant, because the
- * UI wants to render a status rather than crash. The `ok: false` branch must
- * never be fed into a bridge plan: `buildBridgePlan` demands a `PreflightProof`
- * and only the throwing variant produces one.
+ * Hyperliquid's API is not ours and not on the venue's network, so the check
+ * carries a deadline, a retry and a cancel. A `checking` state with no way out
+ * is the same dead end as a permanent spinner on the fee quote — see
+ * `lib/http.ts`.
+ *
+ * It calls `preflightRecipient`, the throwing variant, rather than
+ * `tryPreflightRecipient`. The non-throwing one collapses *every* failure into
+ * `{ ok: false, reason }`, including a timeout and an unreachable host — which
+ * would render "this would eat your funds" at a judge whose hotspot simply
+ * dropped a packet. A refusal is a verdict about the address and must look like
+ * one; a transport failure says nothing about the address and is reported as
+ * `unavailable` with a retry. Only `PreflightFailedError` is a verdict.
+ *
+ * Either way there is no `PreflightProof` without a pass, and `buildBridgePlan`
+ * demands one, so no state here can reach a burn except `passed`.
  *
  * See CONTEXT.md rule 2 and packages/hyperliquid/src/info.ts.
  */
 
-import { useCallback, useRef, useState } from "react";
-import { tryPreflightRecipient, type PreflightProof } from "@lethe/hyperliquid";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PreflightFailedError, preflightRecipient, type PreflightProof } from "@lethe/hyperliquid";
 import { NETWORK } from "../lib/network.js";
+import {
+  BROWSER_REQUEST_TIMEOUT_MS,
+  describeRequestError,
+  fetchWithTimeout,
+  isAbort,
+} from "../lib/http.js";
 
 export type PreflightState =
   | { status: "idle" }
   | { status: "checking"; address: string }
   | { status: "malformed"; address: string; reason: string }
   | { status: "refused"; address: string; reason: string }
+  | { status: "unavailable"; address: string; reason: string }
   | { status: "passed"; address: string; proof: PreflightProof };
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -34,15 +52,18 @@ export function usePreflight() {
   const [state, setState] = useState<PreflightState>(IDLE);
   // Guards against a slow answer for an address the user has already replaced.
   const latest = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
 
   const reset = useCallback(() => {
     latest.current += 1;
+    inFlight.current?.abort();
     setState(IDLE);
   }, []);
 
   const check = useCallback(async (raw: string) => {
     const address = raw.trim();
     const token = ++latest.current;
+    inFlight.current?.abort();
 
     if (address === "") {
       setState(IDLE);
@@ -61,19 +82,45 @@ export function usePreflight() {
       return;
     }
 
+    const controller = new AbortController();
+    inFlight.current = controller;
     setState({ status: "checking", address });
 
-    const result = await tryPreflightRecipient({ network: NETWORK, address });
-    if (token !== latest.current) return;
+    try {
+      const proof = await preflightRecipient({
+        network: NETWORK,
+        address,
+        timeoutMs: BROWSER_REQUEST_TIMEOUT_MS,
+        fetchImpl: fetchWithTimeout(BROWSER_REQUEST_TIMEOUT_MS, controller.signal),
+      });
+      if (token !== latest.current) return;
+      setState({ status: "passed", address, proof });
+    } catch (error) {
+      if (token !== latest.current || isAbort(error)) return;
 
-    if (result.ok) {
-      setState({ status: "passed", address, proof: result.proof });
-    } else {
-      setState({ status: "refused", address, reason: result.reason });
+      if (error instanceof PreflightFailedError) {
+        setState({ status: "refused", address, reason: error.message });
+        return;
+      }
+
+      setState({
+        status: "unavailable",
+        address,
+        reason: describeRequestError(error, "Hyperliquid's info API"),
+      });
     }
   }, []);
 
-  return { state, check, reset };
+  /** Abandon an in-flight check and go back to idle. The user's escape hatch. */
+  const cancel = useCallback(() => {
+    latest.current += 1;
+    inFlight.current?.abort();
+    setState(IDLE);
+  }, []);
+
+  useEffect(() => () => inFlight.current?.abort(), []);
+
+  return { state, check, reset, cancel };
 }
 
 /** `true` only when the burn is allowed to proceed. */

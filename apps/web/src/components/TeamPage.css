@@ -25,3 +25,18 @@
   gap: 32px;
   flex-wrap: wrap;
 }
+
+@media (max-width: 560px) {
+  .team-hero {
+    margin-bottom: 28px;
+  }
+
+  .team-title {
+    font-size: 26px;
+    letter-spacing: 1px;
+  }
+
+  .team-grid {
+    gap: 20px;
+  }
+}

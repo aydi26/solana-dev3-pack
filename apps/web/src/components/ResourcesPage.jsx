@@ -113,7 +113,7 @@ const docsTree = [
               title: "What it checks",
               items: [
                 "userExists — whether the account is known to HyperCore at all. A refusal here is a hard stop.",
-                "isSanctioned — Hyperliquid's own screening. Also a hard stop. This is a self-custody privacy tool, not regulatory cover.",
+                "isSanctioned — Hyperliquid's own screening. Also a hard stop. This is a privacy tool, not regulatory cover.",
                 "userHasSentTx — an account that exists but has never transacted still owes Hyperliquid a one-time 1 USDC activation fee, so the fee breakdown adds it.",
               ],
             },
@@ -321,7 +321,7 @@ const docsTree = [
           items: [
             "Solana: find your deposit into the pool. It is public, and it is identifiable as a Lethe deposit. That is expected.",
             "Solana: find the withdrawal out of the pool. It goes to a wallet with no prior history and no funding transaction from you. There is no transfer between your wallet and that one, because that transfer happened inside the enclave.",
-            "Solana: open the burn transaction from that fresh wallet. mintRecipient and destinationCaller are both the forwarder contract on HyperEVM. Your HyperCore address is inside hookData and nowhere else — which also means it is public. We do not claim otherwise.",
+            "Solana: open the burn transaction from that fresh wallet. mintRecipient and destinationCaller are both the forwarder contract on HyperEVM. The HyperCore address inside hookData is the orchestrator's relay account, not yours — your own destination never reaches Solana at all.",
             "Solana: check the fee payer on the burn. It is the sponsor, not your wallet, and the sponsor is linked to every fresh wallet it has ever sponsored — which is the point. Being linked to all of them reveals nothing about which one is yours.",
             "Hyperliquid: the relay account was credited, then sent the balance to your account. The relay is shared, so a credit into it says nothing about who deposited.",
           ],
@@ -491,19 +491,28 @@ export default function ResourcesPage() {
       <button
         className="docs-mobile-toggle"
         onClick={() => setSidebarOpen((o) => !o)}
+        aria-expanded={sidebarOpen}
+        aria-controls="docs-sidebar"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+          focusable="false"
+        >
           <path d="M4 6h16M4 12h16M4 18h16" strokeLinecap="round" />
         </svg>
         Documentation
       </button>
 
       {/* Sidebar */}
-      <aside className={`docs-sidebar ${sidebarOpen ? "open" : ""}`}>
+      <aside id="docs-sidebar" className={`docs-sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="docs-sidebar-header">
           <span className="docs-sidebar-title">Documentation</span>
         </div>
-        <nav className="docs-sidebar-nav">
+        <nav className="docs-sidebar-nav" aria-label="Documentation sections">
           {Object.entries(categories).map(([category, items]) => (
             <div key={category} className="docs-sidebar-category">
               <span className="docs-sidebar-category-label">{category}</span>
@@ -533,13 +542,16 @@ export default function ResourcesPage() {
         <div
           className="docs-sidebar-overlay"
           onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
         />
       )}
 
-      {/* Main content */}
-      <main className="docs-main">
+      {/* A `div`, not a `main`. App.tsx already wraps every route in `<main>`,
+          and nesting a second one is both invalid HTML and two conflicting
+          `main` landmarks for a screen reader to choose between. */}
+      <div className="docs-main">
         <DocContent content={content} />
-      </main>
+      </div>
     </div>
   );
 }
