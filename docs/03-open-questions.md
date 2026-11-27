@@ -90,8 +90,8 @@ logic, and `hook-data.test.ts` asserts the byte layout against Circle's spec.
 
 - The exact PDA seeds for `remote_token_messenger` at destination domain 19.
 - Whether the IDL on chain matches what Circle's example repo expects.
-- Whether a **sponsor fee payer** can pay for a transaction whose burn authority is
-  wallet B. (Standard on Solana, but untested in this instruction's account layout —
+- Whether a **sponsor fee payer** can pay for a transaction whose burn authority is the
+  fresh wallet. (Standard on Solana, but untested in this instruction's account layout —
   and it is non-negotiable for us, see [ADR-0004](adr/0004-fresh-recipient-wallet-strategy.md).)
 - Whether `maxFee` computed from the Iris quote is accepted in practice.
 - End-to-end latency: Circle claims 15–30 seconds for a fast transfer.

@@ -13,12 +13,12 @@ For us that means a USDC transfer between two wallets can happen with neither th
 amount nor the recipient appearing on chain.
 
 ```
-Solana base layer          Private Ephemeral Rollup (Intel TDX)
-─────────────────          ───────────────────────────────────
- A: 500 USDC  ──deposit──▶  A_priv: 500
-                                 │  transfer (invisible)
-                                 ▼
- B: 500 USDC  ◀──withdraw──  B_priv: 500
+Solana base layer              Private Ephemeral Rollup (Intel TDX)
+─────────────────              ───────────────────────────────────
+ A: 500 USDC      ──deposit──▶  A_priv: 500          (step 1, user signs)
+                                     │  transfer     (step 3, user signs)
+                                     ▼               invisible on chain
+ fresh: 500 USDC  ◀──withdraw──  fresh_priv: 500     (step 4, orchestrator)
 ```
 
 Deposit and withdraw are public. The transfer between them is not. **That asymmetry
@@ -85,26 +85,26 @@ import { USDC_MINT } from "@lethe/config";
 const client = new MagicBlockClient({ network: "devnet" });
 const mint = USDC_MINT.devnet;
 
-// LEG 1 — SHIELD
-const shield = await client.buildDeposit({
+// STEP 1 — DEPOSIT (the user signs)
+const deposit = await client.buildDeposit({
   owner: walletA.publicKey.toBase58(),
   amount: 500_000_000, // base units
   mint,
   gasless: true,
 });
 
-// LEG 2 — HOP (throws if the cluster is not private)
-const hop = await client.buildPrivateTransfer({
+// STEP 3 — REDISTRIBUTE (the user signs; throws if the cluster is not private)
+const redistribute = await client.buildPrivateTransfer({
   from: walletA.publicKey.toBase58(),
-  to: walletB.publicKey.toBase58(),
+  to: freshWallet.publicKey.toBase58(),
   mint,
   amount: 500_000_000,
   // visibility/fromBalance/toBalance default correctly — override deliberately only
 });
 
-// LEG 3 — UNSHIELD
+// STEP 4 — UNSHIELD (the orchestrator signs, with the fresh wallet's key)
 const unshield = await client.buildWithdraw({
-  owner: walletB.publicKey.toBase58(),
+  owner: freshWallet.publicKey.toBase58(),
   mint,
   amount: 500_000_000,
   gasless: true,
@@ -128,10 +128,10 @@ money is gone" and "you forgot to log in" must never look alike.
 `gasless: true` makes MagicBlock's sponsor pay the transaction fee instead of the
 wallet's own SOL.
 
-For most apps this is a convenience. For Lethe it is **structural**: wallet B is a
-freshly generated keypair with zero SOL, and if wallet A funds it we have re-created
-the exact public link the whole flow exists to break. Gasless mode lets B operate
-without ever being funded by A.
+For most apps this is a convenience. For Lethe it is **structural**: the fresh wallet
+has zero SOL, and if the user's wallet funds it we have re-created the exact public link
+the whole flow exists to break. Gasless mode lets the fresh wallet operate without ever
+being funded by the user.
 
 See [ADR-0004](../../docs/adr/0004-fresh-recipient-wallet-strategy.md).
 
@@ -147,17 +147,17 @@ The SOL figures are documented approximations worth re-measuring in spike 01.
 
 ## Endpoints covered
 
-| Endpoint                  | Method                 | Leg          |
-| ------------------------- | ---------------------- | ------------ |
-| `/v1/spl/deposit`         | `buildDeposit`         | SHIELD       |
-| `/v1/spl/transfer`        | `buildPrivateTransfer` | HOP          |
-| `/v1/spl/withdraw`        | `buildWithdraw`        | UNSHIELD     |
-| `/v1/spl/balance`         | `getBalance`           | —            |
-| `/v1/spl/private-balance` | `getPrivateBalance`    | —            |
-| `/v1/spl/challenge`       | `getChallenge`         | auth         |
-| `/v1/spl/login`           | `login`                | auth         |
-| `/v1/transaction/send`    | `sendTransaction`      | —            |
-| `/v1/spl/health`          | `health`               | `cli doctor` |
+| Endpoint                  | Method                 | Step             |
+| ------------------------- | ---------------------- | ---------------- |
+| `/v1/spl/deposit`         | `buildDeposit`         | 1 · DEPOSIT      |
+| `/v1/spl/transfer`        | `buildPrivateTransfer` | 3 · REDISTRIBUTE |
+| `/v1/spl/withdraw`        | `buildWithdraw`        | 4 · UNSHIELD     |
+| `/v1/spl/balance`         | `getBalance`           | —                |
+| `/v1/spl/private-balance` | `getPrivateBalance`    | —                |
+| `/v1/spl/challenge`       | `getChallenge`         | auth             |
+| `/v1/spl/login`           | `login`                | auth             |
+| `/v1/transaction/send`    | `sendTransaction`      | —                |
+| `/v1/spl/health`          | `health`               | `cli doctor`     |
 
 Not yet wrapped: `/v1/spl/stealth-pool`. Stealth handles would break
 sender↔recipient linkability at the API layer as well as on chain — a genuine privacy
@@ -170,5 +170,5 @@ pnpm vitest run packages/magicblock
 ```
 
 Offline — `fetch` is injected. The tests that matter assert the privacy defaults:
-private cluster by default, `ephemeral → ephemeral` on the hop, and a hard throw when
-a "private" transfer would run on a public cluster.
+private cluster by default, `ephemeral → ephemeral` on REDISTRIBUTE, and a hard throw
+when a "private" transfer would run on a public cluster.

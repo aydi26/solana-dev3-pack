@@ -3,6 +3,14 @@
 **Status:** Accepted
 **Date:** 2026-11-26
 
+> **Written in the four-leg vocabulary.** "SHIELD / HOP / UNSHIELD" below are steps 1, 3
+> and 4 of the seven-step pipeline in
+> [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md); the mapping is in
+> [the ADR index](README.md). The choice of MagicBlock's Private Payments API on the
+> `*-private` clusters is unchanged. What changed is that the orchestrator, not the user,
+> signs the withdraw — and with it, custody. The "self-custody" framing in the
+> alternatives section below describes the flow as it was, not as it is.
+
 ## Context
 
 The product needs one thing to work: a USDC transfer between two Solana wallets whose

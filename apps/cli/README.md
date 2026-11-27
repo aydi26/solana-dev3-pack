@@ -16,7 +16,13 @@ pnpm cli run --recipient 0x... --amount 10            # 5. the only one that mov
 ```
 
 Every command takes `--network devnet|mainnet` (overrides `.env`, so you can switch
-without editing a file mid-presentation) and `--json`.
+without editing a file mid-presentation) and `--json`. **`devnet` is the default and the
+only supported target** — mainnet additionally needs `LETHE_ALLOW_MAINNET=true` and is
+gated on **OQ-6**. See [the runbook](../../docs/04-demo-runbook.md).
+
+The CLI drives the Solana half of the pipeline — PREFLIGHT and steps 1, 3, 4, 5. Steps 2,
+6 and 7 belong to the orchestrator, which does not exist yet, so **`run` cannot complete
+a flow today**.
 
 ### `doctor`
 
@@ -26,7 +32,8 @@ Checks all four external systems plus your wallets:
 - The network's USDC mint exists on chain
 - Both CCTP V2 programs are deployed
 - Wallet A loads and holds SOL
-- A fee strategy is configured — gasless or a sponsor (never wallet A funding B)
+- A fee strategy is configured — gasless or a sponsor (never the user funding the fresh
+  wallet)
 - MagicBlock Private Payments responds **and the cluster is the private one**
 - Circle Iris returns a fee quote
 - Hyperliquid info API responds
@@ -38,7 +45,9 @@ twenty minutes mid-demo.
 ### `preflight`
 
 The safety check, standalone. Free, needs no funds, and the only thing standing between
-a wrong address and permanently burned USDC.
+a wrong address and permanently burned USDC. A typo catcher rather than a product
+blocker — the destination is an account the user already trades from — and a typo is
+exactly the input that triggers the unrecoverable silent failure.
 
 Tells you whether the account exists, whether it is sanctioned, and whether it still
 owes Hyperliquid's one-time 1 USDC activation fee.
@@ -66,12 +75,17 @@ The only command that moves money.
 - Prints a summary and asks for confirmation. `--yes` skips the prompt.
 - Non-interactive stdin answers **no**, never yes — a default-yes would eventually burn
   real USDC unattended.
-- Reports every leg live.
-- On failure, prints **where the funds are** and the wallet B keypair path.
+- Reports every step live.
+- On failure, prints **where the funds are** and the fresh wallet's keypair path.
 
-Generated wallet B keypairs are written to `.lethe/wallets/` (gitignored). **If a
-run fails after the HOP, that file is the only way to reach the funds.** Do not delete
-it.
+Generated fresh-wallet keypairs are written to `.lethe/wallets/` (gitignored). **If a
+run fails after REDISTRIBUTE, that file is the only way to reach the funds.** Do not
+delete it.
+
+That backup exists because the CLI runs the flow locally, without an enclave. In the
+deployed design the orchestrator derives the fresh keypair from
+`(measurement, flowId)`, so there is nothing to persist and nothing to lose — see
+[ADR-0009](../../docs/adr/0009-run-the-orchestrator-in-a-tee.md).
 
 ## Reading a failure
 
@@ -80,7 +94,7 @@ Failed
 ──────
   ✗ UNSHIELD failed: insufficient private balance
 
-  funds are at           b-private
+  funds are at           fresh-private
   amount                 5.000000 USDC
   wallet B keypair       .lethe/wallets/wallet-b-7Kq2mN4x.json
 
@@ -89,15 +103,22 @@ Failed
   → Funds are safe in wallet B's private balance. Keep the wallet B keypair and retry.
 ```
 
-`funds are at` is the field that matters. The mapping is documented in
-[`@lethe/core`](../../packages/core/README.md).
+`funds are at` is the field that matters. The six locations, and who can recover from
+each, are documented in [`@lethe/core`](../../packages/core/README.md) — note that only
+`wallet-a` and `pool` are recoverable by the user alone.
+
+The `wallet B` labels above are what the code still prints; the pipeline calls it the
+**fresh wallet**.
 
 ## Not implemented
 
-- `run` fails at the BRIDGE leg — see **OQ-2**. Everything up to it is wired, and the
-  failure is clean: funds sit in wallet B on Solana, nothing burned.
+- `run` fails at step 5, BRIDGE — see **OQ-2**. Everything up to it is wired, and the
+  failure is clean: funds sit in the fresh wallet on Solana, nothing burned.
+- Steps 2, 6 and 7 are not driven from here at all. They are the orchestrator's, and the
+  orchestrator does not exist yet — so **no `run` can currently reach a HyperCore
+  account.**
 - `rescue` — a command to withdraw a stranded private balance back to its owner. Needed
   before any mainnet run. Tracked in [the roadmap](../../docs/07-roadmap.md).
 - `sendTo: "ephemeral"` routing. Everything currently goes to the base RPC, which is
   right for deposits and withdrawals but not for in-rollup transfers. Blocked on
-  spike 01.
+  spike 01 (**OQ-1**).
