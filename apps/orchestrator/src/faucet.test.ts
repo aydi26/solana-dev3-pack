@@ -270,12 +270,30 @@ describe("POST /v1/faucet — the happy path", () => {
 
     expect(body).toMatchObject({
       sol: "0.1",
-      usdc: "25",
+      // 10, not 25. See FAUCET.USDC_AMOUNT — a claim is sized against
+      // MIN_FLOW_AMOUNT, not against the most a tester might enjoy.
+      usdc: "10",
       solSignature: "sol-signature",
       usdcSignature: "usdc-signature",
-      remaining: "475",
+      remaining: "490",
       ataCreated: false,
     });
+  });
+
+  it("honours an overridden claim amount end to end", async () => {
+    // LETHE_FAUCET_USDC_AMOUNT exists so an operator can trade claim size
+    // against pot size without editing a constant. 25 is what the default used
+    // to be; the point is that the handler reads it rather than hard-wiring it.
+    const h = harness({ usdcAmount: 25_000_000n });
+
+    const body = expectSuccess(await h.claim());
+
+    expect(body.usdc).toBe("25");
+    expect(body.remaining).toBe("475");
+    expect(
+      h.rpc.sentTransactions[0]?.transaction.instructions.at(-1)?.data.readBigUInt64LE(1),
+    ).toBe(25_000_000n);
+    expect(await h.store.read(RECIPIENT)).toMatchObject({ usdc: "25000000" });
   });
 
   it("airdrops exactly FAUCET.SOL_LAMPORTS to the recipient", async () => {
@@ -517,13 +535,14 @@ describe("POST /v1/faucet — the reservation", () => {
 describe("POST /v1/faucet — treasury empty", () => {
   it("answers 503 when the treasury cannot cover a claim", async () => {
     const h = harness();
-    h.rpc.tokenBalances.set(h.treasuryAta.toBase58(), 10_000_000n);
+    // One base unit short of a claim: the boundary, not a round number.
+    h.rpc.tokenBalances.set(h.treasuryAta.toBase58(), FAUCET.USDC_AMOUNT - 1n);
 
     const result = await h.claim();
 
     expect(result).toEqual({
       status: 503,
-      body: { error: "treasury_empty", remaining: "10", reason: "usdc" },
+      body: { error: "treasury_empty", remaining: "9", reason: "usdc" },
     });
     expect(h.rpc.sentTransactions).toHaveLength(0);
     // No claim is burned by a refusal.
@@ -610,7 +629,7 @@ describe("POST /v1/faucet — the SOL leg is allowed to fail", () => {
     const body = expectSuccess(await h.claim());
 
     expect(body.usdcSignature).toBe("usdc-signature");
-    expect(body.usdc).toBe("25");
+    expect(body.usdc).toBe("10");
     expect(body.sol).toBe("0");
     expect(body.solSignature).toBeNull();
     expect(body.solNote).toContain("airdrop limit reached");
