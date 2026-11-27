@@ -27,11 +27,22 @@ import type {
   BuiltTransaction,
   ChallengeResponse,
   DepositRequest,
+  HealthResponse,
   LoginResponse,
   MagicBlockCluster,
   TransferRequest,
   WithdrawRequest,
 } from "./types.js";
+
+/**
+ * Service-wide liveness path.
+ *
+ * NOT under `/v1/spl`. Established by probing both, 2026-11-27:
+ * `/v1/spl/health` answers 404 `{"error":{"code":"NOT_FOUND"}}` while `/health`
+ * answers 200 `{"status":"ok"}`. Exported so a test can pin it and so the
+ * reference docs have one place to cite.
+ */
+export const MAGICBLOCK_HEALTH_PATH = "/health";
 
 export class MagicBlockError extends Error {
   override readonly name = "MagicBlockError";
@@ -123,6 +134,21 @@ export class MagicBlockClient {
    * only a state commitment reaches Solana. Both balances are `ephemeral`, which
    * matters: an `ephemeral -> base` transfer would publish the recipient and
    * defeat the entire flow.
+   *
+   * ## Why `...request` is spread FIRST
+   *
+   * Object spread is last-wins. With `...request` at the end, a caller passing
+   * `visibility: "public"` or a public `cluster` overrode our defaults and got a
+   * fully visible transfer out of a method named `buildPrivateTransfer` — the
+   * silent downgrade of docs/02-privacy-model.md §4, with no error and no
+   * signal. So the overridable conveniences go first, the caller's request goes
+   * in the middle, and the two privacy fields are pinned LAST where nothing can
+   * reach them. `TransferRequest` no longer declares them either, so the
+   * compiler rejects the attempt before the spread order ever matters. Both
+   * belt and braces: the types are the first line of defence, this order is the
+   * second.
+   *
+   * Do not reorder these keys.
    */
   async buildPrivateTransfer(request: TransferRequest): Promise<BuiltTransaction> {
     if (!this.isPrivate) {
@@ -133,14 +159,16 @@ export class MagicBlockClient {
       );
     }
     return this.post<BuiltTransaction>("/v1/spl/transfer", {
-      visibility: "private",
+      // Defaults a caller may legitimately override.
       fromBalance: "ephemeral",
       toBalance: "ephemeral",
       initIfMissing: true,
       initAtasIfMissing: true,
       initVaultIfMissing: true,
-      cluster: this.cluster,
       ...request,
+      // The privacy switch. Pinned last, deliberately unoverridable.
+      visibility: "private",
+      cluster: this.cluster,
     });
   }
 
@@ -235,9 +263,26 @@ export class MagicBlockClient {
     });
   }
 
-  /** Liveness probe. Used by `pnpm cli doctor`. */
-  async health(): Promise<unknown> {
-    return this.get<unknown>("/v1/spl/health", {});
+  /**
+   * Liveness probe. Used by `pnpm cli doctor`.
+   *
+   * The path is `/health`, NOT `/v1/spl/health` — the probe is service-wide and
+   * sits outside the versioned SPL namespace. Verified live on 2026-11-27:
+   *
+   * ```
+   * GET https://payments.magicblock.app/v1/spl/health
+   *   -> 404 {"error":{"code":"NOT_FOUND","message":"Route not found"}}
+   * GET https://payments.magicblock.app/health
+   *   -> 200 {"status":"ok"}
+   * ```
+   *
+   * This matters beyond a cosmetic red tick: `cli doctor`'s MagicBlock check is
+   * the only automated guard we have against the `devnet` vs `devnet-private`
+   * silent privacy downgrade (docs/02-privacy-model.md §4). A probe that can
+   * never be green makes the whole check decorative.
+   */
+  async health(): Promise<HealthResponse> {
+    return this.get<HealthResponse>(MAGICBLOCK_HEALTH_PATH, {});
   }
 
   // -------------------------------------------------------------------------

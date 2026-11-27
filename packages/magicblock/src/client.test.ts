@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { MagicBlockClient, MagicBlockError } from "./client.js";
+import { MAGICBLOCK_HEALTH_PATH, MagicBlockClient, MagicBlockError } from "./client.js";
+import type { TransferRequest } from "./types.js";
 
 const MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
 const A = "11111111111111111111111111111112";
@@ -87,6 +88,68 @@ describe("buildPrivateTransfer — the HOP", () => {
       toBalance: "base",
     });
     expect(lastBody(fetchImpl).toBalance).toBe("base");
+  });
+
+  it("pins visibility and cluster even when the caller tries to override them", async () => {
+    // The regression this guards: with `...request` spread LAST, a caller
+    // passing visibility:"public" silently won and got a fully visible transfer
+    // out of a method called buildPrivateTransfer. See privacy model §4.
+    const fetchImpl = stub(BUILT);
+    const client = new MagicBlockClient({ network: "devnet", fetchImpl });
+
+    // The cast is the only way to attempt the override at all now that
+    // TransferRequest does not declare the fields — which is the point. This
+    // asserts the runtime spread order behind the type-level guard.
+    await client.buildPrivateTransfer({
+      from: A,
+      to: B,
+      mint: MINT,
+      amount: 1_000_000,
+      visibility: "public",
+      cluster: "devnet",
+    } as unknown as TransferRequest);
+
+    const body = lastBody(fetchImpl);
+    expect(body.visibility).toBe("private");
+    expect(body.cluster).toBe("devnet-private");
+  });
+
+  it("does not let TransferRequest carry visibility or cluster at all", () => {
+    // These two @ts-expect-error directives ARE the test: re-adding either
+    // field to TransferRequest makes them unused and fails `pnpm typecheck`.
+    const withVisibility: TransferRequest = {
+      from: A,
+      to: B,
+      mint: MINT,
+      amount: 1,
+      // @ts-expect-error `visibility` is the privacy switch, not a caller knob.
+      visibility: "public",
+    };
+    const withCluster: TransferRequest = {
+      from: A,
+      to: B,
+      mint: MINT,
+      amount: 1,
+      // @ts-expect-error `cluster` is the privacy switch, not a caller knob.
+      cluster: "devnet",
+    };
+    expect(withVisibility.from).toBe(A);
+    expect(withCluster.from).toBe(A);
+  });
+});
+
+describe("health — the doctor probe", () => {
+  it("probes /health, not the 404 /v1/spl/health", async () => {
+    // `/v1/spl/health` answers 404 live, so `cli doctor` could never go green —
+    // and that check is the only automated guard against the public-cluster
+    // privacy downgrade. Verified 2026-11-27: /health -> 200 {"status":"ok"}.
+    const fetchImpl = stub({ status: "ok" });
+    const client = new MagicBlockClient({ network: "devnet", fetchImpl });
+
+    expect(await client.health()).toEqual({ status: "ok" });
+    expect(MAGICBLOCK_HEALTH_PATH).toBe("/health");
+    expect(lastUrl(fetchImpl)).toBe("https://payments.magicblock.app/health");
+    expect(lastUrl(fetchImpl)).not.toContain("/v1/spl/health");
   });
 });
 

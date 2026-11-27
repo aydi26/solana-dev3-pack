@@ -73,18 +73,21 @@ export interface DepositRequest {
   gasless?: boolean;
 }
 
-/** `POST /v1/spl/transfer` — LEG 2, HOP. */
+/**
+ * `POST /v1/spl/transfer` — LEG 2, HOP.
+ *
+ * NOTE WHAT IS ABSENT: `visibility` and `cluster`. Both used to be optional
+ * fields here, which meant a caller could pass `visibility: "public"` or a
+ * public `cluster` and get a fully visible transfer out of a method called
+ * `buildPrivateTransfer`. `MagicBlockClient` now pins both itself and the
+ * compiler refuses the override. They are the privacy switch
+ * (docs/02-privacy-model.md §4), not a knob.
+ */
 export interface TransferRequest {
   from: string;
   to: string;
   mint: string;
   amount: number;
-  /**
-   * `"private"` routes the transfer through the TEE-backed rollup so the
-   * amount and recipient are not published. Anything else is a public transfer.
-   */
-  visibility?: "private" | "public";
-  cluster?: MagicBlockCluster | string;
   /** Which balance to debit. For the HOP both sides are `ephemeral`. */
   fromBalance?: BalanceLocation;
   /** Which balance to credit. */
@@ -131,4 +134,14 @@ export interface ChallengeResponse {
 export interface LoginResponse {
   token: string;
   expiresAt?: string;
+}
+
+/**
+ * `GET /health` — the service-wide liveness probe.
+ *
+ * Deliberately NOT `/v1/spl/health`, which is a 404. See
+ * `MAGICBLOCK_HEALTH_PATH` in `client.ts` for the probe output.
+ */
+export interface HealthResponse {
+  status: string;
 }
