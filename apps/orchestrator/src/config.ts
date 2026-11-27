@@ -22,10 +22,14 @@
  *   SOLANA_RPC_URL                 base-layer RPC.
  *   MAGICBLOCK_PAYMENTS_URL        private-payments API base URL.
  *
- * Orchestrator-only. These are deliberately **not** added to `.env.example`:
- * CI asserts that every variable in that file is read by `packages/config`, and
- * these are read here instead. The authoritative list is this doc comment plus
- * `apps/orchestrator/docker-compose.yml` and `dstack-compose.yml`.
+ * Orchestrator-only — read here rather than in `packages/config`.
+ *
+ * These are documented in `.env.example` under "Orchestrator only". They used
+ * not to be: CI asserted that every variable in that file was read by
+ * `packages/config`, so documenting them would have failed the build, and
+ * `LETHE_TEE_MOCK_SEED` — without which this process refuses to boot — appeared
+ * in no markdown file in the repo. The check now covers this directory too.
+ * `docker-compose.yml` and `dstack-compose.yml` set the enclave subset.
  *
  *   LETHE_ORCHESTRATOR_PORT        default 8787 (matches the Dockerfile).
  *   LETHE_TEE_MODE                 mock | simulator | dstack. Default mock.
