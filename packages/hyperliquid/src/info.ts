@@ -54,10 +54,50 @@ export interface PreTransferCheck {
   userExists: boolean;
   /** Whether the address is on a sanctions list. A hard stop. */
   isSanctioned: boolean;
-  /** Transfer fee as a decimal string. */
-  fee: string;
+  /**
+   * Fee Hyperliquid will charge for the transfer, as a decimal string.
+   *
+   * This is the authoritative activation-fee signal. Live responses carry
+   * `"1.0"` exactly when `userExists` is false, and `"0.0"` otherwise. It is
+   * optional here because a malformed or older response may omit it — see
+   * `deriveRecipientIsNew` for the fallback.
+   */
+  fee?: string;
   /** Whether the account has ever sent a transaction. */
   userHasSentTx: boolean;
+}
+
+/**
+ * Decide whether the recipient will be charged Hyperliquid's one-time 1 USDC
+ * activation fee.
+ *
+ * `fee` is the authority: Hyperliquid quotes `"1.0"` exactly when the account
+ * does not exist and `"0.0"` when it does, so a positive fee *is* the charge we
+ * need to subtract from the bridge plan.
+ *
+ * `userHasSentTx` used to drive this on its own and it is a pure false
+ * positive. An account that exists and has *received* funds but never *sent* a
+ * transaction reports `userHasSentTx: false` while owing nothing — and that is
+ * the overwhelmingly common case here, because the product's premise is that
+ * the user funds an account they already trade from. Deriving from it alone
+ * made `buildBridgePlan` deduct an activation fee Hyperliquid will not charge,
+ * quoting the user 1 USDC less than they will actually receive.
+ *
+ * Note also that `preflightRecipient` throws unless `userExists`, so by the
+ * time we build a proof the "genuinely new account" case cannot reach us at
+ * all; the fee is the only live discriminator left.
+ *
+ * `userHasSentTx` survives as a fallback for a response that omits `fee`:
+ * over-estimating the fee quotes slightly low, which is the safe direction.
+ *
+ * @source https://www.quicknode.com/docs/hyperliquid/info-endpoints/preTransferCheck
+ */
+export function deriveRecipientIsNew(check: PreTransferCheck): boolean {
+  if (check.fee != null) {
+    const fee = Number(check.fee);
+    if (Number.isFinite(fee)) return fee > 0;
+  }
+  return !check.userHasSentTx;
 }
 
 /**
@@ -72,7 +112,13 @@ export interface PreflightProof {
   checkedAt: string;
   /** Which network's info API answered. On devnet runs this is `mainnet` — see below. */
   checkedAgainst: Network;
-  /** Whether this account has never transacted, i.e. it will pay the activation fee. */
+  /**
+   * Whether Hyperliquid will charge the one-time 1 USDC activation fee.
+   *
+   * Drives the deduction in `@lethe/cctp`'s `buildBridgePlan`, so a false
+   * positive quotes the user 1 USDC less than they receive. Derived by
+   * `deriveRecipientIsNew` from the quoted `fee`.
+   */
   recipientIsNew: boolean;
   raw: PreTransferCheck;
 }
@@ -135,8 +181,9 @@ export async function preTransferCheck(
       type: "preTransferCheck",
       user: address,
       // `source` is the would-be sender. We have no HyperCore sender — the funds
-      // arrive via the CCTP forwarder — so we pass the recipient itself. We only
-      // read `userExists` and `isSanctioned`, neither of which depends on source.
+      // arrive via the CCTP forwarder — so we pass the recipient itself. We read
+      // `userExists`, `isSanctioned` and `fee`, none of which depends on source:
+      // the fee quoted is the recipient's activation fee, not a sender charge.
       source: options.source ?? address,
     },
     options,
@@ -229,9 +276,9 @@ export async function preflightRecipient(options: PreflightOptions): Promise<Pre
     recipientExists: true,
     checkedAt: new Date().toISOString(),
     checkedAgainst,
-    // An account that exists but has never sent a transaction is fresh enough to
-    // still owe Hyperliquid's one-time 1 USDC activation fee.
-    recipientIsNew: !check.userHasSentTx,
+    // Derived from the quoted `fee`, not from `userHasSentTx` — see
+    // `deriveRecipientIsNew` for why the latter is a false positive here.
+    recipientIsNew: deriveRecipientIsNew(check),
     raw: check,
   };
 }
