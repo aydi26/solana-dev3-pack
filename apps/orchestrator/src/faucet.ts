@@ -8,10 +8,15 @@
  * ## Why a treasury wallet and not a mint
  *
  * Circle holds the mint authority for devnet USDC, so **we cannot mint it**. The
- * faucet dispenses from a pre-funded treasury wallet that an operator seeds by
- * hand from https://faucet.circle.com. That treasury is a finite pot, which is
- * why every successful response reports `remaining` — the UI can show it
- * draining, and the operator can see the end coming.
+ * faucet dispenses from a pre-funded treasury wallet seeded from
+ * https://faucet.circle.com — by hand, or by the top-up bot in
+ * `faucet-topup.ts` once an operator has a Circle API key. That treasury is a
+ * finite pot, which is why every successful response reports `remaining` — the
+ * UI can show it draining, and the operator can see the end coming.
+ *
+ * What goes back into the pot comes from `faucet-reclaim.ts`: devnet USDC is
+ * not *consumed* by testing, only moved, so most of what this endpoint hands
+ * out is recoverable.
  *
  * SOL is the easy half: devnet gives it away. `requestAirdrop` costs the
  * treasury nothing, which is also why it is the leg allowed to fail.
@@ -280,6 +285,16 @@ export interface FaucetDeps {
   /** Defaults to `FAUCET.COOLDOWN_SECONDS`. */
   cooldownSeconds?: number;
   /**
+   * USDC per claim in base units. Defaults to `FAUCET.USDC_AMOUNT` (10 USDC),
+   * overridable with `LETHE_FAUCET_USDC_AMOUNT`.
+   *
+   * It was a hard-wired 25 — five times `MIN_FLOW_AMOUNT`, which funded five
+   * minimum test flows per claim and turned a 500 USDC pot into 20 claims. The
+   * supply side is the constraint on a devnet faucet, so sizing a claim against
+   * the smallest useful test rather than the largest is the cheaper mistake.
+   */
+  usdcAmount?: bigint;
+  /**
    * Let the treasury send SOL itself when `requestAirdrop` is refused. Default
    * `false`.
    *
@@ -451,6 +466,7 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
   const log = deps.log ?? ((message: string) => logger.info(message));
   const now = deps.now ?? (() => Date.now());
   const cooldownMs = (deps.cooldownSeconds ?? FAUCET.COOLDOWN_SECONDS) * 1000;
+  const usdcAmount = deps.usdcAmount ?? FAUCET.USDC_AMOUNT;
 
   // The hard guard. Built once, so a non-devnet deployment never even reaches
   // the code that can move funds.
@@ -508,11 +524,15 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
 
     const treasuryAta = associatedTokenAddress(treasuryKeypair.publicKey, mint);
     const treasuryUsdc = await readTokenBalance(deps.rpc, treasuryAta, log);
-    if (treasuryUsdc < FAUCET.USDC_AMOUNT) {
+    if (treasuryUsdc < usdcAmount) {
       await release();
+      // No claimant tag — a base58 pubkey survives `redact`, so the only way to
+      // keep it out of the log is not to write it.
       log(
         `[faucet] refused a claim: treasury holds ${baseUnitsToUsdc(treasuryUsdc)} USDC, ` +
-          `a claim needs ${baseUnitsToUsdc(FAUCET.USDC_AMOUNT)}. Top it up at https://faucet.circle.com.`,
+          `a claim needs ${baseUnitsToUsdc(usdcAmount)}. Refill it: run \`pnpm faucet:reclaim\` ` +
+          "to sweep spent test wallets back, enable LETHE_FAUCET_TOPUP_ENABLED, or seed it by " +
+          "hand at https://faucet.circle.com.",
       );
       return {
         status: 503,
@@ -555,7 +575,7 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
         treasuryAta,
         recipient,
         mint,
-        amount: FAUCET.USDC_AMOUNT,
+        amount: usdcAmount,
         solTopUpLamports: solLeg.fallback ? FAUCET.SOL_LAMPORTS : 0n,
       });
       usdcSignature = transfer.signature;
@@ -579,12 +599,12 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
     await deps.store.write(address, {
       at: reservedAt,
       count: (previous?.count ?? 0) + 1,
-      usdc: (BigInt(previous?.usdc ?? "0") + FAUCET.USDC_AMOUNT).toString(),
+      usdc: (BigInt(previous?.usdc ?? "0") + usdcAmount).toString(),
     });
 
-    const remaining = treasuryUsdc - FAUCET.USDC_AMOUNT;
+    const remaining = treasuryUsdc - usdcAmount;
     log(
-      `[faucet] served a claim: ${baseUnitsToUsdc(FAUCET.USDC_AMOUNT)} USDC` +
+      `[faucet] served a claim: ${baseUnitsToUsdc(usdcAmount)} USDC` +
         `${solLeg.signature ? ` + ${formatSol(solLeg.sent)} SOL` : " (no SOL)"}` +
         `${ataCreated ? " + new token account" : ""}. ${wholeUsdc(remaining)} USDC left.`,
     );
@@ -593,7 +613,7 @@ export function createFaucetHandler(deps: FaucetDeps): FaucetHandler {
       status: 200,
       body: {
         sol: formatSol(solLeg.sent),
-        usdc: baseUnitsToUsdc(FAUCET.USDC_AMOUNT),
+        usdc: baseUnitsToUsdc(usdcAmount),
         solSignature: solLeg.signature,
         usdcSignature,
         remaining: wholeUsdc(remaining),
@@ -1037,6 +1057,7 @@ export function createDevnetFaucet(options: DevnetFaucetOptions): FaucetHandler 
     store: new JsonFaucetStore(config.storePath),
     treasury: () => loadFaucetTreasury(config.treasuryKeypairPath),
     cooldownSeconds: config.cooldownSeconds,
+    usdcAmount: config.usdcAmount,
     solFallback: config.solFallback,
     log,
   });

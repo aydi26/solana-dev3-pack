@@ -8,7 +8,8 @@
     "build": "tsc --build",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "faucet:status": "tsx src/faucet-status.ts"
+    "faucet:status": "tsx src/faucet-status.ts",
+    "faucet:reclaim": "tsx src/faucet-reclaim-cli.ts"
   },
   "dependencies": {
     "@lethe/cctp": "workspace:*",

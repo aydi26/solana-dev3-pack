@@ -106,6 +106,15 @@ export const SPL_TOKEN_IX = {
   TRANSFER_CHECKED: 12,
   /** ATA program `CreateIdempotent`. Data: `[1]`. */
   ATA_CREATE_IDEMPOTENT: 1,
+  /**
+   * SPL Token `CloseAccount`. Data: `[9]`.
+   *
+   * Returns a token account's ~0.00204 SOL of rent to a destination of the
+   * owner's choosing. The program refuses unless the balance is already zero,
+   * which is the safety property `pnpm faucet:reclaim` leans on: close can only
+   * ever follow a complete sweep, never replace one.
+   */
+  CLOSE_ACCOUNT: 9,
 } as const;
 
 /**
@@ -402,18 +411,22 @@ export const FAUCET = {
   SOL_SUFFICIENT_LAMPORTS: 50_000_000n,
 
   /**
-   * USDC transferred per claim, in base units (25 USDC).
+   * USDC transferred per claim, in base units (10 USDC). Override with
+   * `LETHE_FAUCET_USDC_AMOUNT`.
    *
-   * Five times `MIN_FLOW_AMOUNT`, so one claim funds five complete test flows
-   * including the 1 USDC HyperCore activation fee on the first one.
+   * Twice `MIN_FLOW_AMOUNT` plus headroom: two minimum test flows, or one with
+   * the 1 USDC HyperCore activation fee and change. It used to be 25, which is
+   * five times the minimum useful test — generous per claim and expensive per
+   * pot, because the supply side is the binding constraint here, not the demand
+   * side.
    *
    * Worth knowing what it costs to supply: Circle's faucet gives 20 USDC every
-   * two hours, so **one claim is 1.25 faucet requests, about 2.5 hours of
-   * cooldown.** A pot of 20 claims takes a day of visits to assemble.
+   * two hours, so **one claim is half a faucet request, about one hour of
+   * cooldown.** A 500 USDC pot is 50 claims rather than 20.
    *
    * @confidence product decision, not a vendor constant
    */
-  USDC_AMOUNT: 25_000_000n,
+  USDC_AMOUNT: 10_000_000n,
 
   /**
    * One claim per address per hour, in seconds.
@@ -425,3 +438,221 @@ export const FAUCET = {
    */
   COOLDOWN_SECONDS: 3_600,
 } as const;
+
+// ---------------------------------------------------------------------------
+// Circle's testnet faucet API
+// ---------------------------------------------------------------------------
+
+/**
+ * Circle's **authenticated** testnet faucet endpoint — the sanctioned way to
+ * refill the treasury without a human visiting a web page every two hours.
+ *
+ * ```http
+ * POST https://api.circle.com/v1/faucet/drips
+ * Authorization: Bearer <PREFIX:ID:SECRET>
+ * Content-Type: application/json
+ *
+ * { "address": "<base58>", "blockchain": "SOL-DEVNET", "usdc": true, "native": true }
+ *
+ * 204 No Content   success, empty body
+ * 400              { "code": <int>, "message": "<string>" }
+ * ```
+ *
+ * `native: true` also dispenses devnet SOL, which matters more than it sounds:
+ * `requestAirdrop` against the public devnet RPC answers 410, so this endpoint
+ * is the only programmatic source of *both* halves of a claim.
+ *
+ * ## The web faucet is not an alternative
+ *
+ * https://faucet.circle.com is captcha-gated. That captcha is an anti-abuse
+ * control on a shared free resource, so nothing in this repository scrapes it,
+ * automates it, or solves it. When this API is unavailable the top-up bot
+ * reports and stops. There is no HTML fallback and there must never be one.
+ *
+ * ## The prerequisite
+ *
+ * Circle's own page says, verbatim: "Calling the /v1/faucet/drips API requires
+ * upgrading to mainnet." The account-level upgrade is a real gate — see
+ * `docs/06-external-references.md` for what it involves.
+ *
+ * @source https://developers.circle.com/api-reference/wallets/programmable-wallets/request-testnet-tokens
+ *         — method, path, body schema, the `blockchain` enum (which includes
+ *         `SOL-DEVNET`), 204 on success, 400 `{ code, message }` on refusal,
+ *         `X-Request-Id` on both, and the mainnet-upgrade sentence.
+ *         VERIFIED 2026-11-27.
+ * @source https://developers.circle.com/openapi/configurations_1.yaml — the
+ *         machine-readable spec the page renders. `TestnetBlockchain` enum,
+ *         `FaucetRequest` schema, `bearerFormat: PREFIX:ID:SECRET`.
+ *         VERIFIED 2026-11-27.
+ * @confidence VERIFIED as documented; not exercised against the live endpoint,
+ *             because that needs an upgraded Circle account. The amounts and the
+ *             request limit below come from a page Circle has since **deleted**
+ *             and are weaker — read their own notes.
+ */
+export const CIRCLE_FAUCET = {
+  /** The one endpoint. POST, JSON body, bearer auth. */
+  URL: "https://api.circle.com/v1/faucet/drips",
+
+  /** `blockchain` value for Solana devnet. One of eleven documented testnets. */
+  BLOCKCHAIN_SOLANA_DEVNET: "SOL-DEVNET",
+
+  /** Documented success status. No body — do not try to parse one. */
+  SUCCESS_STATUS: 204,
+
+  /**
+   * USDC per drip, in base units (20 USDC).
+   *
+   * Used for *reporting* only. A 204 carries no body, so the bot cannot know
+   * what actually arrived; the treasury balance on the next pass is the truth.
+   *
+   * @source Circle's "Developer Console Faucet" page, which documented the API
+   *         faucet's amounts in a table: USDC 20, SOL 0.01. Circle **deleted**
+   *         that page around April 2026 and publishes no amounts anywhere now.
+   *         Last live snapshot 2026-03-11:
+   *         http://web.archive.org/web/20260311002456/https://developers.circle.com/w3s/developer-console-faucet
+   * @confidence VERIFIED as published 2026-03; **UNVERIFIED as current**.
+   */
+  USDC_PER_DRIP: 20_000_000n,
+
+  /**
+   * Native SOL per drip, in lamports (0.01 SOL).
+   *
+   * Ten times less than `FAUCET.SOL_LAMPORTS` dispenses per claim, which is
+   * worth knowing: the API is a usable SOL source but not a generous one.
+   *
+   * It is also the **only** programmatic SOL source available. The web faucet
+   * does not dispense native SOL at all — its Solana entry lists USDC and EURC
+   * only — and `requestAirdrop` answers 410 on the public devnet RPC.
+   *
+   * @source same deleted "Developer Console Faucet" table as `USDC_PER_DRIP`.
+   * @confidence VERIFIED as published 2026-03; **UNVERIFIED as current**.
+   */
+  SOL_PER_DRIP_LAMPORTS: 10_000_000n,
+
+  /**
+   * The only rate limit Circle ever published for this endpoint: **ten requests
+   * per developer account or team every 24 hours.**
+   *
+   * Note the unit — per *account*, not per address and not per key. Rotating
+   * keys inside one account buys nothing, and asking from several addresses you
+   * control draws on the same budget.
+   *
+   * This is what `FAUCET_TOPUP.DEFAULT_INTERVAL_SECONDS` is derived from.
+   *
+   * @source the deleted "Developer Console Faucet" page, "Request limits:
+   *         Ten requests per developer account or team every 24 hours."
+   * @confidence VERIFIED as published 2026-03; **UNVERIFIED as current**. The
+   *             live API reference states no limit at all and declares no 429
+   *             response for this operation.
+   */
+  DAILY_REQUEST_LIMIT: 10,
+
+  /**
+   * The **web** faucet's cooldown per address per blockchain, in seconds
+   * (2 hours). Not the API's — the API is limited per account per day.
+   *
+   * Kept because hand-seeding is still the fallback when no Circle account has
+   * been upgraded, and the arithmetic in the README depends on it.
+   *
+   * @source https://faucet.circle.com — "Developers can request 20 USDC on
+   *         testnet every 2 hours, per address, and per blockchain."
+   *         VERIFIED 2026-11-27.
+   * @confidence VERIFIED as stated, with a caveat: the page's own embedded
+   *             config gives every chain a 3 600 000 ms (1 hour) limit, so the
+   *             enforced window is somewhere in 1–2 h and the copy and the code
+   *             disagree. Assume 2 h.
+   */
+  WEB_COOLDOWN_SECONDS: 7_200,
+} as const;
+
+/**
+ * Top-up bot parameters. Implementation in
+ * `apps/orchestrator/src/faucet-topup.ts`.
+ *
+ * ## Why these are conservative
+ *
+ * The **live** API reference documents no rate limit for `/v1/faucet/drips` and
+ * declares no 429 response for it. The only number Circle ever published is on a
+ * page they have since deleted: ten requests per developer account per 24 hours
+ * (`CIRCLE_FAUCET.DAILY_REQUEST_LIMIT`). `Retry-After` appears nowhere in
+ * Circle's documentation at all, so there is probably nothing to read.
+ *
+ * A limit that is undocumented, deleted, or merely rumoured is a reason to ask
+ * for less than you think you can have, not more. So: a default interval derived
+ * from the one published figure, a hard floor of one attempt per hour that
+ * configuration cannot lower, exponential backoff on every refusal including
+ * 400, `Retry-After` honoured if it ever does appear, and a stop after a handful
+ * of consecutive failures rather than a loop that hammers a wall forever.
+ *
+ * @source https://developers.circle.com/api-reference/wallets/programmable-wallets/request-testnet-tokens
+ *         — carries no rate-limit statement. Absence VERIFIED 2026-11-27.
+ * @source https://developers.circle.com/api-reference/wallets/rate-limits —
+ *         the Wallets API's generic "POST: 5 requests per second" and 429. The
+ *         faucet is not named there and is not under `/v1/w3s/`, so whether it
+ *         applies is UNVERIFIED. Per-second limits are irrelevant to a bot that
+ *         requests hourly at most, in any case.
+ * @confidence product decision, not a vendor constant
+ */
+export const FAUCET_TOPUP = {
+  /**
+   * Hard floor between two attempts, in seconds (1 hour).
+   *
+   * Not a default — a **floor**. `LETHE_FAUCET_TOPUP_INTERVAL_SECONDS` can only
+   * raise it. A config typo must not turn this into a request loop against a
+   * free shared endpoint.
+   */
+  MIN_INTERVAL_SECONDS: 3_600,
+
+  /**
+   * Default interval between attempts, in seconds (2.4 hours).
+   *
+   * `86 400 / CIRCLE_FAUCET.DAILY_REQUEST_LIMIT` — exactly the published budget
+   * spread evenly, so a bot left running for a day uses its ten requests and not
+   * an eleventh. Derived rather than picked, because a round number here would
+   * either waste the allowance or exceed it.
+   */
+  DEFAULT_INTERVAL_SECONDS: 8_640,
+
+  /**
+   * Default treasury balance to top up towards, in base units (200 USDC).
+   *
+   * Twenty claims at the 10 USDC rate. Above this the bot skips: a faucet claim
+   * you did not need is one someone else could have had.
+   */
+  TARGET_USDC: 200_000_000n,
+
+  /**
+   * Consecutive failures after which the bot stops and says why.
+   *
+   * Five, because the two likely causes — no mainnet upgrade on the account, or
+   * a revoked key — are both permanent, and a bot that retries a permanent
+   * failure forever is just a slow denial of service against a vendor.
+   */
+  MAX_CONSECUTIVE_FAILURES: 5,
+
+  /** Backoff multiplier per consecutive failure, applied to the interval. */
+  BACKOFF_FACTOR: 2,
+
+  /** Ceiling on the backoff, in seconds (24 hours). */
+  MAX_BACKOFF_SECONDS: 86_400,
+
+  /** Request timeout, in milliseconds. */
+  REQUEST_TIMEOUT_MS: 15_000,
+} as const;
+
+/**
+ * Rent-exempt minimum for an account with no data, in lamports
+ * (0.00089088 SOL).
+ *
+ * The floor `pnpm faucet:reclaim` leaves behind when it sweeps a test wallet's
+ * SOL: take the balance down to this and the account survives; take it to zero
+ * and the runtime may purge it. Used for *estimates* and for the dry-run
+ * report. Anything that must be exact asks the RPC via
+ * `getMinimumBalanceForRentExemption(0)`.
+ *
+ * @source https://solana.com/docs/core/accounts#rent — the rent formula at the
+ *         default rate for a 0-byte account (128 bytes of account overhead).
+ * @confidence VERIFIED at the current rent rate; it moves if Solana ever
+ *             changes `lamports_per_byte_year`.
+ */
+export const SYSTEM_ACCOUNT_RENT_LAMPORTS = 890_880n;

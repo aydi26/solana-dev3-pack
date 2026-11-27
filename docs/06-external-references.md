@@ -170,15 +170,15 @@ faucet.
 
 ### Primary sources
 
-| Page                                                                                                               | What we took from it                                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| [SPL Token](https://spl.solana.com/token)                                                                          | Token program ID, the `Account` layout and its 165-byte size, the `TokenInstruction` enum including `TransferChecked`.              |
-| [`solana-program/associated-token-account`](https://github.com/solana-program/associated-token-account)            | ATA program ID, the `(owner, token program, mint)` seed order, and the `CreateIdempotent` discriminator.                            |
-| [Solana fees](https://solana.com/docs/core/fees)                                                                   | 5 000 lamports base fee per signature.                                                                                              |
-| [Solana accounts and rent](https://solana.com/docs/core/accounts)                                                  | Rent-exemption formula, from which the 2 039 280 lamport minimum for a 165-byte token account follows.                              |
-| [Faucets: how to get devnet SOL](https://solana.com/developers/guides/getstarted/solana-token-airdrop-and-faucets) | **"RPC Providers can opt in to distributing devnet SOL via their devnet Validators"** — Helius, QuickNode, Triton. Rate-limit note. |
-| [faucet.solana.com](https://faucet.solana.com)                                                                     | Web faucet. "Maximum of 2 requests every 8 hours"; a GitHub sign-in unlocks a higher limit.                                         |
-| [faucet.circle.com](https://faucet.circle.com)                                                                     | **The only source of devnet USDC.** Amount and cooldown. Points to Circle's Discord for higher limits.                              |
+| Page                                                                                                               | What we took from it                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [SPL Token](https://spl.solana.com/token)                                                                          | Token program ID, the `Account` layout and its 165-byte size, the `TokenInstruction` enum including `TransferChecked`.                                                            |
+| [`solana-program/associated-token-account`](https://github.com/solana-program/associated-token-account)            | ATA program ID, the `(owner, token program, mint)` seed order, and the `CreateIdempotent` discriminator.                                                                          |
+| [Solana fees](https://solana.com/docs/core/fees)                                                                   | 5 000 lamports base fee per signature.                                                                                                                                            |
+| [Solana accounts and rent](https://solana.com/docs/core/accounts)                                                  | Rent-exemption formula, from which the 2 039 280 lamport minimum for a 165-byte token account follows.                                                                            |
+| [Faucets: how to get devnet SOL](https://solana.com/developers/guides/getstarted/solana-token-airdrop-and-faucets) | **"RPC Providers can opt in to distributing devnet SOL via their devnet Validators"** — Helius, QuickNode, Triton. Rate-limit note.                                               |
+| [faucet.solana.com](https://faucet.solana.com)                                                                     | Web faucet. "Maximum of 2 requests every 8 hours"; a GitHub sign-in unlocks a higher limit.                                                                                       |
+| [faucet.circle.com](https://faucet.circle.com)                                                                     | The **web** source of devnet USDC. Amount and cooldown; dispenses no native SOL. Points to Circle's Discord for higher limits. The authenticated API is a separate section below. |
 
 ### Extracted facts
 
@@ -215,10 +215,132 @@ And the response the public devnet endpoint actually returns, observed
 }
 ```
 
-The first quote is why the faucet treasury is seeded by hand and why 25 USDC per
-claim costs 1.25 faucet requests. The other two are why the faucet's SOL leg is
-best-effort rather than required: on `api.devnet.solana.com` it does not work at
-all, which is what `LETHE_FAUCET_SOL_FALLBACK` exists to answer.
+The first quote is why the faucet treasury needs seeding at all, and why at
+10 USDC per claim one faucet request buys two claims. The other two are why the
+faucet's SOL leg is best-effort rather than required: on `api.devnet.solana.com`
+it does not work at all, which is what `LETHE_FAUCET_SOL_FALLBACK` exists to
+answer.
+
+---
+
+## Circle's testnet faucet API
+
+Behind `packages/config`'s `CIRCLE_FAUCET` and `FAUCET_TOPUP`, and
+`apps/orchestrator/src/faucet-topup.ts`.
+
+**Read the confidence column carefully.** The wire contract is solidly
+documented. The _amounts_ and the _rate limit_ are not: Circle published them
+once, on a page they have since deleted, and the live documentation now states
+neither. Every number in this section that is not part of the request or
+response schema is therefore VERIFIED-as-published-2026-03 and
+**UNVERIFIED-as-current**.
+
+### Primary sources
+
+| Page                                                                                                                                                                     | What we took from it                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Request testnet tokens](https://developers.circle.com/api-reference/wallets/programmable-wallets/request-testnet-tokens)                                                | **The canonical page for the top-up bot.** `POST /v1/faucet/drips`, the `FaucetRequest` body, the `TestnetBlockchain` enum, 204 on success, 400 `{ code, message }`, and the mainnet-upgrade sentence. |
+| [`configurations_1.yaml`](https://developers.circle.com/openapi/configurations_1.yaml)                                                                                   | The machine-readable spec the page renders. `bearerFormat: PREFIX:ID:SECRET`; `X-Request-Id` defined as both a request parameter and a response header; **no 429 declared** on this operation.         |
+| [Idempotent requests](https://developers.circle.com/api-reference/idempotent-requests)                                                                                   | Idempotency is a body field (`idempotencyKey`), not a header — and `FaucetRequest` has no such field. `X-Request-Id` is tracing, not idempotency.                                                      |
+| [Wallets rate limits](https://developers.circle.com/api-reference/wallets/rate-limits)                                                                                   | The generic "GET: 20 requests per second, POST: 5 requests per second" and HTTP 429. The faucet is **not** named there and is not under `/v1/w3s/`.                                                    |
+| [API errors](https://developers.circle.com/api-reference/errors)                                                                                                         | The three general error codes. Code 3 / HTTP 403 is "The API key does not have access to the requested endpoint".                                                                                      |
+| Developer Console Faucet — **deleted**, last snapshot [2026-03-11](http://web.archive.org/web/20260311002456/https://developers.circle.com/w3s/developer-console-faucet) | The only place Circle ever published the API faucet's **amounts** and **request limit**, and the only page tying `/v1/faucet/drips` to the Console faucet.                                             |
+| Testnet vs. Mainnet — **deleted**, last snapshot [2025-12-08](http://web.archive.org/web/20251208102955/https://developers.circle.com/w3s/sandbox-vs-production)         | What "upgrading to mainnet" actually involves: UPGRADE TO PROD, individual or business, payment details, "within minutes".                                                                             |
+| [Circle Wallets pricing](https://www.circle.com/wallets)                                                                                                                 | "Free to launch, pay-as-you-go"; 0–1000 monthly active wallets free. Why the upgrade costs nothing in practice.                                                                                        |
+
+### Extracted facts
+
+| Fact                                        | Value                                                                                             | Confidence                                                    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Endpoint                                    | `POST https://api.circle.com/v1/faucet/drips`                                                     | VERIFIED 2026-11-27                                           |
+| Auth                                        | `Authorization: Bearer <PREFIX:ID:SECRET>`                                                        | VERIFIED 2026-11-27                                           |
+| Required body fields                        | `address`, `blockchain`                                                                           | VERIFIED 2026-11-27                                           |
+| Optional body fields                        | `native`, `usdc`, `eurc` — all boolean, all default `false`                                       | VERIFIED 2026-11-27                                           |
+| `blockchain` for Solana devnet              | `SOL-DEVNET` (1 of 11 enum values)                                                                | VERIFIED 2026-11-27                                           |
+| Success                                     | **204 No Content**, empty body                                                                    | VERIFIED 2026-11-27                                           |
+| Documented failure                          | **400** `{ "code": <int>, "message": "<string>" }`                                                | VERIFIED 2026-11-27                                           |
+| `X-Request-Id`                              | **both** a request header (must be a UUID to appear in logs) and a response header on 204 and 400 | VERIFIED 2026-11-27                                           |
+| 429 declared for this operation             | **no**                                                                                            | VERIFIED 2026-11-27 (negative)                                |
+| `Retry-After` anywhere in Circle's docs     | **zero occurrences** across the whole published corpus                                            | VERIFIED 2026-11-27 (negative)                                |
+| Prerequisite                                | **"Calling the /v1/faucet/drips API requires upgrading to mainnet."**                             | VERIFIED 2026-11-27, verbatim                                 |
+| Status a non-upgraded account actually gets | **403**, with any key or none — not the documented 400                                            | UNVERIFIED by us; reported by a third party                   |
+| USDC per drip                               | 20 USDC                                                                                           | VERIFIED as published 2026-03; **UNVERIFIED as current**      |
+| Native SOL per drip                         | 0.01 SOL                                                                                          | VERIFIED as published 2026-03; **UNVERIFIED as current**      |
+| Request limit                               | **ten requests per developer account or team every 24 hours**                                     | VERIFIED as published 2026-03; **UNVERIFIED as current**      |
+| EURC on `SOL-DEVNET`                        | the API exposes a `eurc` flag; the Console faucet never listed EURC                               | an inconsistency in Circle's own docs; we do not use it       |
+| Web faucet dispenses native SOL             | **no** — its Solana entry lists USDC and EURC only                                                | VERIFIED 2026-11-27                                           |
+| Mainnet upgrade: entity required            | **no** — "as an individual or a business"                                                         | VERIFIED as published 2025-12                                 |
+| Mainnet upgrade: review period              | **none** — "access to Circle's Production environment within minutes"                             | VERIFIED as published 2025-12                                 |
+| Mainnet upgrade: payment details            | **yes** — a "Pricing and payment" screen is part of the flow                                      | VERIFIED as published 2025-12                                 |
+| Mainnet upgrade: cost                       | free below 1000 monthly active wallets                                                            | VERIFIED from Circle's pricing page                           |
+| "5–10 claims per day per key"               | **hearsay** — no first-party or identifiable third-party source                                   | REJECTED; plausibly a garbled echo of the real 10/day/account |
+
+### Quotes worth keeping verbatim
+
+> Calling the /v1/faucet/drips API requires upgrading to mainnet.
+
+> Developer-provided header parameter or Circle-generated universally unique
+> identifier (UUID v4). Useful for identifying a specific request when
+> communicating with Circle Support.
+
+> Must be a UUID to appear in logs. Non-UUID values are accepted by the API but
+> are ignored by logging and tracing systems.
+
+And, from the deleted Console-faucet page, the only published request limit:
+
+> Ten requests per developer account or team every 24 hours.
+
+And, from the deleted upgrade page, what the prerequisite actually costs:
+
+> Within your Circle Developer Account, click UPGRADE TO PROD. You'll be
+> directed to select whether you want to upgrade as an individual or a business.
+> […] Once your information is submitted, you'll receive access to Circle's
+> Production environment within minutes!
+
+The first quote is the gate: without the account upgrade, no key works and the
+bot reports and stops. The next three are why the bot sends its own UUIDv4
+`X-Request-Id` rather than only reading one back — an id Circle cannot look up is
+worse than useless when you need support. The fifth is where
+`FAUCET_TOPUP.DEFAULT_INTERVAL_SECONDS` (`86 400 / 10 = 8 640`) comes from. The
+last is why the upgrade is worth mentioning as "mildly annoying" rather than
+"blocking".
+
+### What is deliberately NOT here
+
+**Nothing about `faucet.circle.com`'s captcha.** It is an anti-abuse control on
+a shared free resource. There is no entry here for how it works, what solves it,
+or what its HTML looks like, because nothing in this repository is allowed to
+care — see `apps/orchestrator/src/faucet-topup.ts`. When the authenticated API is
+unavailable, the bot reports and stops.
+
+---
+
+## Reclaiming devnet USDC
+
+Behind `packages/config`'s `SYSTEM_ACCOUNT_RENT_LAMPORTS` and
+`SPL_TOKEN_IX.CLOSE_ACCOUNT`, and `apps/orchestrator/src/faucet-reclaim.ts`.
+
+### Primary sources
+
+| Page                                                                                                                 | What we took from it                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [`solana-program/token`](https://github.com/solana-program/token)                                                    | The `TokenInstruction` enum: `CloseAccount` is discriminator **9**, and the program refuses it unless the balance is zero. |
+| [Solana accounts and rent](https://solana.com/docs/core/accounts)                                                    | The rent-exemption formula, from which 890 880 lamports for a 0-byte account follows.                                      |
+| [`Connection.getMinimumBalanceForRentExemption`](https://solana.com/docs/rpc/http/getminimumbalanceforrentexemption) | The RPC the sweep actually asks, rather than trusting the constant.                                                        |
+
+### Extracted facts
+
+| Fact                                   | Value                              | Confidence                                     |
+| -------------------------------------- | ---------------------------------- | ---------------------------------------------- |
+| `CloseAccount` discriminator           | 9, data `[9]`                      | VERIFIED                                       |
+| `CloseAccount` requires a zero balance | yes, enforced by the program       | VERIFIED                                       |
+| Rent-exempt minimum, 0-byte account    | 890 880 lamports (0.00089088 SOL)  | VERIFIED at the current rent rate              |
+| Devnet USDC consumed by steps 1–4      | **none** — it is moved, not burned | VERIFIED by reading the pipeline; step 5 burns |
+
+The last row is the one that matters, and it is the whole reason
+`pnpm faucet:reclaim` exists: only `depositForBurnWithHook` at step 5 destroys
+devnet USDC. Every test run that stops before it leaves its USDC recoverable in a
+wallet whose keypair is already on disk.
 
 ---
 

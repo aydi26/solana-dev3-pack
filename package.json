@@ -23,6 +23,7 @@
     "cli": "tsx --conditions=development apps/cli/src/index.ts",
     "orchestrator": "tsx --conditions=development apps/orchestrator/src/index.ts",
     "faucet:status": "tsx --conditions=development apps/orchestrator/src/faucet-status.ts",
+    "faucet:reclaim": "tsx --conditions=development apps/orchestrator/src/faucet-reclaim-cli.ts",
     "spike": "tsx --conditions=development"
   },
   "devDependencies": {
