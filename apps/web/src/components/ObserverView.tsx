@@ -17,7 +17,13 @@
  *      without them overclaims, and overclaiming is worse than a bug.
  *
  * The timeline can be played as a labelled dry run so the contrast is legible
- * before the orchestrator is wired up. It states plainly that no funds move.
+ * before anything is signed. It states plainly that no funds move.
+ *
+ * Once a real transfer is running, `live` takes the timeline over: the same
+ * rows, the same rail, driven by `GET /v1/flows/:flowId` instead of by a
+ * `setInterval`. The dry-run banner is replaced rather than hidden, because a
+ * walkthrough and a live run look identical on this rail and the difference is
+ * whether the user's money is moving.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -26,6 +32,8 @@ import {
   DIFF_CONCLUSION,
   STEPS,
   buildDiffRows,
+  stepStatuses,
+  type LiveFlow,
   type StepKey,
   type StepStatus,
 } from "../lib/pipeline.js";
@@ -35,7 +43,14 @@ import "./ObserverView.css";
 
 const STEP_MS = 900;
 
-export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | null }) {
+export default function ObserverView({
+  breakdown,
+  live = null,
+}: {
+  breakdown: FeeBreakdown | null;
+  /** A real transfer in progress. When set, it drives the rail. */
+  live?: LiveFlow | null;
+}) {
   const rows = buildDiffRows(breakdown);
   /** -1 = not started, 0..n-1 = that step is active, n = finished. */
   const [cursor, setCursor] = useState(-1);
@@ -47,6 +62,12 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
     const id = setInterval(() => setCursor((previous) => previous + 1), STEP_MS);
     return () => clearInterval(id);
   }, [playing]);
+
+  // A real transfer outranks the walkthrough. Leaving both running would show
+  // two different steps as active on the same rail.
+  useEffect(() => {
+    if (live) setPlaying(false);
+  }, [live]);
 
   useEffect(() => {
     if (cursor >= STEPS.length) setPlaying(false);
@@ -64,7 +85,10 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
     setCursor(-1);
   }, []);
 
+  const liveStatuses = live ? stepStatuses(live) : null;
+
   const statusFor = (step: StepKey): StepStatus => {
+    if (liveStatuses) return liveStatuses[step];
     if (cursor < 0) return "pending";
     const index = STEPS.findIndex((s) => s.key === step);
     if (index < cursor) return "completed";
@@ -72,7 +96,12 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
     return "pending";
   };
 
-  const done = cursor >= STEPS.length;
+  // The conclusions are revealed at the end of a walkthrough and at the end of
+  // a real run. `step === "forward" && status === "done"` is the only signal
+  // that the USDC reached the user — `fundsLocation` has no terminal value.
+  const done = live ? live.step === "forward" && live.status === "done" : cursor >= STEPS.length;
+
+  const liveStep = live ? STEPS.find((step) => statusFor(step.key) === "active") : undefined;
 
   return (
     <section className="observer">
@@ -84,7 +113,9 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
           </p>
         </div>
         <div className="observer-controls">
-          {cursor < 0 ? (
+          {/* No walkthrough control during a real transfer: the rail is already
+              showing something truer than the walkthrough could. */}
+          {live ? null : cursor < 0 ? (
             <button className="observer-play" onClick={play}>
               Play the flow
             </button>
@@ -100,17 +131,33 @@ export default function ObserverView({ breakdown }: { breakdown: FeeBreakdown | 
           — the highlight is a colour change on a rail dot, which is exactly the
           kind of signal a screen reader gets nothing from. */}
       <p className="observer-sr-only" role="status">
-        {cursor < 0
-          ? "Walkthrough not started."
-          : done
-            ? "Walkthrough finished."
-            : `Step ${cursor + 1} of ${STEPS.length}: ${STEPS[cursor]?.label ?? ""}.`}
+        {live
+          ? done
+            ? "Transfer complete."
+            : liveStep
+              ? `Running step ${liveStep.index} of ${STEPS.length}: ${liveStep.label}.`
+              : `Transfer stopped at ${live.step}.`
+          : cursor < 0
+            ? "Walkthrough not started."
+            : done
+              ? "Walkthrough finished."
+              : `Step ${cursor + 1} of ${STEPS.length}: ${STEPS[cursor]?.label ?? ""}.`}
       </p>
 
-      <div className="observer-dryrun">
-        Dry run. Nothing is signed, nothing moves, no funds are at risk — this is the shape of the
-        flow, with your amounts in it.
-      </div>
+      {live ? (
+        <div className="observer-dryrun">
+          {live.status === "failed"
+            ? "This transfer stopped. The form says where, and what it means for your funds."
+            : done
+              ? "This transfer is finished. Every row below actually happened."
+              : "Live transfer. Your funds are moving — every row below is a real step, polled from the orchestrator."}
+        </div>
+      ) : (
+        <div className="observer-dryrun">
+          Dry run. Nothing is signed, nothing moves, no funds are at risk — this is the shape of the
+          flow, with your amounts in it.
+        </div>
+      )}
 
       <div className="observer-columns">
         <div className="observer-col observer-col-left">

@@ -72,33 +72,50 @@ Hosting is still any static host. `pnpm --filter @lethe/web build` produces
 │  ╚══════════════════════════╝  │  ▸ What this does not hide               │
 │  in 10 · fees 0.838610 ·       │                                          │
 │  activation 1 · credited 8.16  │                                          │
-│         [ Review plan ]        │                                          │
+│   [ Review plan ] then         │                                          │
+│   [ Deposit 10 USDC ]          │                                          │
 └────────────────────────────────┴──────────────────────────────────────────┘
 ```
 
 ## What is built
 
-| Build step                  | State  | Notes                                                                    |
-| --------------------------- | ------ | ------------------------------------------------------------------------ |
-| 1. Preflight input          | done   | Checks on blur, renders the verdict inline, refuses visibly              |
-| 2. Fee breakdown            | done   | Live `quoteFees`, five lines, net amount as the headline                 |
-| 3. Observer-vs-reality view | done   | Always on screen, plays as a labelled dry run                            |
-| 4. Wallet connect + faucet  | done   | Phantom/Solflare, faucet posts to the orchestrator                       |
-| 5. Team, resources, nav     | done   | Ported design, Lethe content                                             |
-| Execution of the burn       | **no** | Blocked on the Solana `depositForBurnWithHook` builder (OQ-2). CLI only. |
+| Build step                    | State  | Notes                                                                      |
+| ----------------------------- | ------ | -------------------------------------------------------------------------- |
+| 1. Preflight input            | done   | Checks on blur, renders the verdict inline, refuses visibly                |
+| 2. Fee breakdown              | done   | Live `quoteFees`, five lines, net amount as the headline                   |
+| 3. Observer-vs-reality view   | done   | Always on screen; a labelled dry run until a real flow takes it over       |
+| 4. Wallet connect + faucet    | done   | Phantom/Solflare, faucet posts to the orchestrator                         |
+| 5. Team, resources, nav       | done   | Ported design, Lethe content                                               |
+| 6. Steps 1–3 from the browser | done   | One `signAllTransactions` popup, submitted through the orchestrator        |
+| Execution of the burn         | **no** | Step 5 stops in `engine.submitBridge`. The funds wait in the fresh wallet. |
 
 The burn plan is built with `buildBridgePlan` — the same function the CLI uses —
 so the UI inherits every invariant: preflight proof required, EVM address
-required, amount sanity, and "something must actually arrive". What the UI
-cannot do is turn that plan into a signed transaction, because
-`buildDepositForBurnWithHookInstruction` is still a `NotImplementedError`. The
-button therefore reviews the plan and tells the user to run `pnpm cli run`,
-rather than pretending.
+required, amount sanity, and "something must actually arrive". Reviewing it is
+the confirm step: `mintRecipient` and `destinationCaller` decide between
+"credited" and "permanently stuck", so the one click that spends real USDC sits
+behind a panel that shows them.
 
-The seven-step timeline plays as a **dry run**, labelled as such on screen. It
-never claims a transfer happened. When `@lethe/core` exposes its `onProgress`
-stream through the orchestrator, `ObserverView` takes real statuses instead of
-a timer and the component does not otherwise change.
+`startFlow` in `lib/orchestrator.ts` then runs the part the user takes part in:
+`POST /v1/intent`, `POST /v1/flows/:id/transactions`, **one**
+`signAllTransactions` covering steps 1 and 3, `POST /v1/flows/:id/submit`,
+`POST /v1/flows/:id/start`. Two transactions on chain, one approval — merging
+them into a single Solana transaction would publish the A→F edge and destroy
+the only privacy property this product has (ADR-0008). A wallet without
+`signAllTransactions` falls back to two prompts and the UI says so rather than
+quietly asking twice.
+
+**No MagicBlock call is made from the browser.** The orchestrator builds and
+submits both transactions. Its CORS policy is unverified, a CORS failure on
+demo day cannot be fixed in a shipped bundle, and proxying keeps any
+third-party base URL out of the JavaScript visitors download.
+
+Steps 4–7 are polled from `GET /v1/flows/:flowId` every 2.5 s and drive the
+same timeline the dry run drives — `stepStatuses` in `lib/pipeline.ts` maps one
+flow record onto a status per row. Today that walk ends at step 5: the engine
+refuses to submit the burn, the flow is marked failed, and the UI says the USDC
+is in the fresh wallet and reachable only by the orchestrator. The banner at
+the top of the widget says so **before** anyone signs.
 
 ## Layout
 
@@ -109,11 +126,12 @@ src/
   lib/
     network.ts                network, active cluster, RPC, orchestrator URL, caps
     fees.ts                   the fee stack, assembled from the packages
-    orchestrator.ts           typed faucet client
-    pipeline.ts               the seven steps + the observer-vs-reality rows
+    orchestrator.ts           typed orchestrator client: faucet, startFlow, status
+    pipeline.ts               the seven steps, the diff rows, and stepStatuses
   hooks/
     usePreflight.ts           PREFLIGHT as a hook
     useFeeQuote.ts            live Circle quote
+    useFlowRun.ts             one transfer as state: steps 1–3, then polling
   wallet/
     WalletProviders.tsx       connection + wallet adapter
   components/

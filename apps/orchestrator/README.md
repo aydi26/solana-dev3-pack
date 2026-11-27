@@ -66,7 +66,7 @@ secret. See **OQ-7**.
 
 ## API
 
-Three pipeline endpoints plus a devnet-only faucet. Keep it this small.
+Five pipeline endpoints plus a devnet-only faucet. Keep it this small.
 
 ### `POST /v1/intent` — step 2
 
@@ -86,6 +86,66 @@ Three pipeline endpoints plus a devnet-only faucet. Keep it this small.
 
 Runs PREFLIGHT on `destination` **before** returning. A refusal here costs the user
 nothing; a refusal after step 3 costs them a recovery.
+
+### `POST /v1/flows/:flowId/transactions` — build steps 1 and 3
+
+```jsonc
+// request
+{ "depositor": "7Kq2…" }               // wallet A, base58 — the only signer of both
+
+// response
+{
+  "flowId": "f_01J…",
+  "freshWallet": "7Kq2…",
+  "depositor": "7Kq2…",
+  "transactions": [
+    {
+      "step": "deposit",               // step 1
+      "version": "legacy",             // or "v0" — which deserialiser to use
+      "transactionBase64": "…",
+      "sendTo": "base",
+      "requiredSigners": ["7Kq2…"],
+      "amount": "5600000",             // base units, as a string
+      "recentBlockhash": "…",
+    },
+    { "step": "redistribute" },        // step 3, same shape
+  ]
+}
+```
+
+Built from the flow record, never from the request: the step 3 transfer is addressed to
+the `freshWallet` the record holds, so a client cannot redirect it. **Usually two
+entries, sometimes one** — the DEPOSIT is omitted once its signature is on the record,
+because returning it again on the retry path below would deposit the user's USDC twice.
+
+The browser is deliberately not allowed to call `payments.magicblock.app` itself: that
+CORS policy is unverified and a CORS failure on demo day cannot be fixed in a shipped
+bundle, and proxying keeps any third-party base URL out of the JavaScript visitors
+download. Implementation: [`src/user-transactions.ts`](src/user-transactions.ts).
+
+### `POST /v1/flows/:flowId/submit` — submit them, DEPOSIT first
+
+```jsonc
+// request — `deposit` is optional ONLY on the retry path below
+{ "deposit": "<signed base64>", "redistribute": "<signed base64>" }
+
+// 200
+{ "flowId": "f_01J…", "deposit": "sig…", "redistribute": "sig…", "depositSubmittedNow": true }
+```
+
+The order is not a preference. The REDISTRIBUTE moves wallet A's private rollup balance,
+which does not exist until the DEPOSIT has landed, so the deposit is submitted, confirmed
+on the base layer (45 s budget), and only then is the transfer sent. Both signatures are
+written to the record as they are obtained — persist before you act.
+
+Two refusals carry their own codes because a client fixes them with a signature rather
+than with a human:
+
+| Status | `error`               | What it means and what to do                                                                                                                                            |
+| -----: | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|    409 | `blockhash_expired`   | Step 3 went stale while step 1 confirmed. Nothing moved twice. Ask for the transactions again — the response carries the REDISTRIBUTE alone — sign it, submit it alone. |
+|    504 | `deposit_unconfirmed` | Step 1 was submitted and did not confirm in time; step 3 was deliberately not sent. Check the signature before deciding anything.                                       |
+|    409 | `flow_conflict`       | Already past step 3, expired, failed, or a second DEPOSIT for a flow that has one.                                                                                      |
 
 ### `POST /v1/flows/:flowId/start` — kicks off steps 4–7
 

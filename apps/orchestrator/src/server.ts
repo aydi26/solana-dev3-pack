@@ -1,15 +1,17 @@
 /**
- * The HTTP surface. Four routes, `node:http`, no framework.
+ * The HTTP surface. Six routes, `node:http`, no framework.
  *
  *   GET  /v1/health
- *   POST /v1/intent                    step 2
- *   POST /v1/flows/:flowId/start       kicks off steps 4–7
- *   GET  /v1/flows/:flowId             status, polled by the UI
+ *   POST /v1/intent                        step 2
+ *   POST /v1/flows/:flowId/transactions    build steps 1 and 3 for the browser
+ *   POST /v1/flows/:flowId/submit          submit the two signed transactions
+ *   POST /v1/flows/:flowId/start           kicks off steps 4–7
+ *   GET  /v1/flows/:flowId                 status, polled by the UI
  *
  * Plus an optional `POST /v1/faucet`, owned by another module — see
  * `registerFaucetRoutes` at the bottom.
  *
- * `node:http` rather than Fastify because four routes do not need a router, and
+ * `node:http` rather than Fastify because six routes do not need a router, and
  * because every dependency in this service is a line in the enclave measurement
  * that someone has to be able to reproduce. The whole router is forty lines.
  *
@@ -35,6 +37,7 @@ import type { OrchestratorKeys } from "./keys.js";
 import { describe, logger } from "./log.js";
 import type { FlowRecord, FlowStore } from "./store.js";
 import type { TeeClient } from "./tee.js";
+import { buildUserTransactions, submitUserTransactions } from "./user-transactions.js";
 
 export interface ServerDeps {
   config: OrchestratorConfig;
@@ -149,6 +152,25 @@ export function buildRouter(deps: ServerDeps): Router {
   router.post("/v1/intent", async (ctx) => ({
     status: 200,
     body: await createIntent(ctx.body, { config, tee, keys, store }),
+  }));
+
+  /**
+   * Steps 1 and 3, built for a browser that cannot reach MagicBlock itself.
+   *
+   * Two routes rather than one because the signing happens in between, in the
+   * user's wallet, and the orchestrator holds no key that could stand in for
+   * it. See `user-transactions.ts` for why the browser is not allowed to call
+   * `payments.magicblock.app` directly and why the DEPOSIT must land before the
+   * REDISTRIBUTE is submitted.
+   */
+  router.post("/v1/flows/:flowId/transactions", async (ctx) => ({
+    status: 200,
+    body: await buildUserTransactions(ctx.params.flowId ?? "", ctx.body, { config, store }),
+  }));
+
+  router.post("/v1/flows/:flowId/submit", async (ctx) => ({
+    status: 200,
+    body: await submitUserTransactions(ctx.params.flowId ?? "", ctx.body, { config, store }),
   }));
 
   router.post("/v1/flows/:flowId/start", (ctx) => {
