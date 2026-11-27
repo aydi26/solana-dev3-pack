@@ -4,5 +4,9 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  // Tests are not part of the shipped artifact: a compiled *.test.js inside the
+  // attested orchestrator image is measured bytes that do nothing. They are
+  // still typechecked — see `tsconfig.tests.json` at the repo root.
+  "exclude": ["src/**/*.test.ts"]
 }
