@@ -1,0 +1,40 @@
+# What must never enter the build context.
+#
+# This file is load-bearing, not hygiene. Two concrete failures without it:
+#
+# 1. `COPY packages/ ./packages/` overlays the install layer with the host's
+#    pnpm `node_modules` — every entry a symlink to an absolute host path that
+#    does not exist inside the image.
+# 2. The same COPY carries the host's `dist/` and `*.tsbuildinfo`, so
+#    `tsc --build` declares every project up to date and compiles **nothing**.
+#    The image then ships whatever the developer last built, which breaks the
+#    reproducibility the enclave measurement depends on (ADR-0009 req 3).
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+
+# Every top-level dot-entry. Nothing the image needs starts with a dot, and the
+# ones that exist are actively harmful or useless in a layer:
+#
+#   - version-control and CI metadata, which move the context hash for reasons
+#     that have nothing to do with the built artifact;
+#   - secrets (`.env*`) — a sealed env file reaches the enclave out of band via
+#     `phala deploy -e`, never through a COPY;
+#   - local state: generated fresh-wallet keypairs and durable flow records
+#     under `.lethe`, which belong to one machine and one operator;
+#   - editor and tooling scratch directories, some of which hold whole git
+#     worktrees and so carry a second `node_modules` each.
+#
+# Listed as one pattern on purpose: an allowlist of dot-entries would need
+# editing every time a tool adds one, and the failure mode of forgetting is a
+# secret in a measured layer.
+.*
+
+# Spike output — captured network responses, sometimes with real addresses.
+spikes/out
+
+# Build output and scratch space that no stage reads.
+out
+coverage
+scratch
+tmp

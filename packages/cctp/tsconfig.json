@@ -7,5 +7,7 @@
   // src/idl/*.json is Circle's vendored TokenMessengerMinterV2 IDL. `tsc` needs
   // it listed explicitly or `resolveJsonModule` reports TS6307.
   "include": ["src/**/*.ts", "src/**/*.json"],
+  // See packages/config/tsconfig.json for why tests are excluded from emit.
+  "exclude": ["src/**/*.test.ts"],
   "references": [{ "path": "../config" }]
 }

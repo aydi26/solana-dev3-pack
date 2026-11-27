@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+
+  // Typecheck-only pass over the `*.test.ts` files.
+  //
+  // The emitting projects exclude them so that no compiled `*.test.js` ends up
+  // inside the attested orchestrator image. Without this second pass the tests
+  // would be the one part of the repo `pnpm typecheck` never reads, and vitest
+  // does not typecheck. So: same compiler options, no emit, no project graph.
+  //
+  // Run after `tsc --build`, because `@lethe/*` imports resolve through the
+  // `types` export condition to each package's generated `dist/index.d.ts`.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // `composite` forbids `noEmit`, and there is nothing downstream of this
+    // project anyway.
+    "composite": false,
+    "incremental": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    // The union of every package's `lib`: magicblock and hyperliquid add DOM
+    // for `fetch`, `Response` and `AbortSignal`.
+    "lib": ["ES2023", "DOM"]
+  },
+  "include": ["packages/*/src/**/*.test.ts", "apps/orchestrator/src/**/*.test.ts"]
+}

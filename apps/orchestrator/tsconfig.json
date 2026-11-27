@@ -5,6 +5,9 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
+  // Six *.test.ts live here. Excluding them keeps six *.test.js out of the
+  // attested image — see packages/config/tsconfig.json.
+  "exclude": ["src/**/*.test.ts"],
   "references": [
     { "path": "../../packages/config" },
     { "path": "../../packages/magicblock" },
