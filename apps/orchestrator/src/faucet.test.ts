@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Keypair, PublicKey, SystemProgram, type Signer, type Transaction } from "@solana/web3.js";
 import { beforeEach, describe, expect, it } from "vitest";
-import { FAUCET, SPL_TOKEN_PROGRAMS, USDC_MINT } from "@lethe/config";
+import { FAUCET, SPL_TOKEN_PROGRAMS, USDC_MINT, baseUnitsToUsdc } from "@lethe/config";
 import {
   CLAIM_SOL_COST_LAMPORTS,
   JsonFaucetStore,
@@ -827,8 +827,11 @@ describe("POST /v1/faucet — guards", () => {
     // tag plus a timestamp is a wallet-to-session mapping in the log file.
     expect(written).not.toContain(`${RECIPIENT.slice(0, 4)}…`);
     expect(written).not.toContain(`…${RECIPIENT.slice(-4)}`);
-    // The operator still gets the numbers they need.
-    expect(written).toContain("25 USDC");
+    // The operator still gets the numbers they need. Derived from the constant
+    // rather than written out: this assertion is about the amount being present
+    // at all, and hardcoding it meant changing the claim size broke a privacy
+    // test for a reason that has nothing to do with privacy.
+    expect(written).toContain(`${baseUnitsToUsdc(FAUCET.USDC_AMOUNT)} USDC`);
   });
 
   it("never serialises the treasury secret key", async () => {
