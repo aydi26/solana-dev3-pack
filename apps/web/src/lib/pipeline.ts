@@ -145,8 +145,26 @@ export const FILLER_STEPS: readonly StepDescriptor[] = [
   },
 ] as const;
 
-export function stepsFor(settlement: "cctp" | "filler"): readonly StepDescriptor[] {
-  return settlement === "filler" ? FILLER_STEPS : STEPS;
+/**
+ * Filler route with direct delivery: MagicBlock pays the filler itself, so
+ * there is no fresh wallet and no SETTLE. Six steps, renumbered.
+ */
+export const FILLER_DIRECT_STEPS: readonly StepDescriptor[] = FILLER_STEPS.filter(
+  (step) => step.key !== "bridge",
+).map((step, position) => {
+  const detail: Partial<Record<StepKey, string>> = {
+    deposit: "You sign once. Your USDC goes into MagicBlock's vault — the filler is not named.",
+    intent: "Your destination goes to the orchestrator, which checks the filler can pay it.",
+    redistribute: "The same signature. MagicBlock routes the transfer to the filler.",
+    unshield:
+      "MagicBlock's validator pays the filler on Solana in a transaction that does not name you.",
+  };
+  return { ...step, index: position + 1, detail: detail[step.key] ?? step.detail };
+});
+
+export function stepsFor(settlement: "cctp" | "filler", direct = false): readonly StepDescriptor[] {
+  if (settlement !== "filler") return STEPS;
+  return direct ? FILLER_DIRECT_STEPS : FILLER_STEPS;
 }
 
 /**
@@ -257,8 +275,10 @@ export interface DiffRow {
 export function buildDiffRows(
   breakdown: FeeBreakdown | null,
   settlement: "cctp" | "filler" = "cctp",
+  direct = false,
 ): DiffRow[] {
   const usdc = (value: bigint) => `${baseUnitsToUsdc(value)} USDC`;
+  if (settlement === "filler" && direct) return buildFillerDirectDiffRows(breakdown, usdc);
   if (settlement === "filler") return buildFillerDiffRows(breakdown, usdc);
 
   return [
@@ -396,6 +416,64 @@ function buildFillerDiffRows(
   ];
 }
 
+function buildFillerDirectDiffRows(
+  breakdown: FeeBreakdown | null,
+  usdc: (value: bigint) => string,
+): DiffRow[] {
+  const sent = breakdown ? { amount: usdc(breakdown.walletDebit ?? breakdown.gross) } : {};
+  const moved = breakdown ? { amount: usdc(breakdown.gross) } : {};
+  const credited = breakdown ? { amount: usdc(breakdown.credited) } : {};
+  return [
+    {
+      step: "deposit",
+      observer: { text: "Your wallet paid into MagicBlock's shared vault", ...sent },
+      reality: { text: "Your wallet signed one private transfer", ...sent },
+    },
+    {
+      step: "intent",
+      observer: null,
+      reality: { text: "The orchestrator checked the filler could pay your account" },
+    },
+    {
+      step: "redistribute",
+      observer: null,
+      reality: { text: "MagicBlock routed it to the filler", ...moved },
+    },
+    {
+      step: "unshield",
+      observer: { text: "MagicBlock's vault paid a market maker on Solana", ...moved },
+      reality: { text: "The filler received your transfer", ...moved },
+    },
+    {
+      step: "poll",
+      observer: null,
+      reality: { text: "The filler's Hyperliquid balance covered the fill" },
+    },
+    {
+      step: "forward",
+      observer: { text: "The market maker paid an account inside Hyperliquid", ...credited },
+      reality: { text: "Your trading account was credited", ...credited },
+    },
+  ];
+}
+
+export const FILLER_DIRECT_DIFF_CONCLUSION = {
+  observer:
+    "Your wallet paid a shared vault; the vault paid a market maker that everyone uses. " +
+    "No transaction names both you and the market maker, and nothing on Solana names your " +
+    "Hyperliquid account.",
+  reality:
+    "The market maker was paying you. The link exists only inside MagicBlock and the orchestrator.",
+} as const;
+
+export const FILLER_DIRECT_DIFF_CAVEATS: readonly string[] = [
+  "Your payment into MagicBlock's vault is public, and identifiable as a private transfer.",
+  "The filler is paid by the vault and pays your account. You are trusting it, as you would the relay.",
+  "Amounts are public on both sides. The same amount, seconds apart, correlates — a live demo is the worst case for that.",
+  "The orchestrator is told your destination. On devnet its keys are not in a real enclave.",
+  "Devnet and Hyperliquid testnet only. Nothing here moves real money.",
+] as const;
+
 export const FILLER_DIFF_CONCLUSION = {
   observer:
     "Your wallet paid a shared vault; a stranger's wallet was paid by it. " +
@@ -412,10 +490,16 @@ export const FILLER_DIFF_CAVEATS: readonly string[] = [
   "Devnet and Hyperliquid testnet only. Nothing here moves real money.",
 ] as const;
 
-export function diffCopyFor(settlement: "cctp" | "filler"): {
+export function diffCopyFor(
+  settlement: "cctp" | "filler",
+  direct = false,
+): {
   conclusion: { observer: string; reality: string };
   caveats: readonly string[];
 } {
+  if (settlement === "filler" && direct) {
+    return { conclusion: FILLER_DIRECT_DIFF_CONCLUSION, caveats: FILLER_DIRECT_DIFF_CAVEATS };
+  }
   return settlement === "filler"
     ? { conclusion: FILLER_DIFF_CONCLUSION, caveats: FILLER_DIFF_CAVEATS }
     : { conclusion: DIFF_CONCLUSION, caveats: DIFF_CAVEATS };

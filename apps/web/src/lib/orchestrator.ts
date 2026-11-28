@@ -350,6 +350,8 @@ export interface StartFlowOptions {
    * the wrong steps for a transfer the user then signs.
    */
   settlement?: Settlement;
+  /** Filler route: whether this build expects direct delivery. Checked like `settlement`. */
+  fillerDelivery?: "fresh" | "direct";
   /**
    * What the page told the user will be credited, base units. An intent that
    * quotes less is refused before anything is signed.
@@ -452,7 +454,11 @@ export async function startFlow(options: StartFlowOptions): Promise<StartFlowRes
   }
 
   if (options.settlement) {
-    const mismatch = await settlementMismatch(options.settlement, fetchImpl);
+    const mismatch = await settlementMismatch(
+      options.settlement,
+      fetchImpl,
+      options.fillerDelivery,
+    );
     if (mismatch) return { kind: "error", stage: "config", message: mismatch };
   }
 
@@ -534,20 +540,35 @@ export async function startFlow(options: StartFlowOptions): Promise<StartFlowRes
 async function settlementMismatch(
   expected: Settlement,
   fetchImpl: typeof fetch,
+  expectedDelivery?: "fresh" | "direct",
 ): Promise<string | null> {
   let reported: unknown;
+  let reportedDelivery: unknown;
   try {
     const response = await withTimeout(
       (signal) => fetchImpl(`${ORCHESTRATOR_URL}/v1/health`, { signal }),
       INTENT_TIMEOUT_MS,
     );
     if (!response.ok) return null;
-    const body = (await safeJson(response)) as { settlement?: unknown } | null;
+    const body = (await safeJson(response)) as {
+      settlement?: unknown;
+      fillerDelivery?: unknown;
+    } | null;
     reported = body?.settlement ?? "cctp";
+    reportedDelivery = body?.fillerDelivery ?? "fresh";
   } catch {
     return null;
   }
-  if (reported === expected) return null;
+  if (reported === expected) {
+    if (expected !== "filler" || !expectedDelivery || reportedDelivery === expectedDelivery) {
+      return null;
+    }
+    return (
+      `This page was built for ${expectedDelivery} delivery and the orchestrator delivers ` +
+      `${String(reportedDelivery)}. Nothing has been signed. Rebuild the page with ` +
+      `VITE_LETHE_FILLER_DIRECT=${reportedDelivery === "direct" ? "true" : "false"}.`
+    );
+  }
   return (
     `This page was built for the ${expected} route and the orchestrator runs ` +
     `${String(reported)}. Nothing has been signed. Rebuild the page with ` +

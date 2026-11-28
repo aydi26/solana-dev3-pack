@@ -273,3 +273,27 @@ describe("filler route copy", () => {
     expect(buildDiffRows(null)).toEqual(buildDiffRows(null, "cctp"));
   });
 });
+
+describe("filler route with direct delivery", () => {
+  it("drops SETTLE and renumbers the remaining six steps", async () => {
+    const { stepsFor } = await import("./pipeline.js");
+    const steps = stepsFor("filler", true);
+    expect(steps.map((step) => step.label)).toEqual([
+      "DEPOSIT",
+      "INTENT",
+      "REDISTRIBUTE",
+      "DELIVER",
+      "INVENTORY",
+      "FORWARD",
+    ]);
+    expect(steps.map((step) => step.index)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(steps.some((step) => step.detail.includes("fresh wallet"))).toBe(false);
+  });
+
+  it("shows the observer no fresh wallet and no settlement", async () => {
+    const { buildDiffRows } = await import("./pipeline.js");
+    const rows = buildDiffRows(null, "filler", true);
+    expect(rows.some((row) => row.step === "bridge")).toBe(false);
+    expect(JSON.stringify(rows)).not.toMatch(/fresh wallet/);
+  });
+});

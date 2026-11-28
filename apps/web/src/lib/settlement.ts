@@ -36,5 +36,14 @@ export function parseFillerFee(raw: string | undefined): bigint {
   }
 }
 
+/**
+ * Filler route: MagicBlock delivers straight to the filler, with no fresh
+ * wallet and no SETTLE. Mirrors `LETHE_FILLER_DIRECT`; `startFlow` refuses a
+ * page and an orchestrator that disagree.
+ */
+export const FILLER_DIRECT: boolean =
+  SETTLEMENT === "filler" &&
+  (import.meta.env.VITE_LETHE_FILLER_DIRECT ?? "").trim().toLowerCase() === "true";
+
 /** The filler's flat fee. Mirrors `LETHE_FILLER_FEE_USDC`; default 0. */
 export const FILLER_FEE: bigint = parseFillerFee(import.meta.env.VITE_LETHE_FILLER_FEE_USDC);

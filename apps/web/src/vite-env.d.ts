@@ -15,6 +15,7 @@ interface ImportMetaEnv {
   readonly VITE_LETHE_SETTLEMENT?: string;
   /** Filler route: the filler's flat fee in whole USDC. Mirrors LETHE_FILLER_FEE_USDC. */
   readonly VITE_LETHE_FILLER_FEE_USDC?: string;
+  readonly VITE_LETHE_FILLER_DIRECT?: string;
 }
 
 interface ImportMeta {

@@ -538,3 +538,26 @@ describe("startFlow route and quote guards", () => {
     expect(fake.calls.some((url) => url.includes("/transactions"))).toBe(false);
   });
 });
+
+describe("startFlow delivery-mode guard", () => {
+  it("refuses a direct-delivery page against a fresh-wallet orchestrator", async () => {
+    const calls: string[] = [];
+    const impl = (async (input: string | URL) => {
+      calls.push(String(input));
+      return new Response(
+        JSON.stringify({ ok: true, settlement: "filler", fillerDelivery: "fresh" }),
+      );
+    }) as unknown as typeof fetch;
+    const result = await startFlow({
+      amount: 5_000_000n,
+      destination: "0x1111111111111111111111111111111111111111",
+      network: "devnet",
+      wallet: batchingWallet({ popups: 0 }),
+      settlement: "filler",
+      fillerDelivery: "direct",
+      fetchImpl: impl,
+    });
+    expect(result.kind === "error" && result.message).toMatch(/built for direct delivery/);
+    expect(calls.some((url) => url.endsWith("/v1/intent"))).toBe(false);
+  });
+});

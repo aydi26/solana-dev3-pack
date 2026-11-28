@@ -31,7 +31,7 @@ import {
   type StartFlowResult,
 } from "../lib/orchestrator.js";
 import type { LiveFlow } from "../lib/pipeline.js";
-import { SETTLEMENT } from "../lib/settlement.js";
+import { FILLER_DIRECT, SETTLEMENT } from "../lib/settlement.js";
 
 /** How often the UI asks the orchestrator where the money is. */
 export const POLL_INTERVAL_MS = 2_500;
@@ -101,12 +101,14 @@ export interface RunOptions {
 function describeEvent(event: FlowEvent): string | null {
   switch (event.type) {
     case "intent":
-      return "The orchestrator issued a fresh wallet for this transfer.";
+      return FILLER_DIRECT
+        ? "The orchestrator accepted the transfer; the filler can pay it."
+        : "The orchestrator issued a fresh wallet for this transfer.";
     case "built":
       return "Waiting for your wallet…";
     case "one-popup":
       return event.count === 1
-        ? "One approval: a single private transfer to the fresh wallet."
+        ? `One approval: a single private transfer to the ${FILLER_DIRECT ? "filler" : "fresh wallet"}.`
         : `One approval covers both transactions (${event.count}).`;
     case "two-popups":
       return event.reason;
@@ -116,7 +118,8 @@ function describeEvent(event: FlowEvent): string | null {
         : "Submitting the deposit, then the confidential transfer once it lands.";
     case "submitted":
       return SETTLEMENT === "filler"
-        ? "The private transfer is submitted. MagicBlock delivers it to the fresh wallet."
+        ? "The private transfer is submitted. MagicBlock delivers it to the " +
+            (FILLER_DIRECT ? "filler." : "fresh wallet.")
         : "Steps 1 and 3 are on chain.";
     case "resigning":
       return (
@@ -166,6 +169,7 @@ export function useFlowRun() {
       network: options.network,
       wallet: options.wallet,
       settlement: SETTLEMENT,
+      ...(SETTLEMENT === "filler" ? { fillerDelivery: FILLER_DIRECT ? "direct" : "fresh" } : {}),
       ...(options.expectedCredited === undefined
         ? {}
         : { expectedCredited: options.expectedCredited }),

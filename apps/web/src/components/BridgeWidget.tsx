@@ -46,13 +46,13 @@ import { validateAmount } from "../lib/fees.js";
 import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
 import type { FlowSigner } from "../lib/orchestrator.js";
 import { stepsFor, type LiveFlow } from "../lib/pipeline.js";
-import { FILLER_FEE, SETTLEMENT } from "../lib/settlement.js";
+import { FILLER_DIRECT, FILLER_FEE, SETTLEMENT } from "../lib/settlement.js";
 import { ArrowDownIcon, HyperliquidLogo, SolanaLogo, UsdcLogo, WalletIcon } from "./Logos.js";
 import "./BridgeWidget.css";
 
 /** The filler route has no Circle quote, no burn plan and one signature. */
 const FILLER = SETTLEMENT === "filler";
-const STEPS = stepsFor(SETTLEMENT);
+const STEPS = stepsFor(SETTLEMENT, FILLER_DIRECT);
 
 /**
  * The slider is deferred.
@@ -390,7 +390,20 @@ export default function BridgeWidget({
               ? "One signature from you. Solana in, Hyperliquid out."
               : "One signature from you. Two transactions on chain."}
           </strong>
-          {FILLER ? (
+          {FILLER && FILLER_DIRECT ? (
+            <span className="bridge-honesty-body">
+              It asks Hyperliquid testnet whether your destination exists, then asks your wallet
+              once for a MagicBlock private transfer to the filler. Your transaction pays
+              MagicBlock&apos;s vault and does not name the filler; MagicBlock&apos;s validator pays
+              the filler in a transaction that does not name you, and the filler pays your
+              Hyperliquid account out of its own balance. Three transactions in all, one of them
+              yours. The orchestrator and the filler know both ends; amounts and timing are public.
+              Devnet and Hyperliquid testnet only.
+              {readyToSend && (
+                <span className="bridge-honesty-ready"> Everything below checks out.</span>
+              )}
+            </span>
+          ) : FILLER ? (
             <span className="bridge-honesty-body">
               It asks Hyperliquid testnet whether your destination exists, then asks your wallet
               once for a MagicBlock private transfer to a fresh wallet the orchestrator issues. Your
