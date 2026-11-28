@@ -28,20 +28,24 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  DIFF_CAVEATS,
-  DIFF_CONCLUSION,
-  STEPS,
   buildDiffRows,
+  diffCopyFor,
   stepStatuses,
+  stepsFor,
   type LiveFlow,
   type StepKey,
   type StepStatus,
 } from "../lib/pipeline.js";
 import type { FeeBreakdown } from "../lib/fees.js";
+import { SETTLEMENT } from "../lib/settlement.js";
 import { EyeIcon, ShieldIcon } from "./Logos.js";
 import "./ObserverView.css";
 
 const STEP_MS = 900;
+
+/** This build's route decides the rail's labels and the diff's copy. */
+const STEPS = stepsFor(SETTLEMENT);
+const { conclusion: DIFF_CONCLUSION, caveats: DIFF_CAVEATS } = diffCopyFor(SETTLEMENT);
 
 export default function ObserverView({
   breakdown,
@@ -51,7 +55,7 @@ export default function ObserverView({
   /** A real transfer in progress. When set, it drives the rail. */
   live?: LiveFlow | null;
 }) {
-  const rows = buildDiffRows(breakdown);
+  const rows = buildDiffRows(breakdown, SETTLEMENT);
   /** -1 = not started, 0..n-1 = that step is active, n = finished. */
   const [cursor, setCursor] = useState(-1);
   const [playing, setPlaying] = useState(false);

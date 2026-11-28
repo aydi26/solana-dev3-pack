@@ -26,6 +26,7 @@
 import { Transaction, VersionedTransaction, type PublicKey } from "@solana/web3.js";
 import type { Network } from "@lethe/config";
 import { ORCHESTRATOR_CONFIGURED, ORCHESTRATOR_URL } from "./network.js";
+import type { Settlement } from "./settlement.js";
 
 /** Successful `POST /v1/faucet` body. All amounts are decimal strings. */
 export interface FaucetSuccess {
@@ -342,6 +343,18 @@ export interface StartFlowOptions {
   network: Network;
   wallet: FlowSigner;
   onEvent?: (event: FlowEvent) => void;
+  /**
+   * The route this build was compiled for. When set, the orchestrator's
+   * `GET /v1/health` must report the same one before an intent is created —
+   * a CCTP page talking to a filler orchestrator would show the wrong fees and
+   * the wrong steps for a transfer the user then signs.
+   */
+  settlement?: Settlement;
+  /**
+   * What the page told the user will be credited, base units. An intent that
+   * quotes less is refused before anything is signed.
+   */
+  expectedCredited?: bigint;
   /** Injected in tests. Defaults to `globalThis.fetch`. */
   fetchImpl?: typeof fetch;
 }
@@ -438,6 +451,11 @@ export async function startFlow(options: StartFlowOptions): Promise<StartFlowRes
     };
   }
 
+  if (options.settlement) {
+    const mismatch = await settlementMismatch(options.settlement, fetchImpl);
+    if (mismatch) return { kind: "error", stage: "config", message: mismatch };
+  }
+
   // --- Step 2: INTENT -----------------------------------------------------
   const intent = await post<IntentResponse>(
     "/v1/intent",
@@ -449,6 +467,20 @@ export async function startFlow(options: StartFlowOptions): Promise<StartFlowRes
     return { kind: "error", stage: "intent", message: intent.reason, code: intent.code };
   }
   const { flowId } = intent.data;
+  if (options.expectedCredited !== undefined) {
+    const quoted = parseBaseUnits(intent.data.quote?.estimatedCredited);
+    if (quoted === null || quoted < options.expectedCredited) {
+      return {
+        kind: "error",
+        stage: "intent",
+        flowId,
+        message:
+          `The orchestrator quoted ${quoted === null ? "nothing" : `${quoted} base units`} to ` +
+          `credit, below the ${options.expectedCredited} this page showed you. Nothing has been ` +
+          "signed. Reload the page — the page and the orchestrator disagree on the fees.",
+      };
+    }
+  }
   onEvent?.({
     type: "intent",
     flowId,
@@ -474,9 +506,11 @@ export async function startFlow(options: StartFlowOptions): Promise<StartFlowRes
       flowId,
       code: started.code,
       message:
-        `Your two signatures landed (${signed.deposit.slice(0, 8)}…, ` +
-        `${signed.redistribute.slice(0, 8)}…) but the orchestrator would not pick the flow ` +
-        `up: ${started.reason}`,
+        (signed.deposit === signed.redistribute
+          ? `Your private transfer landed (${signed.deposit.slice(0, 8)}…) `
+          : `Your two signatures landed (${signed.deposit.slice(0, 8)}…, ` +
+            `${signed.redistribute.slice(0, 8)}…) `) +
+        `but the orchestrator would not pick the flow up: ${started.reason}`,
     };
   }
   onEvent?.({ type: "started" });
@@ -490,6 +524,41 @@ export async function startFlow(options: StartFlowOptions): Promise<StartFlowRes
     redistribute: signed.redistribute,
     signedSeparately: signed.signedSeparately,
   };
+}
+
+/**
+ * `null` when the orchestrator runs `expected`, else the sentence to show.
+ * An orchestrator too old to report a route runs CCTP. One that cannot be
+ * reached is left to the intent call, which says so in its own words.
+ */
+async function settlementMismatch(
+  expected: Settlement,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  let reported: unknown;
+  try {
+    const response = await withTimeout(
+      (signal) => fetchImpl(`${ORCHESTRATOR_URL}/v1/health`, { signal }),
+      INTENT_TIMEOUT_MS,
+    );
+    if (!response.ok) return null;
+    const body = (await safeJson(response)) as { settlement?: unknown } | null;
+    reported = body?.settlement ?? "cctp";
+  } catch {
+    return null;
+  }
+  if (reported === expected) return null;
+  return (
+    `This page was built for the ${expected} route and the orchestrator runs ` +
+    `${String(reported)}. Nothing has been signed. Rebuild the page with ` +
+    `VITE_LETHE_SETTLEMENT=${String(reported)}, or restart the orchestrator with ` +
+    `LETHE_SETTLEMENT=${expected}.`
+  );
+}
+
+function parseBaseUnits(raw: unknown): bigint | null {
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) return null;
+  return BigInt(raw);
 }
 
 interface SignedAndSubmitted {
@@ -608,7 +677,9 @@ async function signAndSubmit(
   return {
     kind: "error",
     stage: "submit",
-    message: "The step 3 transfer expired twice. Something slower than a blockhash is wrong.",
+    message:
+      "The transfer expired twice before it could be sent. Nothing moved. Something slower " +
+      "than a blockhash is wrong — check the network, then try again.",
   };
 }
 

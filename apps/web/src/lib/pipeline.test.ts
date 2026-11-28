@@ -24,9 +24,12 @@ import { describe, expect, it } from "vitest";
 import {
   DIFF_CAVEATS,
   DIFF_CONCLUSION,
+  FILLER_STEPS,
   STEPS,
   buildDiffRows,
+  diffCopyFor,
   stepStatuses,
+  stepsFor,
   type LiveFlow,
 } from "./pipeline.js";
 
@@ -218,5 +221,55 @@ describe("DIFF_CONCLUSION", () => {
   it("claims the removed link and nothing stronger", () => {
     const text = `${DIFF_CONCLUSION.observer} ${DIFF_CONCLUSION.reality}`;
     expect(text).not.toMatch(/anonymous|untraceable|zero[-\s]?knowledge|trustless/i);
+  });
+});
+
+describe("filler route copy", () => {
+  it("keeps the orchestrator's seven step keys, in the same order", () => {
+    // The engine reports `unshield`, `bridge`, `poll`, `forward` on both routes;
+    // only what each slot means changes. A key out of place lights the wrong row.
+    expect(FILLER_STEPS.map((step) => step.key)).toEqual(STEPS.map((step) => step.key));
+    expect(FILLER_STEPS.map((step) => step.index)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(stepsFor("filler")).toBe(FILLER_STEPS);
+    expect(stepsFor("cctp")).toBe(STEPS);
+  });
+
+  it("does not mention Circle or a burn, which this route never does", () => {
+    const text = [
+      ...FILLER_STEPS.map((step) => step.detail),
+      ...buildDiffRows(null, "filler").flatMap((row) => [
+        row.observer?.text ?? "",
+        row.reality.text,
+      ]),
+    ].join(" ");
+    expect(text).not.toMatch(/CCTP|Circle|burn/i);
+  });
+
+  it("covers every step once and hides only what has no public counterpart", () => {
+    const rows = buildDiffRows(null, "filler");
+    expect(rows.map((row) => row.step)).toEqual(FILLER_STEPS.map((step) => step.key));
+    expect(rows.filter((row) => row.observer === null).map((row) => row.step)).toEqual([
+      "intent",
+      "redistribute",
+      "poll",
+    ]);
+  });
+
+  it("keeps the non-negotiable caveats, the filler's view included", () => {
+    const { conclusion, caveats } = diffCopyFor("filler");
+    const text = caveats.join(" ");
+    expect(text).toMatch(/is public/i);
+    expect(text).toMatch(/amounts are public/i);
+    expect(text).toMatch(/correlate/i);
+    expect(text).toMatch(/orchestrator is told your destination/i);
+    expect(text).toMatch(/filler sees both sides/i);
+    expect(`${conclusion.observer} ${conclusion.reality}`).not.toMatch(
+      /anonymous|untraceable|zero[-\s]?knowledge|trustless/i,
+    );
+  });
+
+  it("leaves the CCTP copy as it was", () => {
+    expect(diffCopyFor("cctp")).toEqual({ conclusion: DIFF_CONCLUSION, caveats: DIFF_CAVEATS });
+    expect(buildDiffRows(null)).toEqual(buildDiffRows(null, "cctp"));
   });
 });
