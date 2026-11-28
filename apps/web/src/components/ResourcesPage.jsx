@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { baseUnitsToUsdc } from "@lethe/config";
+import { FILLER_DIRECT, FILLER_FEE, SETTLEMENT } from "../lib/settlement";
 import "./ResourcesPage.css";
 
 const ChevronIcon = ({ open }) => (
@@ -19,7 +21,7 @@ const ChevronIcon = ({ open }) => (
    "Removes the on-chain link" is allowed. "Anonymous", "untraceable" and
    "zero-knowledge" are not, and "private" never stands unqualified. If you
    edit this file, re-read that section first. */
-const docsTree = [
+const cctpTree = [
   {
     id: "getting-started",
     label: "Getting Started",
@@ -139,12 +141,21 @@ const docsTree = [
             "necessity — they cross the boundary between Solana and the rollup. What is hidden is " +
             "the edge between them.",
           table: [
-            { label: "Your wallet funded a Hyperliquid deposit", value: "Public before · public after" },
-            { label: "A fresh wallet deposited to Hyperliquid", value: "Public before · public after" },
+            {
+              label: "Your wallet funded a Hyperliquid deposit",
+              value: "Public before · public after",
+            },
+            {
+              label: "A fresh wallet deposited to Hyperliquid",
+              value: "Public before · public after",
+            },
             { label: "The two wallets are the same person", value: "Public before · HIDDEN after" },
             { label: "Amount of the transfer between them", value: "Public before · hidden after" },
             { label: "Timing of the transfer between them", value: "Public before · hidden after" },
-            { label: "That a transfer between them happened at all", value: "Public before · hidden after" },
+            {
+              label: "That a transfer between them happened at all",
+              value: "Public before · hidden after",
+            },
           ],
           subsections: [
             {
@@ -197,8 +208,16 @@ const docsTree = [
               value:
                 "Operates the rollup and sees both wallets in the API request. A trusted operator, not a trustless protocol.",
             },
-            { label: "Circle", value: "Attestation and forwarding. If it fails, transfers stall. The link is unaffected." },
-            { label: "Hyperliquid", value: "Crediting the right account. If it fails, funds are misrouted. Privacy unaffected." },
+            {
+              label: "Circle",
+              value:
+                "Attestation and forwarding. If it fails, transfers stall. The link is unaffected.",
+            },
+            {
+              label: "Hyperliquid",
+              value:
+                "Crediting the right account. If it fails, funds are misrouted. Privacy unaffected.",
+            },
             { label: "Solana", value: "Settlement. If it fails, everything stops." },
           ],
           subsections: [
@@ -226,12 +245,30 @@ const docsTree = [
         "only on the config package. Dependencies point inward; a client never imports the " +
         "orchestration layer.",
       table: [
-        { label: "packages/config", value: "Verified constants and environment parsing. Depends on nothing. Every number carries a source comment." },
-        { label: "packages/magicblock", value: "Private Payments client. Steps 1, 3 and 4. Refuses to build a confidential transfer if the active cluster is public." },
-        { label: "packages/cctp", value: "Fee quotes, hook-data encoding, and the validated burn plan. Step 5." },
+        {
+          label: "packages/config",
+          value:
+            "Verified constants and environment parsing. Depends on nothing. Every number carries a source comment.",
+        },
+        {
+          label: "packages/magicblock",
+          value:
+            "Private Payments client. Steps 1, 3 and 4. Refuses to build a confidential transfer if the active cluster is public.",
+        },
+        {
+          label: "packages/cctp",
+          value: "Fee quotes, hook-data encoding, and the validated burn plan. Step 5.",
+        },
         { label: "packages/hyperliquid", value: "PREFLIGHT and the credit poll. Steps 6 and 7." },
-        { label: "packages/core", value: "Sequencing, retries and the safety rails. Owns the flow." },
-        { label: "apps/orchestrator", value: "Holds the per-flow keypair and runs steps 2 and 4–7." },
+        {
+          label: "packages/core",
+          value: "Sequencing, retries and the safety rails. Owns the flow.",
+        },
+        {
+          label: "apps/orchestrator",
+          value:
+            "Holds the per-flow keypair and runs steps 2 and 4–7. filler.ts is the devnet filler route: preflight, delivery wait, settlement, inventory, payout.",
+        },
         { label: "apps/cli", value: "The human and demo entry point." },
         { label: "apps/web", value: "This UI. Vite + React, no backend of its own, no telemetry." },
       ],
@@ -280,12 +317,36 @@ const docsTree = [
         "Four charges, from three different parties. The headline number on the deposit screen is " +
         "what is left after all of them — never the gross.",
       table: [
-        { label: "Rollup relay (MagicBlock)", value: "0.2 USDC per gasless leg, three legs: DEPOSIT, REDISTRIBUTE, UNSHIELD. Gasless is what keeps the fresh wallet from ever holding SOL." },
-        { label: "CCTP protocol fee (Circle)", value: "A basis-point rate on the amount, quoted live from Circle's fee API. 1 bp for fast transfers out of Solana." },
-        { label: "CCTP forwarding fee (Circle)", value: "A flat charge in USDC that pays for the HyperEVM-side gas. Dynamic, quoted live, low/medium/high tiers. We commit to medium." },
-        { label: "Activation fee (Hyperliquid)", value: "A one-time 1 USDC charge for a HyperCore account that has never transacted. Not included in any CCTP quote. Shown separately." },
-        { label: "Floor", value: "The stack bottoms out near 1.84 USDC, which is why the minimum transfer is 5 USDC." },
-        { label: "Who pays Solana gas", value: "You, for your two signatures. A dedicated sponsor is the fee payer on the fresh wallet's bridge transaction — it never sends SOL to that wallet." },
+        {
+          label: "Rollup relay (MagicBlock)",
+          value:
+            "0.2 USDC per gasless leg, three legs: DEPOSIT, REDISTRIBUTE, UNSHIELD. Gasless is what keeps the fresh wallet from ever holding SOL.",
+        },
+        {
+          label: "CCTP protocol fee (Circle)",
+          value:
+            "A basis-point rate on the amount, quoted live from Circle's fee API. 1 bp for fast transfers out of Solana.",
+        },
+        {
+          label: "CCTP forwarding fee (Circle)",
+          value:
+            "A flat charge in USDC that pays for the HyperEVM-side gas. Dynamic, quoted live, low/medium/high tiers. We commit to medium.",
+        },
+        {
+          label: "Activation fee (Hyperliquid)",
+          value:
+            "A one-time 1 USDC charge for a HyperCore account that has never transacted. Not included in any CCTP quote. Shown separately.",
+        },
+        {
+          label: "Floor",
+          value:
+            "The stack bottoms out near 1.84 USDC, which is why the minimum transfer is 5 USDC.",
+        },
+        {
+          label: "Who pays Solana gas",
+          value:
+            "You, for your two signatures. A dedicated sponsor is the fee payer on the fresh wallet's bridge transaction — it never sends SOL to that wallet.",
+        },
       ],
     },
   },
@@ -298,14 +359,26 @@ const docsTree = [
       body: "Devnet only in this build. Mainnet is deliberately out of scope and there is no switcher.",
       table: [
         { label: "Solana cluster", value: "devnet" },
-        { label: "MagicBlock cluster", value: "devnet-private — the only devnet cluster that executes inside Intel TDX. The plain 'devnet' cluster has the same API and no confidentiality." },
-        { label: "Devnet USDC mint", value: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU — not the mainnet mint, and the API defaults to the wrong one if you omit it." },
+        {
+          label: "MagicBlock cluster",
+          value:
+            "devnet-private — the only devnet cluster that executes inside Intel TDX. The plain 'devnet' cluster has the same API and no confidentiality.",
+        },
+        {
+          label: "Devnet USDC mint",
+          value:
+            "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU — not the mainnet mint, and the API defaults to the wrong one if you omit it.",
+        },
         { label: "CCTP source domain", value: "5 — Solana" },
         { label: "CCTP destination domain", value: "19 — HyperEVM" },
         { label: "Finality threshold", value: "1000 — fast transfer" },
         { label: "HyperCore balance", value: "Perps (dex 0). Spot is 4294967295." },
         { label: "Testnet transfer cap", value: "1000 USDC, enforced by Circle." },
-        { label: "Faucet", value: "POST /v1/faucet on the orchestrator. One shared devnet treasury; the header shows what is left." },
+        {
+          label: "Faucet",
+          value:
+            "POST /v1/faucet on the orchestrator. One shared devnet treasury; the header shows what is left.",
+        },
       ],
     },
   },
@@ -363,14 +436,355 @@ const docsTree = [
   },
 ];
 
+/* ===== THE FILLER ROUTE =====
+   What this build actually runs when VITE_LETHE_SETTLEMENT=filler: ADR-0011,
+   and with VITE_LETHE_FILLER_DIRECT=true, ADR-0012. Bounded by
+   docs/02-privacy-model.md §8 as well as §7. Every number is a devnet
+   measurement from 2026-11-28 — keep it that way or delete the number. */
+const D = FILLER_DIRECT;
+const RECIPIENT = D ? "the filler" : "a fresh wallet";
+const TX_COUNT = D ? "three" : "four";
+
+const fillerSteps = D
+  ? [
+      "PREFLIGHT — before you sign: your Hyperliquid testnet destination exists and is not sanctioned, the filler holds enough USDC on Hyperliquid to pay you, and your wallet holds the amount plus MagicBlock's fee, and enough SOL.",
+      "1. DEPOSIT + 2. INTENT + 3. REDISTRIBUTE — one wallet approval, one transaction: a MagicBlock private transfer from your wallet. It pays MagicBlock's vault and does not name the filler.",
+      "4. DELIVER — MagicBlock's validator pays the filler on Solana, in a transaction it pays for that does not name you. Measured: 3 seconds after yours.",
+      "5. INVENTORY — the orchestrator re-reads the filler's Hyperliquid balance.",
+      "6. FORWARD — the filler pays the amount to your account inside Hyperliquid (usdSend). Measured: 3.9 seconds after the delivery.",
+    ]
+  : [
+      "PREFLIGHT — before you sign: your Hyperliquid testnet destination exists and is not sanctioned, the filler holds enough USDC on Hyperliquid to pay you, and your wallet holds the amount plus MagicBlock's fee, and enough SOL.",
+      "1. DEPOSIT + 2. INTENT + 3. REDISTRIBUTE — one wallet approval, one transaction: a MagicBlock private transfer from your wallet to a fresh wallet the orchestrator issued. It pays MagicBlock's vault and does not name the fresh wallet.",
+      "4. DELIVER — MagicBlock's validator pays the fresh wallet, in a transaction that does not name you. Measured: 3 seconds after yours.",
+      "5. SETTLE — the fresh wallet pays the filler on Solana. Our sponsor pays the fee, so the fresh wallet never holds SOL.",
+      "6. INVENTORY — the orchestrator re-reads the filler's Hyperliquid balance.",
+      "7. FORWARD — the filler pays the amount to your account inside Hyperliquid (usdSend).",
+    ];
+
+const fillerOverrides = {
+  "getting-started": {
+    title: "Getting Started",
+    body:
+      "Lethe removes the on-chain link between the Solana wallet you fund from and the " +
+      "Hyperliquid account you trade from. It does not make you anonymous, and it does not " +
+      "remove us from the trust boundary. This build runs the devnet filler route: one " +
+      `MagicBlock private transfer from your wallet to ${RECIPIENT}, and a filler that pays ` +
+      "your account on Hyperliquid testnet out of its own balance. You sign once; " +
+      `${TX_COUNT} transactions in all; under ten seconds from signature to credit, measured.`,
+    subsections: [
+      {
+        title: "Prerequisites",
+        items: [
+          "A Solana wallet — Phantom or Solflare. Devnet only; there is no mainnet switcher in this build.",
+          "Devnet USDC: the amount plus MagicBlock's 0.1% fee. And about 0.006 SOL — your transaction costs 0.0045 SOL, mostly rent for the token accounts MagicBlock's transfer creates. The Faucet button in the header serves both.",
+          "A Hyperliquid testnet account you trade from, that already exists there. Hyperliquid refuses a transfer to an account it has never seen, so the screen refuses it first.",
+          "At least 5 USDC.",
+        ],
+      },
+      {
+        title: "Quick guide",
+        items: [
+          "1. Paste the Hyperliquid testnet address you trade from. Leave the field and it is checked against Hyperliquid testnet.",
+          "2. Enter an amount. The headline number is what will be credited.",
+          "3. Read the two columns: what the chain will show, versus what will have happened.",
+          "4. Connect a wallet and approve one transaction. The page follows the flow to the credit.",
+        ],
+      },
+      {
+        title: "What the screen will not let you do",
+        items: [
+          "Sign a transfer the filler cannot pay. The filler's Hyperliquid balance is checked before you sign, net of every other transfer in flight.",
+          "Sign a transfer your wallet cannot pay. The orchestrator checks your USDC and SOL first; a short wallet is refused with the exact shortfall, before any popup.",
+          "Sign a transaction that names " +
+            (D ? "the filler" : "the fresh wallet") +
+            ". The orchestrator inspects MagicBlock's transaction, lookup tables included, and refuses one that would publish the link.",
+          "Run against an orchestrator on a different route. The page asks the orchestrator which route it runs and refuses a mismatch.",
+        ],
+      },
+    ],
+  },
+  "seven-steps": {
+    title: D ? "The Six Steps" : "The Seven Steps",
+    body:
+      "You sign once, and only one transaction is yours. Everything after it is MagicBlock's " +
+      `validator, then the orchestrator. ${TX_COUNT[0].toUpperCase() + TX_COUNT.slice(1)} ` +
+      "transactions in all; the last one is on Hyperliquid, not Solana.",
+    subsections: [
+      { title: "Pipeline", items: fillerSteps },
+      {
+        title: "Measured, devnet and Hyperliquid testnet, 2026-11-28",
+        items: D
+          ? [
+              "Your transaction → MagicBlock's delivery to the filler: 3 seconds (9 slots).",
+              "Delivery → the filler's usdSend accepted on Hyperliquid: 3.9 seconds.",
+              "Signature → credit, as the orchestrator records it: 6.5 seconds. One signature, three transactions.",
+            ]
+          : [
+              "Your transaction → MagicBlock's delivery to the fresh wallet: 3 seconds (11 slots).",
+              "Delivery → settlement: 2 seconds. Settlement → usdSend accepted on Hyperliquid: 2.4 seconds.",
+              "Signature → credit, as the orchestrator records it: 8.9 seconds. One signature, four transactions.",
+            ],
+      },
+      {
+        title: "Why not fewer",
+        items: [
+          "Your transaction is the minimum: you move the funds. MagicBlock's delivery is how its private transfer separates you from the recipient. And the payout is on a different chain.",
+          "Fewer would mean your transaction paying the filler directly — which names both, and is the link this product removes.",
+        ],
+      },
+    ],
+  },
+  preflight: {
+    title: "PREFLIGHT — the gate before you sign",
+    body:
+      "On this route nothing is burned, so a refusal costs nothing. It still runs before " +
+      "your wallet is asked anything, because a transfer that cannot complete strands " +
+      "your USDC with the filler on Solana.",
+    subsections: [
+      {
+        title: "What it checks",
+        items: [
+          "Your destination exists on Hyperliquid testnet. usdSend refuses an account it has never seen, with no bypass.",
+          "isSanctioned — Hyperliquid's own screening. A hard stop. This is a privacy tool, not regulatory cover.",
+          "The filler's Hyperliquid balance covers your transfer and every other one already accepted.",
+          "Your wallet holds the amount plus MagicBlock's 0.1% fee in USDC, and enough SOL for its transaction.",
+        ],
+      },
+      {
+        title: "Testnet, not mainnet",
+        items: [
+          "The CCTP route checks Hyperliquid mainnet, because that is what Circle checks. This route has no Circle: the filler pays on Hyperliquid testnet, so that is the network that is asked.",
+        ],
+      },
+    ],
+  },
+  "privacy-model": {
+    title: "What is hidden, and what is not",
+    body:
+      "Every transaction on this route is public. What is hidden is the edge between " +
+      `your wallet and ${RECIPIENT}: no Solana transaction names both, and nothing on Solana ` +
+      "names your Hyperliquid account. Measured on devnet, and checked in code before every signature.",
+    table: [
+      { label: "Your wallet paid MagicBlock's vault", value: "Public" },
+      {
+        label: D
+          ? "The vault paid the filler"
+          : "The vault paid a new wallet, which paid the filler",
+        value: "Public",
+      },
+      {
+        label: "The filler paid your Hyperliquid account",
+        value: "Public, on Hyperliquid's ledger",
+      },
+      {
+        label: "Those payments are the same transfer",
+        value:
+          "No transaction says so — but amount and timing match them. Known outright to MagicBlock, the orchestrator and the filler",
+      },
+      { label: "Amounts", value: "Public on every leg. The same number throughout" },
+      { label: "Timing", value: "Public. Seconds apart" },
+    ],
+    subsections: [
+      {
+        title: "What we explicitly do not provide",
+        items: [
+          "Not anonymity. Your wallet is visibly a MagicBlock private-transfer user.",
+          "Not amount privacy. Every leg carries the same amount, and the Hyperliquid leg is public.",
+          "Not timing privacy. The whole flow takes seconds; a live demo is the worst case for correlation. A random delivery delay can be configured; it blurs one step only.",
+          "Not protection from MagicBlock. The request that builds the transfer names your wallet and " +
+            (D ? "the filler" : "the fresh wallet") +
+            ".",
+          "Not a zero-knowledge system, and not mainnet. Devnet and Hyperliquid testnet only.",
+        ],
+      },
+    ],
+  },
+  trust: {
+    title: "Trust and custody",
+    body:
+      "We own the orchestration and the safety rails, and in this build we also operate " +
+      "the filler. Every privacy property rests on MagicBlock behaving as documented and " +
+      "on us behaving.",
+    table: [
+      {
+        label: "Our orchestrator",
+        value:
+          "Is told your destination and builds the transfer, so it knows the mapping. On devnet its keys are not in a real enclave.",
+      },
+      {
+        label: "The filler",
+        value: `Is paid by ${D ? "MagicBlock's vault" : "the fresh wallet"} and pays your account, so it can link them. It holds your USDC between the ${D ? "delivery" : "settlement"} and the payout. Operated by us in this build.`,
+      },
+      {
+        label: "MagicBlock",
+        value:
+          "Matches your payment to the vault with its delivery. A trusted operator, not a trustless protocol.",
+      },
+      {
+        label: "Hyperliquid",
+        value: "Credits the right account. If it fails, the USDC stays with the filler.",
+      },
+      { label: "Solana", value: "Settlement. If it fails, everything stops." },
+    ],
+    subsections: [
+      {
+        title: "If something stops halfway",
+        items: [
+          "Before your transaction lands, nothing has moved. After, the flow records where the USDC is — MagicBlock's vault, " +
+            (D ? "" : "the fresh wallet, ") +
+            "the filler on Solana — and the steps that only read can be resumed.",
+          D
+            ? "Direct delivery runs one transfer at a time: the filler's account is shared, and the orchestrator tells deliveries apart by its balance. A second transfer is refused, before anything is signed, until the first is delivered."
+            : "Each flow has its own fresh wallet, so deliveries never mix.",
+        ],
+      },
+    ],
+  },
+  fees: {
+    title: "Fee structure",
+    body: "Three charges at most. The headline number is what is credited.",
+    table: [
+      {
+        label: "Privacy fee (MagicBlock)",
+        value: "0.1% of the amount, paid on top by your wallet. 5 USDC costs 5.005.",
+      },
+      {
+        label: "Filler fee",
+        value:
+          "A flat amount set by the operator, taken from the payout. " +
+          (FILLER_FEE > 0n
+            ? `${baseUnitsToUsdc(FILLER_FEE)} USDC in this build.`
+            : "None in this build."),
+      },
+      {
+        label: "Activation (Hyperliquid)",
+        value:
+          "1 USDC, once, the first time an account is paid. Your account already exists, so you do not pay it.",
+      },
+      {
+        label: "Solana gas",
+        value: "0.0045 SOL for your one transaction, measured. Nobody else's gas is yours.",
+      },
+    ],
+  },
+  network: {
+    title: "Network configuration",
+    body: "Devnet and Hyperliquid testnet only. The orchestrator refuses this route on mainnet.",
+    table: [
+      { label: "Solana cluster", value: "devnet" },
+      {
+        label: "MagicBlock",
+        value:
+          "Private Payments API, base → base private transfer. Your transaction and the delivery both settle on the Solana base layer.",
+      },
+      { label: "Devnet USDC mint", value: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" },
+      {
+        label: "Hyperliquid",
+        value: "Testnet. The filler pays with usdSend from its perp balance.",
+      },
+      {
+        label: "Delivery",
+        value: D ? "Direct to the filler (ADR-0012)" : "Through a fresh wallet per flow (ADR-0011)",
+      },
+      {
+        label: "Faucet",
+        value: "POST /v1/faucet on the orchestrator. One shared devnet treasury.",
+      },
+    ],
+  },
+  verify: {
+    title: "Verify it yourself",
+    body: "Do not take the two columns on faith. The page links every transaction; here is what to look for.",
+    subsections: [
+      {
+        title: "What to check",
+        items: [
+          "Solana: your transaction. It lists your wallet and MagicBlock's vault, and not " +
+            (D ? "the filler" : "the fresh wallet") +
+            ".",
+          "Solana: the delivery, a few slots later. Its fee payer is MagicBlock's validator, and it does not list your wallet.",
+          ...(D
+            ? []
+            : [
+                "Solana: the settlement from the fresh wallet to the filler. The fee payer is our sponsor; the fresh wallet holds 0 SOL before and after.",
+              ]),
+          "Hyperliquid testnet: the filler's usdSend to your account, for the amount you sent.",
+        ],
+      },
+      {
+        title: "What you will not find",
+        items: [
+          "A Solana transaction that names both your wallet and " +
+            (D ? "the filler" : "the fresh wallet") +
+            ". If you ever find one, it is a bug worth reporting loudly.",
+          "Your Hyperliquid address anywhere on Solana.",
+        ],
+      },
+    ],
+  },
+  notes: {
+    title: "Important notes",
+    subsections: [
+      {
+        title: "Read these before demoing",
+        items: [
+          "One approval, one transaction. If it is refused, nothing has moved.",
+          "The filler's Hyperliquid balance is finite. The screen refuses a transfer it cannot pay; top it up before a demo.",
+          "The same amount appears on every leg, seconds apart. That is the worst case for correlation, and we say so rather than let anyone assume otherwise.",
+          "Measured end to end on 2026-11-28, devnet to Hyperliquid testnet. Not run on mainnet, where this route is refused.",
+          ...(D
+            ? [
+                "One transfer at a time. A second tab started mid-flow is refused until the first is delivered.",
+              ]
+            : []),
+        ],
+      },
+    ],
+  },
+};
+
+const cctpStepsContent = cctpTree
+  .find((item) => item.id === "how-it-works")
+  .children.find((item) => item.id === "seven-steps").content;
+
+function withFillerRoute(tree) {
+  const swap = (item) => {
+    const next = fillerOverrides[item.id] ? { ...item, content: fillerOverrides[item.id] } : item;
+    if (item.id === "seven-steps") next.label = D ? "The Six Steps" : "The Seven Steps";
+    if (!item.children) return next;
+    const children = item.children.map(swap);
+    if (item.id === "how-it-works") {
+      children.push({
+        id: "cctp-route",
+        label: "The CCTP Route",
+        content: {
+          ...cctpStepsContent,
+          title: "The CCTP route — the mainnet design",
+          body:
+            "Not what this build runs. The mainnet design bridges with Circle CCTP V2 instead " +
+            "of a filler; it is fully wired and has not landed a burn yet. " +
+            cctpStepsContent.body,
+        },
+      });
+    }
+    return { ...next, children };
+  };
+  return tree.map(swap);
+}
+
+const docsTree = SETTLEMENT === "filler" ? withFillerRoute(cctpTree) : cctpTree;
+
 /* ===== SIDEBAR NAV ITEM ===== */
 function SidebarItem({ item, activeId, onSelect, depth = 0 }) {
   const [open, setOpen] = useState(false);
   const hasChildren = item.children && item.children.length > 0;
   const isActive = item.id === activeId;
-  const hasActiveChild = hasChildren && item.children.some(
-    (c) => c.id === activeId || (c.children && c.children.some((cc) => cc.id === activeId))
-  );
+  const hasActiveChild =
+    hasChildren &&
+    item.children.some(
+      (c) => c.id === activeId || (c.children && c.children.some((cc) => cc.id === activeId)),
+    );
 
   useEffect(() => {
     if (hasActiveChild) setOpen(true);
