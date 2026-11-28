@@ -44,7 +44,12 @@ import { HYPERCORE_TESTNET_MAX, baseUnitsToUsdc } from "@lethe/config";
 import { buildBridgePlan, quoteFees } from "@lethe/cctp";
 import { PreflightFailedError, preflightRecipient } from "@lethe/hyperliquid";
 import { LetheError } from "@lethe/core";
-import { committedToOtherFlows, fillerPreflight, fillerQuote } from "./filler.js";
+import {
+  committedToOtherFlows,
+  directFlowInFlight,
+  fillerPreflight,
+  fillerQuote,
+} from "./filler.js";
 import type { OrchestratorConfig } from "./config.js";
 import { assertSafeToOperate } from "./config.js";
 import { ApiError, guardrailFailed, invalidRequest } from "./errors.js";
@@ -254,6 +259,11 @@ async function createFillerIntent(args: {
   const { deps, flowId, network, amount, destination, filler } = args;
   const { config, keys, store } = deps;
 
+  if (config.fillerDirect) {
+    const busy = directFlowInFlight(store.list(), flowId);
+    if (busy) throw directBusy(busy);
+  }
+
   let quote;
   try {
     quote = fillerQuote(amount, config.fillerFee);
@@ -312,6 +322,7 @@ async function createFillerIntent(args: {
     destinationDex: config.destinationDex,
     quote,
     settlement: "filler",
+    fillerDelivery: config.fillerDirect ? "direct" : "fresh",
     step: "intent",
     status: "running",
     fundsLocation: "wallet-a",
@@ -493,4 +504,17 @@ async function preflight(address: string, network: "devnet" | "mainnet", what: s
 
 function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Direct delivery admits one flow in flight; see `directFlowInFlight`. */
+export function directBusy(busy: string): ApiError {
+  return new ApiError(
+    409,
+    "flow_conflict",
+    `Another transfer (${busy}) is being delivered to the filler. Direct delivery tells ` +
+      "transfers apart by the filler's balance, so they run one at a time. Nothing has been " +
+      "signed; try again in a few seconds.",
+    "intent",
+    { recoverable: true },
+  );
 }

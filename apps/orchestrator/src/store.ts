@@ -104,6 +104,19 @@ export interface FlowRecord {
    * `LETHE_SETTLEMENT` cannot replay a flow down the other route.
    */
   settlement?: Settlement;
+  /**
+   * Filler route only: where MagicBlock delivers. `fresh` (or absent) — the
+   * fresh wallet, which then SETTLEs to the filler; `direct` — the filler's
+   * own Solana account, no SETTLE. Fixed at INTENT, like `settlement`.
+   */
+  fillerDelivery?: "fresh" | "direct";
+  /**
+   * Direct delivery: the filler's USDC balance on Solana, base units, read
+   * just before the user's transfer is sent. Step 4 waits for an increase of
+   * the amount over it — the filler's account is shared, so an absolute
+   * balance proves nothing.
+   */
+  fillerBaseline?: string;
   /** The step the flow has reached. */
   step: Step;
   status: FlowStatus;
@@ -154,6 +167,12 @@ export function settlementOf(record: Pick<FlowRecord, "settlement">): Settlement
 /** The route an orchestrator runs. A config written before the field existed is CCTP. */
 export function configuredSettlement(config: { settlement?: Settlement }): Settlement {
   return config.settlement ?? "cctp";
+}
+
+export function isDirectDelivery(
+  record: Pick<FlowRecord, "settlement" | "fillerDelivery">,
+): boolean {
+  return settlementOf(record) === "filler" && record.fillerDelivery === "direct";
 }
 
 export function stepSafety(step: Step, settlement: Settlement): "once" | "repeatable" {

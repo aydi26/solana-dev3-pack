@@ -149,6 +149,11 @@ export function buildRouter(deps: ServerDeps): Router {
       relayPoolSize: keys.relays.length,
       /** `cctp` or `filler`: which route carries the USDC to HyperCore. */
       settlement: config.settlement,
+      // Filler route: "direct" skips the fresh wallet and SETTLE. The page
+      // shows the steps accordingly and refuses a mismatch.
+      ...(config.settlement === "filler"
+        ? { fillerDelivery: config.fillerDirect ? "direct" : "fresh" }
+        : {}),
     },
   }));
 

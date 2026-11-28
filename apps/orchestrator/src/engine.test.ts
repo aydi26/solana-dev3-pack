@@ -913,6 +913,75 @@ describe("FlowEngine filler route", () => {
     expect(flow?.signatures.bridge).toBeUndefined();
   });
 
+  it("direct delivery: waits for the filler's balance to rise, and sends no settlement", async () => {
+    const { rpc, sent } = baseLayer("15000000");
+    const { exchanged } = hyperliquid({ value: "50.0" });
+    const store = await FlowStore.open(dir);
+    await store.create(
+      fillerRecord("f_direct", { fillerDelivery: "direct", fillerBaseline: "10000000" }),
+    );
+    const engine = new FastEngine({
+      config: { ...fillerConfig, fillerDirect: true } as OrchestratorConfig,
+      keys: fillerKeys,
+      store,
+      rpc,
+    });
+
+    engine.start("f_direct");
+    await settle(store, "f_direct");
+
+    const flow = store.get("f_direct");
+    expect(flow?.status).toBe("done");
+    expect(sent).toHaveLength(0);
+    expect(flow?.steps.some((entry) => entry.step === "bridge")).toBe(false);
+    expect(exchanged).toHaveLength(1);
+  });
+
+  it("direct delivery: the filler's existing balance is not mistaken for the delivery", async () => {
+    // 12 USDC on the filler, baseline 10: only 2 arrived, the transfer was 5.
+    const { rpc, sent } = baseLayer("12000000");
+    const { exchanged } = hyperliquid({ value: "50.0" });
+    const store = await FlowStore.open(dir);
+    await store.create(
+      fillerRecord("f_direct_short", { fillerDelivery: "direct", fillerBaseline: "10000000" }),
+    );
+    const engine = new FastEngine({
+      config: { ...fillerConfig, fillerDirect: true } as OrchestratorConfig,
+      keys: fillerKeys,
+      store,
+      rpc,
+    });
+
+    engine.start("f_direct_short");
+    await settle(store, "f_direct_short");
+
+    const flow = store.get("f_direct_short");
+    expect(flow?.status).toBe("failed");
+    expect(flow?.step).toBe("unshield");
+    expect(flow?.error).toMatch(/10 USDC before the transfer/);
+    expect(sent).toHaveLength(0);
+    expect(exchanged).toHaveLength(0);
+  });
+
+  it("direct delivery: refuses to guess without a recorded baseline", async () => {
+    const { rpc } = baseLayer("15000000");
+    hyperliquid({ value: "50.0" });
+    const store = await FlowStore.open(dir);
+    await store.create(fillerRecord("f_direct_nobase", { fillerDelivery: "direct" }));
+    const engine = new FastEngine({
+      config: { ...fillerConfig, fillerDirect: true } as OrchestratorConfig,
+      keys: fillerKeys,
+      store,
+      rpc,
+    });
+
+    engine.start("f_direct_nobase");
+    await settle(store, "f_direct_nobase");
+
+    expect(store.get("f_direct_nobase")?.status).toBe("failed");
+    expect(store.get("f_direct_nobase")?.error).toMatch(/without a recorded filler baseline/);
+  });
+
   it("refuses to drive a flow down a route it was not created on", async () => {
     const { rpc, sent } = baseLayer("5000000");
     const store = await FlowStore.open(dir);

@@ -65,6 +65,11 @@
  *                                  this, to blur timing correlation. Default 0.
  *   LETHE_DELIVERY_TIMEOUT_SECONDS filler mode: how long step 4 waits for the
  *                                  private transfer to reach the fresh wallet.
+ *   LETHE_FILLER_DIRECT            filler mode: MagicBlock delivers straight to
+ *                                  the filler's Solana account — no fresh
+ *                                  wallet, no SETTLE transaction, no sponsor.
+ *                                  One direct flow in flight at a time.
+ *                                  Default false.
  */
 
 import {
@@ -121,6 +126,8 @@ export interface OrchestratorConfig {
   privateMaxDelayMs: number;
   /** Filler mode: step 4's wait for MagicBlock's delivery. */
   deliveryTimeoutMs: number;
+  /** Filler mode: deliver to the filler directly, skipping the fresh wallet and SETTLE. */
+  fillerDirect: boolean;
 }
 
 type Env = NodeJS.ProcessEnv;
@@ -290,6 +297,7 @@ export function loadOrchestratorConfig(env: Env = process.env): OrchestratorConf
     fillerAllowUnready: bool("LETHE_FILLER_ALLOW_UNREADY", env, false),
     deliveryTimeoutMs,
     privateMaxDelayMs,
+    fillerDirect: settlement === "filler" && bool("LETHE_FILLER_DIRECT", env, false),
   };
 }
 

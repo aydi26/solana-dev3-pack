@@ -531,6 +531,7 @@ describe("filler route", () => {
       ...deps(client, extra),
       config: fillerConfig,
       resolveLookupTable: async (key: PublicKey) => tables.get(key.toBase58()) ?? [],
+      readDepositorFunds: async () => ({ usdc: 1_000_000_000n, lamports: 1_000_000_000 }),
       ...extra,
     } satisfies UserTransactionDeps;
   }
@@ -689,6 +690,104 @@ describe("filler route", () => {
     await expect(
       buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(client)),
     ).rejects.toThrow(/only the depositor's was expected/);
+  });
+
+  it("refuses before building when the depositor cannot pay the amount plus the fee", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    // 25 USDC plus the 0.1% fee is 25.025; one base unit short.
+    const short = fillerDeps(client, {
+      readDepositorFunds: async () => ({ usdc: 25_024_999n, lamports: 1_000_000_000 }),
+    });
+
+    await expect(buildUserTransactions("f_a", { depositor: DEPOSITOR }, short)).rejects.toThrow(
+      /holds 25.024999 USDC and this transfer takes 25.025/,
+    );
+    expect(client.calls).toEqual([]);
+  });
+
+  it("refuses before building when the depositor has no SOL for its own fee", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    const broke = fillerDeps(client, {
+      readDepositorFunds: async () => ({ usdc: 1_000_000_000n, lamports: 0 }),
+    });
+
+    await expect(buildUserTransactions("f_a", { depositor: DEPOSITOR }, broke)).rejects.toThrow(
+      /not enough to pay its own transaction fee/,
+    );
+  });
+
+  describe("direct delivery", () => {
+    const fillerSolana = Keypair.generate().publicKey;
+    const directConfig = {
+      ...fillerConfig,
+      fillerDirect: true,
+      fillerSolanaAddress: fillerSolana.toBase58(),
+    } as unknown as OrchestratorConfig;
+    const direct = (client: MagicBlockUserClient, extra: Partial<UserTransactionDeps> = {}) => ({
+      ...fillerDeps(client, extra),
+      config: directConfig,
+      readFillerUsdc: async () => 7_000_000n,
+      ...extra,
+    });
+
+    it("addresses the transfer to the filler, not to a fresh wallet", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+
+      await buildUserTransactions("f_a", { depositor: DEPOSITOR }, direct(client));
+
+      expect(client.lastRequest).toMatchObject({ to: fillerSolana.toBase58() });
+    });
+
+    it("refuses a transfer that names the filler's token account", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+      const ata = associatedTokenAddress(fillerSolana, new PublicKey(USDC_MINT.devnet));
+      client.tableEntries = [vault, ata];
+      tables.set(table.toBase58(), [vault, ata]);
+
+      await expect(
+        buildUserTransactions("f_a", { depositor: DEPOSITOR }, direct(client)),
+      ).rejects.toThrow(/publish the link/);
+    });
+
+    it("records the filler's baseline before the transfer is sent", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+      const seen: (string | undefined)[] = [];
+      client.failSend = () => {
+        seen.push(store.get("f_a")?.fillerBaseline);
+        return null;
+      };
+
+      await submitUserTransactions(
+        "f_a",
+        { redistribute: signedTransfer().base64 },
+        direct(client),
+      );
+
+      expect(seen).toEqual(["7000000"]);
+      expect(store.get("f_a")?.fillerBaseline).toBe("7000000");
+    });
+
+    it("admits one direct flow in flight at a time", async () => {
+      await store.create(
+        record("f_busy", {
+          settlement: "filler",
+          fillerDelivery: "direct",
+          signatures: { redistribute: "sig-busy" },
+        }),
+      );
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+
+      await expect(
+        buildUserTransactions("f_a", { depositor: DEPOSITOR }, direct(client)),
+      ).rejects.toThrow(/being delivered to the filler/);
+      expect(client.calls).toEqual([]);
+    });
   });
 
   it("refuses a CCTP flow on a filler orchestrator, before anything is built", async () => {

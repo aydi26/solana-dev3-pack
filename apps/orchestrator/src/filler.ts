@@ -246,6 +246,28 @@ export function committedToOtherFlows(
   return total;
 }
 
+/**
+ * Direct delivery: another direct flow whose transfer is signed and not yet
+ * seen delivered, or `null`.
+ *
+ * Direct flows share one receiving account, so step 4 can only tell a
+ * delivery apart by "the balance rose by the amount since the baseline". Two
+ * in flight at once would each see the other's delivery. One at a time is the
+ * rule that keeps that unambiguous; the wait is a few seconds.
+ */
+export function directFlowInFlight(records: FlowRecord[], exceptFlowId: string): string | null {
+  for (const record of records) {
+    if (record.flowId === exceptFlowId) continue;
+    if ((record.settlement ?? "cctp") !== "filler" || record.fillerDelivery !== "direct") continue;
+    if (record.status !== "running" || !record.signatures.redistribute) continue;
+    const delivered = record.steps.some(
+      (entry) => entry.step === "unshield" && entry.phase === "succeeded",
+    );
+    if (!delivered) return record.flowId;
+  }
+  return null;
+}
+
 function isAhead(
   record: Pick<FlowRecord, "flowId" | "createdAt">,
   self: Pick<FlowRecord, "flowId" | "createdAt">,
@@ -280,8 +302,18 @@ export async function waitForDelivery(options: {
   timeoutMs: number;
   intervalMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Direct delivery: the owner's balance before the transfer. The wait is for
+   * `baseline + amount`, because the filler's account already holds USDC.
+   */
+  baseline?: bigint;
+  /** For the error message. Defaults to "The fresh wallet". */
+  who?: string;
 }): Promise<bigint> {
-  const { rpc, owner, network, amount, timeoutMs } = options;
+  const { rpc, owner, network, timeoutMs } = options;
+  const baseline = options.baseline ?? 0n;
+  const amount = options.amount + baseline;
+  const who = options.who ?? "The fresh wallet";
   const intervalMs = options.intervalMs ?? 3000;
   const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const ata = associatedTokenAddress(owner, new PublicKey(USDC_MINT[network]));
@@ -298,15 +330,16 @@ export async function waitForDelivery(options: {
   }
 
   throw new StepError(
-    `The fresh wallet holds ${baseUnitsToUsdc(last)} USDC after ${Math.round(timeoutMs / 1000)}s; ` +
-      `the private transfer was for ${baseUnitsToUsdc(amount)}.`,
+    `${who} holds ${baseUnitsToUsdc(last)} USDC after ${Math.round(timeoutMs / 1000)}s` +
+      (baseline > 0n ? ` (${baseUnitsToUsdc(baseline)} USDC before the transfer)` : "") +
+      `; the private transfer was for ${baseUnitsToUsdc(options.amount)} USDC.`,
     "unshield",
     {
       recoverable: true,
       hint:
         "MagicBlock's delivery is asynchronous. If the private transfer landed, the USDC " +
-        "will reach the fresh wallet: POST /v1/flows/:flowId/resume waits again. If it " +
-        "never landed, the USDC is still in the user's wallet.",
+        "will arrive: POST /v1/flows/:flowId/resume waits again. If it never landed, the " +
+        "USDC is still in the user's wallet.",
     },
   );
 }
@@ -448,7 +481,7 @@ export async function assertDoesNotNameFresh(args: {
   const leak = named.find((key) => forbidden.some((bad) => bad.equals(key)));
   if (leak) {
     throw new StepError(
-      `The private transfer MagicBlock built names ${leak.toBase58()}, the fresh wallet or its ` +
+      `The private transfer MagicBlock built names ${leak.toBase58()}, the recipient or its ` +
         "token account. Signing it would publish the link this route exists to hide. Refusing.",
       "redistribute",
     );

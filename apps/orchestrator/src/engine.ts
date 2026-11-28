@@ -76,6 +76,7 @@ import {
 } from "./filler.js";
 import {
   configuredSettlement,
+  isDirectDelivery,
   settlementOf,
   stepSafety,
   type FlowRecord,
@@ -321,7 +322,7 @@ export class FlowEngine {
   private nextStep(record: FlowRecord): Step {
     const { store } = this.deps;
     if (!store.hasSucceeded(record.flowId, "unshield")) return "unshield";
-    if (!store.hasSucceeded(record.flowId, "bridge")) return "bridge";
+    if (!isDirectDelivery(record) && !store.hasSucceeded(record.flowId, "bridge")) return "bridge";
     if (!store.hasSucceeded(record.flowId, "poll")) return "poll";
     return "forward";
   }
@@ -342,7 +343,8 @@ export class FlowEngine {
       const route = settlementOf(this.requireFlow(flowId));
       if (route === "filler") {
         await this.stepAwaitDelivery(flowId);
-        await this.stepSettle(flowId);
+        // Direct delivery lands on the filler itself: there is nothing to settle.
+        if (!isDirectDelivery(this.requireFlow(flowId))) await this.stepSettle(flowId);
         await this.stepCheckInventory(flowId);
       } else {
         await this.stepUnshield(flowId);
@@ -784,30 +786,55 @@ export class FlowEngine {
     const claim = await this.claimOrSkip(flowId, "unshield");
     if (!claim) return;
 
-    const fresh = await this.deps.keys.freshWallet(flowId);
+    const direct = isDirectDelivery(record);
     const amount = BigInt(record.amount);
+    let owner: PublicKey;
+    if (direct) {
+      if (!config.fillerSolanaAddress || record.fillerBaseline === undefined) {
+        // No baseline means the submit never recorded one, so a balance read
+        // now could not tell this delivery from the filler's existing USDC.
+        throw new StepError(
+          "Direct delivery without a recorded filler baseline; cannot tell this delivery apart.",
+          "unshield",
+          {
+            recoverable: false,
+            hint: `Check the filler's account for the transfer.${OPERATOR_ONLY}`,
+          },
+        );
+      }
+      owner = new PublicKey(config.fillerSolanaAddress);
+    } else {
+      owner = (await this.deps.keys.freshWallet(flowId)).publicKey;
+    }
     logger.flow(
       flowId,
       "unshield",
-      `Waiting for the private transfer to deliver ${baseUnitsToUsdc(amount)} USDC.`,
+      `Waiting for the private transfer to deliver ${baseUnitsToUsdc(amount)} USDC` +
+        (direct ? " to the filler." : "."),
     );
 
     const balance = await waitForDelivery({
       rpc: this.rpc(),
-      owner: fresh.publicKey,
+      owner,
       network: record.network,
       amount,
       timeoutMs: config.deliveryTimeoutMs,
+      ...(direct ? { baseline: BigInt(record.fillerBaseline ?? "0"), who: "The filler" } : {}),
       ...(this.deliveryIntervalMs === undefined ? {} : { intervalMs: this.deliveryIntervalMs }),
     });
 
     await store.completeStep(flowId, "unshield", {
-      fundsLocation: "fresh-wallet",
+      fundsLocation: direct ? "filler-solana" : "fresh-wallet",
       detail: `delivered ${balance}`,
     });
-    logger.flow(flowId, "unshield", "Fresh wallet received the private transfer.", {
-      balance: balance.toString(),
-    });
+    logger.flow(
+      flowId,
+      "unshield",
+      direct
+        ? "The filler received the private transfer."
+        : "Fresh wallet received the private transfer.",
+      { balance: balance.toString() },
+    );
   }
 
   /** Overridden by tests so the delivery wait does not sleep for real. */

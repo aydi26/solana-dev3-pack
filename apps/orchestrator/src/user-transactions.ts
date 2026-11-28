@@ -39,8 +39,16 @@ import { LetheError } from "@lethe/core";
 import type { OrchestratorConfig } from "./config.js";
 import { ApiError, flowConflict, flowNotFound, invalidRequest } from "./errors.js";
 import { describe, logger } from "./log.js";
-import { configuredSettlement, settlementOf, type FlowRecord, type FlowStore } from "./store.js";
-import { assertDoesNotNameFresh, transactionId } from "./filler.js";
+import {
+  configuredSettlement,
+  isDirectDelivery,
+  settlementOf,
+  type FlowRecord,
+  type FlowStore,
+} from "./store.js";
+import { assertDoesNotNameFresh, directFlowInFlight, transactionId } from "./filler.js";
+import { directBusy } from "./intent.js";
+import { associatedTokenAddress } from "./faucet.js";
 
 /** The two steps the user signs. Deliberately not a `Step` — only these two. */
 export type UserStep = "deposit" | "redistribute";
@@ -162,6 +170,13 @@ export interface UserTransactionDeps {
    * sees every account the user's transaction names. Overridden in tests.
    */
   resolveLookupTable?: (table: PublicKey) => Promise<PublicKey[]>;
+  /**
+   * Filler route: the depositor's USDC (base units) and SOL (lamports) on the
+   * base layer, read before the transfer is built. Overridden in tests.
+   */
+  readDepositorFunds?: (owner: PublicKey) => Promise<{ usdc: bigint; lamports: number }>;
+  /** Direct delivery: the filler's USDC balance on Solana. Overridden in tests. */
+  readFillerUsdc?: (owner: PublicKey) => Promise<bigint>;
 }
 
 // ---------------------------------------------------------------------------
@@ -383,9 +398,16 @@ async function buildFillerTransaction(
 ): Promise<UserTransactionsResponse> {
   const { config } = deps;
   const amount = BigInt(record.amount);
+  await assertDepositorCanPay(record, depositor, deps);
+  const direct = isDirectDelivery(record);
+  if (direct) {
+    const busy = directFlowInFlight(deps.store.list(), record.flowId);
+    if (busy) throw directBusy(busy);
+  }
+  const recipient = recipientOf(record, config);
   const built = await client.buildPrivateTransfer({
     from: depositor,
-    to: record.freshWallet,
+    to: recipient,
     amount: Number(amount),
     mint: USDC_MINT[record.network],
     fromBalance: "base",
@@ -411,7 +433,8 @@ async function buildFillerTransaction(
       transactionBase64: built.transactionBase64,
       requiredSigners: built.requiredSigners,
       depositor,
-      fresh: record.freshWallet,
+      // Direct delivery: the filler is the recipient, and must not be named either.
+      fresh: recipient,
       network: record.network,
       resolveLookupTable: deps.resolveLookupTable ?? lookupTablesOn(config.solanaRpcUrl),
     });
@@ -484,7 +507,13 @@ export async function submitUserTransactions(
   const confirm = deps.confirmDeposit ?? confirmOnBaseLayer(deps.config.solanaRpcUrl);
 
   if (settlementOf(record) === "filler") {
-    return submitFillerTransaction(flowId, request, { client, confirm, store });
+    return submitFillerTransaction(flowId, request, {
+      client,
+      confirm,
+      store,
+      config: deps.config,
+      ...(deps.readFillerUsdc ? { readFillerUsdc: deps.readFillerUsdc } : {}),
+    });
   }
 
   const alreadyDeposited = record.signatures.deposit;
@@ -558,7 +587,13 @@ export async function submitUserTransactions(
 async function submitFillerTransaction(
   flowId: string,
   request: SubmitRequest,
-  deps: { client: MagicBlockUserClient; confirm: ConfirmDeposit; store: FlowStore },
+  deps: {
+    client: MagicBlockUserClient;
+    confirm: ConfirmDeposit;
+    store: FlowStore;
+    config: OrchestratorConfig;
+    readFillerUsdc?: (owner: PublicKey) => Promise<bigint>;
+  },
 ): Promise<SubmitResponse> {
   if (request.deposit) {
     throw invalidRequest(
@@ -578,11 +613,40 @@ async function submitFillerTransaction(
       delete next.signatures.redistribute;
       next.fundsLocation = "wallet-a";
     });
-  if (pending) {
+
+  // Direct delivery: the baseline step 4 measures the delivery against, read
+  // and persisted BEFORE the transfer can land — afterwards it would already
+  // include it. And never two direct flows in flight (`directFlowInFlight`).
+  const record = deps.store.get(flowId);
+  let baseline: bigint | null = null;
+  if (record && isDirectDelivery(record)) {
+    const busy = directFlowInFlight(deps.store.list(), flowId);
+    if (busy) throw directBusy(busy);
+    const filler = new PublicKey(recipientOf(record, deps.config));
+    try {
+      baseline = await (
+        deps.readFillerUsdc ?? usdcBalanceOn(deps.config.solanaRpcUrl, record.network)
+      )(filler);
+    } catch (cause) {
+      throw new ApiError(
+        502,
+        "internal_error",
+        `Could not read the filler's USDC balance on Solana: ${describe(cause)}. Nothing was ` +
+          "sent; submit again.",
+        "redistribute",
+        { cause, recoverable: true },
+      );
+    }
+  }
+
+  if (pending || baseline !== null) {
     await deps.store.update(flowId, (next) => {
-      next.signatures.deposit = pending;
-      next.signatures.redistribute = pending;
-      next.fundsLocation = "magicblock-vault";
+      if (baseline !== null) next.fillerBaseline = baseline.toString();
+      if (pending) {
+        next.signatures.deposit = pending;
+        next.signatures.redistribute = pending;
+        next.fundsLocation = "magicblock-vault";
+      }
     });
   }
 
@@ -738,6 +802,119 @@ function wasRefusedOutright(cause: unknown): boolean {
     inner.status !== undefined &&
     REFUSED_BEFORE_BROADCAST.has(inner.status)
   );
+}
+
+/**
+ * Lamports the depositor must hold to pay its own transaction. Measured on
+ * devnet on 2026-11-28: 0.00454 SOL — the signature fee plus the rent of the
+ * accounts MagicBlock's transfer creates. Rounded up for a priority fee.
+ */
+const MIN_DEPOSITOR_LAMPORTS = 6_000_000;
+
+/**
+ * Refuse to build a transfer the depositor cannot pay for.
+ *
+ * Not cosmetic. MagicBlock answers an underfunded transfer with a 502 at send
+ * time, which is indistinguishable from a send that may have gone out — so the
+ * flow keeps the signature, waits out the delivery window and fails at step 4,
+ * three minutes later, for a reason that was knowable before the user signed.
+ */
+async function assertDepositorCanPay(
+  record: FlowRecord,
+  depositor: string,
+  deps: UserTransactionDeps,
+): Promise<void> {
+  const amount = BigInt(record.amount);
+  const fee = (amount * BigInt(MAGICBLOCK_FEES.PRIVACY_FEE_BPS) + 9_999n) / 10_000n;
+  const needed = amount + fee;
+  const read =
+    deps.readDepositorFunds ?? depositorFundsOn(deps.config.solanaRpcUrl, record.network);
+
+  let funds: { usdc: bigint; lamports: number };
+  try {
+    funds = await read(new PublicKey(depositor));
+  } catch (cause) {
+    throw new ApiError(
+      502,
+      "internal_error",
+      `Could not read ${depositor}'s balances on Solana: ${describe(cause)}. Nothing has been ` +
+        "signed; try again.",
+      "redistribute",
+      { cause, recoverable: true },
+    );
+  }
+  if (funds.usdc < needed) {
+    throw new ApiError(
+      400,
+      "guardrail_failed",
+      `${depositor} holds ${baseUnitsToUsdc(funds.usdc)} USDC and this transfer takes ` +
+        `${baseUnitsToUsdc(needed)} (${baseUnitsToUsdc(amount)} plus MagicBlock's ` +
+        `${baseUnitsToUsdc(fee)} privacy fee). Nothing has been signed.`,
+      "redistribute",
+      { recoverable: true, hint: "Top up the wallet, or send less." },
+    );
+  }
+  if (funds.lamports < MIN_DEPOSITOR_LAMPORTS) {
+    throw new ApiError(
+      400,
+      "guardrail_failed",
+      `${depositor} holds ${funds.lamports / 1e9} SOL, not enough to pay its own transaction ` +
+        "fee. Nothing has been signed.",
+      "redistribute",
+      { recoverable: true, hint: "Add 0.01 SOL to the wallet; the transfer costs about 0.0045." },
+    );
+  }
+}
+
+function depositorFundsOn(
+  rpcUrl: string,
+  network: FlowRecord["network"],
+): (owner: PublicKey) => Promise<{ usdc: bigint; lamports: number }> {
+  return async (owner) => {
+    const connection = new Connection(rpcUrl, "confirmed");
+    const ata = associatedTokenAddress(owner, new PublicKey(USDC_MINT[network]));
+    const [lamports, usdc] = await Promise.all([
+      connection.getBalance(owner),
+      connection
+        .getTokenAccountBalance(ata)
+        .then(({ value }) => BigInt(value.amount))
+        // No token account is a balance of zero, not an error.
+        .catch((cause: unknown) => {
+          if (/could not find account|Invalid param/i.test(describe(cause))) return 0n;
+          throw cause;
+        }),
+    ]);
+    return { usdc, lamports };
+  };
+}
+
+/**
+ * Who MagicBlock delivers to: the fresh wallet, or — direct delivery — the
+ * filler's Solana account.
+ */
+function recipientOf(record: FlowRecord, config: OrchestratorConfig): string {
+  if (!isDirectDelivery(record)) return record.freshWallet;
+  if (!config.fillerSolanaAddress) {
+    throw new ApiError(500, "internal_error", "LETHE_FILLER_SOLANA_ADDRESS is not set.", "intent");
+  }
+  return config.fillerSolanaAddress;
+}
+
+/** An owner's USDC balance on the base layer; no token account reads as 0. */
+function usdcBalanceOn(
+  rpcUrl: string,
+  network: FlowRecord["network"],
+): (owner: PublicKey) => Promise<bigint> {
+  return async (owner) => {
+    const ata = associatedTokenAddress(owner, new PublicKey(USDC_MINT[network]));
+    try {
+      const { value } = await new Connection(rpcUrl, "confirmed").getTokenAccountBalance(ata);
+      return BigInt(value.amount);
+    } catch (cause) {
+      if (/could not find account|Invalid param/i.test(describe(cause))) return 0n;
+      throw cause;
+    }
+  };
 }
 
 /** Address lookup tables, read from the base layer. */
