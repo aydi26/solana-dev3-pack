@@ -23,6 +23,7 @@
 
 import { MAGICBLOCK_CLUSTER, MAGICBLOCK_PAYMENTS_URL, type Network } from "@lethe/config";
 import type {
+  BalanceLocation,
   BalanceResponse,
   BuiltTransaction,
   ChallengeResponse,
@@ -216,9 +217,14 @@ export class MagicBlockClient {
   // Reads
   // -------------------------------------------------------------------------
 
-  /** Public base-layer balance. No auth required. */
-  async getBalance(owner: string, mint: string): Promise<BalanceResponse> {
-    return this.get<BalanceResponse>("/v1/spl/balance", { owner, mint, cluster: this.cluster });
+  /**
+   * Public base-layer balance. No auth required.
+   *
+   * The query field is `address`, not `owner` — verified live on 2026-11-28:
+   * `GET /v1/spl/balance?owner=…` answers 422 "address is required".
+   */
+  async getBalance(address: string, mint: string): Promise<BalanceResponse> {
+    return this.get<BalanceResponse>("/v1/spl/balance", { address, mint, cluster: this.cluster });
   }
 
   /**
@@ -227,15 +233,16 @@ export class MagicBlockClient {
    * A 401 here means the challenge/login handshake was skipped, not that the
    * balance is zero. Call `authenticate` first.
    */
-  async getPrivateBalance(owner: string, mint: string): Promise<BalanceResponse> {
+  async getPrivateBalance(address: string, mint: string): Promise<BalanceResponse> {
     if (!this.bearerToken) {
       throw new MagicBlockError(
         "getPrivateBalance requires a bearer token. Run the challenge -> sign -> login " +
           "handshake first (see authenticate()), or pass bearerToken to the constructor.",
       );
     }
+    // `address`, not `owner`: the API's validator names it (verified 2026-11-28).
     return this.get<BalanceResponse>("/v1/spl/private-balance", {
-      owner,
+      address,
       mint,
       cluster: this.cluster,
     });
@@ -250,10 +257,17 @@ export class MagicBlockClient {
     return this.get<ChallengeResponse>("/v1/spl/challenge", { pubkey, cluster: this.cluster });
   }
 
-  /** Step 2: exchange a signed challenge for a bearer token. */
-  async login(pubkey: string, signatureBase58: string): Promise<LoginResponse> {
+  /**
+   * Step 2: exchange a signed challenge for a bearer token.
+   *
+   * The body must echo the `challenge` itself alongside the signature. Without
+   * it the API answers 422 "Missing required fields: pubkey, challenge,
+   * signature" — the 422 recorded under OQ-1 (verified 2026-11-28).
+   */
+  async login(pubkey: string, challenge: string, signatureBase58: string): Promise<LoginResponse> {
     const result = await this.post<LoginResponse>("/v1/spl/login", {
       pubkey,
+      challenge,
       signature: signatureBase58,
       cluster: this.cluster,
     });
@@ -271,14 +285,26 @@ export class MagicBlockClient {
   ): Promise<string> {
     const { challenge } = await this.getChallenge(pubkey);
     const signature = await sign(challenge);
-    const { token } = await this.login(pubkey, signature);
+    const { token } = await this.login(pubkey, challenge, signature);
     return token;
   }
 
-  /** Submit a signed transaction through MagicBlock's router. */
-  async sendTransaction(transactionBase64: string): Promise<{ signature: string }> {
+  /**
+   * Submit a signed transaction through MagicBlock's router.
+   *
+   * `sendTo` is the `sendTo` of the `BuiltTransaction` that was signed: it is
+   * what tells the router whether the transaction belongs on the base layer or
+   * in the rollup. The body fields are `transactionBase64` and `sendTo` —
+   * verified live on 2026-11-28, when `{ transaction, cluster }` answered 422
+   * "transactionBase64 is required … sendTo: expected one of base|ephemeral".
+   */
+  async sendTransaction(
+    transactionBase64: string,
+    sendTo: BalanceLocation,
+  ): Promise<{ signature: string }> {
     return this.post<{ signature: string }>("/v1/transaction/send", {
-      transaction: transactionBase64,
+      transactionBase64,
+      sendTo,
       cluster: this.cluster,
     });
   }

@@ -326,3 +326,60 @@ describe("MagicBlockError", () => {
     expect(error.body).toBe("upstream down");
   });
 });
+
+// Request shapes, pinned against the live API's own validator on 2026-11-28.
+// Each of these was wrong before, and nothing caught it because no test looked
+// at the body: every call answered 422 the first time it met the real API.
+describe("request shapes the live API accepts", () => {
+  it("sendTransaction posts transactionBase64 and sendTo, not `transaction`", async () => {
+    const fetchImpl = stub({ signature: "sig" });
+    const client = new MagicBlockClient({ network: "devnet", fetchImpl });
+    await client.sendTransaction("AQID", "ephemeral");
+
+    expect(lastUrl(fetchImpl)).toMatch(/\/v1\/transaction\/send$/);
+    const body = lastBody(fetchImpl);
+    expect(body.transactionBase64).toBe("AQID");
+    expect(body.sendTo).toBe("ephemeral");
+    expect(body).not.toHaveProperty("transaction");
+  });
+
+  it("login echoes the challenge alongside the signature (the OQ-1 422)", async () => {
+    const fetchImpl = stub({ token: "tok" });
+    const client = new MagicBlockClient({ network: "devnet", fetchImpl });
+    await client.login(A, "Login to Query Filtering Service", "sig58");
+
+    const body = lastBody(fetchImpl);
+    expect(body).toMatchObject({
+      pubkey: A,
+      challenge: "Login to Query Filtering Service",
+      signature: "sig58",
+    });
+  });
+
+  it("authenticate passes the challenge it fetched through to login", async () => {
+    const fetchImpl = vi.fn(
+      async (url: string) =>
+        new Response(
+          JSON.stringify(url.includes("/challenge") ? { challenge: "chal" } : { token: "tok" }),
+          { status: 200 },
+        ),
+    ) as unknown as typeof fetch;
+    const client = new MagicBlockClient({ network: "devnet", fetchImpl });
+    await client.authenticate(A, () => "sig58");
+
+    expect(lastBody(fetchImpl).challenge).toBe("chal");
+  });
+
+  it("balance reads query by `address`, not `owner`", async () => {
+    const fetchImpl = stub({ address: A, mint: MINT, balance: "0" });
+    const client = new MagicBlockClient({ network: "devnet", fetchImpl, bearerToken: "tok" });
+
+    await client.getBalance(A, MINT);
+    expect(lastUrl(fetchImpl)).toContain(`address=${A}`);
+    expect(lastUrl(fetchImpl)).not.toContain("owner=");
+
+    await client.getPrivateBalance(A, MINT);
+    expect(lastUrl(fetchImpl)).toContain("/v1/spl/private-balance");
+    expect(lastUrl(fetchImpl)).toContain(`address=${A}`);
+  });
+});
