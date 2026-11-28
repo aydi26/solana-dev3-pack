@@ -16,6 +16,7 @@ a.m. on day two.
 | [0009](0009-run-the-orchestrator-in-a-tee.md)              | Run the orchestrator in a TDX confidential VM, attested on Solana                                                               | Accepted, **not yet shipped** |
 | [0010](0010-four-on-chain-transactions-is-the-floor.md)    | **Four on-chain transactions is the floor; one wallet approval**                                                                | Accepted                      |
 | [0011](0011-filler-settlement-route-for-devnet.md)         | **A filler settlement route for devnet, alongside CCTP** — one private transfer, settle on Solana, pay from HyperCore inventory | Accepted                      |
+| [0012](0012-filler-direct-delivery.md)                     | **Direct delivery to the filler: three transactions, not four**                                                                 | Accepted                      |
 
 ¹ ADR-0008 changed _who performs the steps_. 0003, 0004 and 0006 remain accurate about
 their mechanism and their rule; their flow descriptions do not. Each carries a banner

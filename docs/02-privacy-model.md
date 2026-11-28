@@ -350,11 +350,10 @@ Say these plainly rather than letting anyone infer otherwise.
   `isSanctioned` and refuses.
 - **Not amount privacy end to end.** Deposit and withdrawal amounts are public; only
   the hop between them is hidden.
-- **Not a demonstrated end-to-end pipeline.** Every step is wired. On the CCTP route no
-  burn has landed (**OQ-1**, **OQ-2**). On the filler route the Solana half has run on
-  devnet (2026-11-28, §8), but no `usdSend` to a destination has been accepted yet
-  (**OQ-5**). "The code is complete" and "it works" are different sentences and only the
-  first one is available.
+- **Not a demonstrated CCTP pipeline.** Every step is wired. On the CCTP route no burn
+  has landed (**OQ-1**, **OQ-2**). The filler route has run end to end on devnet and
+  Hyperliquid testnet (2026-11-28, §8) — testnet, not mainnet, and with a filler we
+  operate. "It works" is available for that route on those networks, and only there.
 
 ## 6. Threat model summary
 
@@ -449,8 +448,26 @@ route):
 Solana:       A ──▶ MagicBlock vault            A's transaction: names A and the vault, not F
               vault ──▶ F                       paid by MagicBlock's validator; does not name A
               F ──▶ filler                      paid by our sponsor; F holds 0 SOL throughout
-HyperCore:    filler ──usdSend──▶ destination   (not yet observed: the filler has no inventory)
+HyperCore:    filler ──usdSend──▶ destination   seconds later, on Hyperliquid testnet
 ```
+
+End to end, first observed the same day: from A's signature to a `usdSend` accepted on
+Hyperliquid testnet in about 9 s, one signature from the user.
+
+**Direct delivery** ([ADR-0012](adr/0012-filler-direct-delivery.md),
+`LETHE_FILLER_DIRECT=true`) drops F and the settlement:
+
+```
+Solana:       A ──▶ MagicBlock vault            A's transaction: names A and the vault, not the filler
+              vault ──▶ filler                  paid by MagicBlock's validator; does not name A
+HyperCore:    filler ──usdSend──▶ destination   3.9 s later
+```
+
+Measured once, 2026-11-28: 6.5 s from signature to credit, three transactions. **No
+Solana transaction names both A and the filler.** F bought no unlinkability on its own —
+it paid the filler the same amount two seconds after it was paid — so removing it
+changes nothing an observer can learn; what changes is that direct flows run one at a
+time (ADR-0012).
 
 **No Solana transaction names both A and F**, and nothing on Solana names the
 destination. That is what the route buys. It is checked twice: once on chain (above),
@@ -462,7 +479,7 @@ leak.
 ### What it does not hide
 
 - **Amounts, on both legs.** A pays the vault the amount plus a 0.1% privacy fee; the
-  vault pays F the amount; F pays the filler the amount; the filler pays the destination
+  vault pays F (direct: the filler) the amount; F pays the filler the amount; the filler pays the destination
   the amount minus a flat fee (0 by default). §3.2 applies with more force than on the
   CCTP route: every hop carries the same number, and the HyperCore leg is public on
   Hyperliquid's ledger.
@@ -478,7 +495,9 @@ leak.
 ### Who is trusted, in addition to §2
 
 - **The filler** sees F (it is paid by it) and the destination (it pays it). It does not
-  see A. It **holds the user's USDC** between SETTLE and FORWARD — the same custody window
+  see A on chain; with direct delivery it is paid by MagicBlock's vault, and the API
+  request that builds the transfer names A and the filler. It **holds the user's USDC**
+  between SETTLE (direct: the delivery) and FORWARD — the same custody window
   the relay has on the CCTP route, and **OQ-6** applies unchanged. In this build the
   filler's HyperCore key sits in the orchestrator's relay slot, so the filler is operated
   by us, and the orchestrator already knows the full mapping (§2).
@@ -496,5 +515,7 @@ On top of §7, which still binds every sentence:
   before anyone asks.
 - Not fine: "The amount is hidden", or any sentence implying the hops cannot be matched
   by amount and timing. ✗
-- Not fine _yet_: "It works end to end" — unlocked by one `usdSend` from the filler
-  accepted on Hyperliquid testnet for a flow that started in wallet A.
+- Fine: "It works end to end on devnet and Hyperliquid testnet, in under ten seconds,
+  with one signature." — measured 2026-11-28, both variants.
+- Fine, direct delivery: "No Solana transaction names both your wallet and the filler."
+- Not fine: "It works on mainnet." The route is refused there. ✗

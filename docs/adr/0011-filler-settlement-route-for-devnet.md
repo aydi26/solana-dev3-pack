@@ -3,6 +3,10 @@
 **Status:** Accepted
 **Date:** 2026-11-28
 
+> [ADR-0012](0012-filler-direct-delivery.md) adds a direct-delivery variant that drops the
+> fresh wallet and SETTLE (three transactions instead of four). This ADR still describes
+> the default, fresh-wallet variant.
+>
 > Adds a second route from Solana to HyperCore, selected with `LETHE_SETTLEMENT=filler`.
 > The CCTP route of [ADR-0008](0008-adopt-the-orchestrated-seven-step-pipeline.md) is
 > unchanged and stays the default.

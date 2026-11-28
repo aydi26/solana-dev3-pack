@@ -23,7 +23,8 @@ Rules:
 4. **Report partial results as partial.** A spike that half-worked gets ⏳, not ✅.
 5. **Update this file in the same PR as the spike.**
 
-Status as of **2026-11-27**: **four ❓, two ⏳, one ✅.**
+Status as of **2026-11-28**: **four ❓, one ⏳, two ✅.** OQ-5 is confirmed on Hyperliquid
+testnet by the filler route ([ADR-0011](adr/0011-filler-settlement-route-for-devnet.md)).
 
 OQ-4 is retired — see [Resolved](#resolved).
 
@@ -266,7 +267,15 @@ doc-sourced.
 
 ---
 
-## OQ-5 · Does `usdSend` work from our relay to the user's destination? ⏳
+## OQ-5 · Does `usdSend` work from our relay to the user's destination? ✅
+
+**Confirmed on Hyperliquid testnet, 2026-11-28.** The filler route uses the same code and
+the same key slot: `usdSend` from the account in `LETHE_RELAY_POOL` to a destination it
+did not create, for a flow that started in a Solana wallet. Accepted three times that day
+(5 USDC each; destination `withdrawable` 1 → 6 → 11 → 16). Two prerequisites the runbook now
+states: `usdSend` draws on the **perp** balance, so a sender funded in spot needs a
+`usdClassTransfer` first, and the destination must already exist on Hyperliquid. Not
+observed on mainnet, where the CCTP route would run it.
 
 **Partial as of 2026-11-27.** The hard part — the hand-rolled EIP-712 digest — is
 confirmed by Hyperliquid's own server. The transfer itself has never been accepted.
