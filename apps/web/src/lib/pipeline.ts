@@ -86,6 +86,88 @@ export const STEPS: readonly StepDescriptor[] = [
 ] as const;
 
 /**
+ * The filler route, in the same seven slots.
+ *
+ * The step keys are the orchestrator's and do not change; only what each slot
+ * means does. Steps 1 and 3 are ONE signed transaction here — a MagicBlock
+ * private transfer, base → base — so the user signs once, not twice.
+ */
+export const FILLER_STEPS: readonly StepDescriptor[] = [
+  {
+    key: "deposit",
+    index: 1,
+    label: "DEPOSIT",
+    actor: "you",
+    detail:
+      "You sign once. Your USDC goes into MagicBlock's vault — the fresh wallet is not named.",
+  },
+  {
+    key: "intent",
+    index: 2,
+    label: "INTENT",
+    actor: "orchestrator",
+    detail: "Your destination goes to the orchestrator. It returns a fresh wallet.",
+  },
+  {
+    key: "redistribute",
+    index: 3,
+    label: "REDISTRIBUTE",
+    actor: "you",
+    detail: "The same signature. MagicBlock's enclave routes the transfer to the fresh wallet.",
+  },
+  {
+    key: "unshield",
+    index: 4,
+    label: "DELIVER",
+    actor: "orchestrator",
+    detail: "MagicBlock's validator delivers to the fresh wallet — your wallet is not named.",
+  },
+  {
+    key: "bridge",
+    index: 5,
+    label: "SETTLE",
+    actor: "orchestrator",
+    detail: "The fresh wallet repays the filler on Solana. The sponsor pays the fee.",
+  },
+  {
+    key: "poll",
+    index: 6,
+    label: "INVENTORY",
+    actor: "orchestrator",
+    detail: "Check the filler can pay the fill out of its Hyperliquid balance.",
+  },
+  {
+    key: "forward",
+    index: 7,
+    label: "FORWARD",
+    actor: "orchestrator",
+    detail: "The filler sends the amount to the account you trade from, inside Hyperliquid.",
+  },
+] as const;
+
+/**
+ * Filler route with direct delivery: MagicBlock pays the filler itself, so
+ * there is no fresh wallet and no SETTLE. Six steps, renumbered.
+ */
+export const FILLER_DIRECT_STEPS: readonly StepDescriptor[] = FILLER_STEPS.filter(
+  (step) => step.key !== "bridge",
+).map((step, position) => {
+  const detail: Partial<Record<StepKey, string>> = {
+    deposit: "You sign once. Your USDC goes into MagicBlock's vault — the filler is not named.",
+    intent: "Your destination goes to the orchestrator, which checks the filler can pay it.",
+    redistribute: "The same signature. MagicBlock routes the transfer to the filler.",
+    unshield:
+      "MagicBlock's validator pays the filler on Solana in a transaction that does not name you.",
+  };
+  return { ...step, index: position + 1, detail: detail[step.key] ?? step.detail };
+});
+
+export function stepsFor(settlement: "cctp" | "filler", direct = false): readonly StepDescriptor[] {
+  if (settlement !== "filler") return STEPS;
+  return direct ? FILLER_DIRECT_STEPS : FILLER_STEPS;
+}
+
+/**
  * A flow as `GET /v1/flows/:flowId` describes it, reduced to what the pipeline
  * display needs.
  *
@@ -190,8 +272,14 @@ export interface DiffRow {
  * Amounts come from the breakdown so the two columns agree with the footer. Pass
  * `null` before an amount has been entered and the rows render without numbers.
  */
-export function buildDiffRows(breakdown: FeeBreakdown | null): DiffRow[] {
+export function buildDiffRows(
+  breakdown: FeeBreakdown | null,
+  settlement: "cctp" | "filler" = "cctp",
+  direct = false,
+): DiffRow[] {
   const usdc = (value: bigint) => `${baseUnitsToUsdc(value)} USDC`;
+  if (settlement === "filler" && direct) return buildFillerDirectDiffRows(breakdown, usdc);
+  if (settlement === "filler") return buildFillerDiffRows(breakdown, usdc);
 
   return [
     {
@@ -281,3 +369,138 @@ export const DIFF_CAVEATS: readonly string[] = [
   "A deposit and a withdrawal of the same size, seconds apart, correlate. A live demo is the worst case for that.",
   "The orchestrator is told your destination and holds the fresh wallet's key. You are trusting us not to log it.",
 ] as const;
+
+function buildFillerDiffRows(
+  breakdown: FeeBreakdown | null,
+  usdc: (value: bigint) => string,
+): DiffRow[] {
+  const sent = breakdown ? { amount: usdc(breakdown.walletDebit ?? breakdown.gross) } : {};
+  const moved = breakdown ? { amount: usdc(breakdown.gross) } : {};
+  const credited = breakdown ? { amount: usdc(breakdown.credited) } : {};
+  return [
+    {
+      step: "deposit",
+      observer: { text: "Your wallet paid into MagicBlock's shared vault", ...sent },
+      reality: { text: "Your wallet signed one private transfer", ...sent },
+    },
+    {
+      step: "intent",
+      observer: null,
+      reality: { text: "The orchestrator issued a fresh wallet for this transfer" },
+    },
+    {
+      step: "redistribute",
+      observer: null,
+      reality: { text: "The enclave routed it to the fresh wallet", ...moved },
+    },
+    {
+      step: "unshield",
+      observer: { text: "MagicBlock's vault paid a wallet nobody had seen before", ...moved },
+      reality: { text: "The fresh wallet received your transfer", ...moved },
+    },
+    {
+      step: "bridge",
+      observer: { text: "That wallet paid a market maker on Solana", ...moved },
+      reality: { text: "The fresh wallet repaid the filler", ...moved },
+    },
+    {
+      step: "poll",
+      observer: null,
+      reality: { text: "The filler's Hyperliquid balance covered the fill" },
+    },
+    {
+      step: "forward",
+      observer: { text: "The market maker paid an account inside Hyperliquid", ...credited },
+      reality: { text: "Your trading account was credited", ...credited },
+    },
+  ];
+}
+
+function buildFillerDirectDiffRows(
+  breakdown: FeeBreakdown | null,
+  usdc: (value: bigint) => string,
+): DiffRow[] {
+  const sent = breakdown ? { amount: usdc(breakdown.walletDebit ?? breakdown.gross) } : {};
+  const moved = breakdown ? { amount: usdc(breakdown.gross) } : {};
+  const credited = breakdown ? { amount: usdc(breakdown.credited) } : {};
+  return [
+    {
+      step: "deposit",
+      observer: { text: "Your wallet paid into MagicBlock's shared vault", ...sent },
+      reality: { text: "Your wallet signed one private transfer", ...sent },
+    },
+    {
+      step: "intent",
+      observer: null,
+      reality: { text: "The orchestrator checked the filler could pay your account" },
+    },
+    {
+      step: "redistribute",
+      observer: null,
+      reality: { text: "MagicBlock routed it to the filler", ...moved },
+    },
+    {
+      step: "unshield",
+      observer: { text: "MagicBlock's vault paid a market maker on Solana", ...moved },
+      reality: { text: "The filler received your transfer", ...moved },
+    },
+    {
+      step: "poll",
+      observer: null,
+      reality: { text: "The filler's Hyperliquid balance covered the fill" },
+    },
+    {
+      step: "forward",
+      observer: { text: "The market maker paid an account inside Hyperliquid", ...credited },
+      reality: { text: "Your trading account was credited", ...credited },
+    },
+  ];
+}
+
+export const FILLER_DIRECT_DIFF_CONCLUSION = {
+  observer:
+    "Your wallet paid a shared vault; the vault paid a market maker that everyone uses. " +
+    "No transaction names both you and the market maker, and nothing on Solana names your " +
+    "Hyperliquid account.",
+  reality:
+    "The market maker was paying you. The link exists only inside MagicBlock and the orchestrator.",
+} as const;
+
+export const FILLER_DIRECT_DIFF_CAVEATS: readonly string[] = [
+  "Your payment into MagicBlock's vault is public, and identifiable as a private transfer.",
+  "The filler is paid by the vault and pays your account. You are trusting it, as you would the relay.",
+  "Amounts are public on both sides. The same amount, seconds apart, correlates — a live demo is the worst case for that.",
+  "The orchestrator is told your destination. On devnet its keys are not in a real enclave.",
+  "Devnet and Hyperliquid testnet only. Nothing here moves real money.",
+] as const;
+
+export const FILLER_DIFF_CONCLUSION = {
+  observer:
+    "Your wallet paid a shared vault; a stranger's wallet was paid by it. " +
+    "No transaction names both, and nothing on Solana names your Hyperliquid account.",
+  reality:
+    "Both are yours. The link between them only exists inside the enclave and the orchestrator.",
+} as const;
+
+export const FILLER_DIFF_CAVEATS: readonly string[] = [
+  "Your payment into MagicBlock's vault is public, and identifiable as a private transfer.",
+  "The filler sees both sides: it is repaid by the fresh wallet and pays your account. You are trusting it, as you would the relay.",
+  "Amounts are public on both sides. The same amount, seconds apart, correlates — a live demo is the worst case for that.",
+  "The orchestrator is told your destination and holds the fresh wallet's key. On devnet its keys are not in a real enclave.",
+  "Devnet and Hyperliquid testnet only. Nothing here moves real money.",
+] as const;
+
+export function diffCopyFor(
+  settlement: "cctp" | "filler",
+  direct = false,
+): {
+  conclusion: { observer: string; reality: string };
+  caveats: readonly string[];
+} {
+  if (settlement === "filler" && direct) {
+    return { conclusion: FILLER_DIRECT_DIFF_CONCLUSION, caveats: FILLER_DIRECT_DIFF_CAVEATS };
+  }
+  return settlement === "filler"
+    ? { conclusion: FILLER_DIFF_CONCLUSION, caveats: FILLER_DIFF_CAVEATS }
+    : { conclusion: DIFF_CONCLUSION, caveats: DIFF_CAVEATS };
+}

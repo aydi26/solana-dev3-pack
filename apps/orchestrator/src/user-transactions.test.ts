@@ -9,12 +9,22 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import {
+  AddressLookupTableAccount,
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  TransactionMessage,
+  VersionedTransaction,
+} from "@solana/web3.js";
 import { MAGICBLOCK_FEES, USDC_MINT } from "@lethe/config";
-import type { BuiltTransaction } from "@lethe/magicblock";
+import { MagicBlockError, type BuiltTransaction } from "@lethe/magicblock";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OrchestratorConfig } from "./config.js";
 import { ApiError } from "./errors.js";
+import { associatedTokenAddress } from "./faucet.js";
+import { encodeBase58 } from "./solana.js";
 import { FlowStore, type FlowRecord } from "./store.js";
 import {
   GASLESS_LEGS,
@@ -24,6 +34,7 @@ import {
   parseTransactionsBody,
   planStepAmounts,
   submitUserTransactions,
+  TransactionFailedOnChain,
   type MagicBlockUserClient,
   type UserTransactionDeps,
 } from "./user-transactions.js";
@@ -120,8 +131,15 @@ class FakeClient implements MagicBlockUserClient {
     return built("transfer", "cmVkaXN0cmlidXRl");
   }
 
-  async sendTransaction(transactionBase64: string): Promise<{ signature: string }> {
+  /** The router destination each send was given, in order. */
+  sendTo: ("base" | "ephemeral")[] = [];
+
+  async sendTransaction(
+    transactionBase64: string,
+    sendTo: "base" | "ephemeral",
+  ): Promise<{ signature: string }> {
     this.calls.push(`send:${transactionBase64}`);
+    this.sendTo.push(sendTo);
     const failure = this.failSend?.(transactionBase64);
     if (failure) throw failure;
     return { signature: `sig-${transactionBase64.slice(0, 6)}` };
@@ -317,6 +335,21 @@ describe("submitUserTransactions", () => {
     expect(result.depositSubmittedNow).toBe(true);
   });
 
+  it("routes the DEPOSIT to the base layer and the REDISTRIBUTE into the rollup", async () => {
+    // The router needs `sendTo`; the browser only posts the signed bytes back.
+    // A REDISTRIBUTE sent to `base` would not run inside the private rollup.
+    await store.create(record("f_route"));
+    const client = new FakeClient();
+
+    await submitUserTransactions(
+      "f_route",
+      { deposit: "ZGVw", redistribute: "cmVk" },
+      deps(client, { confirmDeposit: async () => {} }),
+    );
+
+    expect(client.sendTo).toEqual(["base", "ephemeral"]);
+  });
+
   it("persists the deposit signature before waiting, so a timeout is recoverable", async () => {
     await store.create(record("f_persist"));
     const client = new FakeClient();
@@ -418,5 +451,412 @@ describe("isBlockhashExpiry", () => {
     // Asking for another signature would be the wrong instruction entirely.
     expect(isBlockhashExpiry("insufficient funds for transfer")).toBe(false);
     expect(isBlockhashExpiry("Account not found")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Filler route — one private transfer, base → base.
+// ---------------------------------------------------------------------------
+
+describe("filler route", () => {
+  const fillerConfig = {
+    ...config,
+    settlement: "filler",
+    privateMaxDelayMs: 0,
+  } as unknown as OrchestratorConfig;
+
+  const depositorKey = new PublicKey(DEPOSITOR);
+  const vault = Keypair.generate().publicKey;
+  const table = Keypair.generate().publicKey;
+  const blockhash = Keypair.generate().publicKey.toBase58();
+
+  /**
+   * A real unsigned v0 transaction shaped like MagicBlock's: A pays and signs,
+   * and a lookup table holds the vault — or, in the leak test, F's token account.
+   */
+  function privateTransfer(tableEntries: PublicKey[]): string {
+    const message = new TransactionMessage({
+      payerKey: depositorKey,
+      recentBlockhash: blockhash,
+      instructions: [
+        {
+          programId: SystemProgram.programId,
+          keys: [
+            { pubkey: depositorKey, isSigner: true, isWritable: true },
+            ...tableEntries.map((pubkey) => ({ pubkey, isSigner: false, isWritable: true })),
+          ],
+          data: Buffer.alloc(0),
+        },
+      ],
+    }).compileToV0Message([
+      new AddressLookupTableAccount({
+        key: table,
+        state: {
+          deactivationSlot: BigInt("18446744073709551615"),
+          lastExtendedSlot: 0,
+          lastExtendedSlotStartIndex: 0,
+          addresses: tableEntries,
+        },
+      }),
+    ]);
+    return Buffer.from(new VersionedTransaction(message).serialize()).toString("base64");
+  }
+
+  /** MagicBlock builds a base → base private transfer with `sendTo: "base"`. */
+  class BaseTransferClient extends FakeClient {
+    lastRequest: Record<string, unknown> | null = null;
+    tableEntries: PublicKey[] = [vault];
+    signers: string[] = [DEPOSITOR];
+    override async buildPrivateTransfer(
+      request: Parameters<FakeClient["buildPrivateTransfer"]>[0],
+    ): Promise<BuiltTransaction> {
+      await super.buildPrivateTransfer(request);
+      this.lastRequest = request as Record<string, unknown>;
+      return {
+        ...built("transfer", privateTransfer(this.tableEntries)),
+        version: "v0",
+        sendTo: "base",
+        requiredSigners: this.signers,
+      };
+    }
+  }
+
+  let tables: Map<string, PublicKey[]>;
+  beforeEach(() => {
+    tables = new Map([[table.toBase58(), [vault]]]);
+  });
+
+  function fillerDeps(client: MagicBlockUserClient, extra: Partial<UserTransactionDeps> = {}) {
+    return {
+      ...deps(client, extra),
+      config: fillerConfig,
+      resolveLookupTable: async (key: PublicKey) => tables.get(key.toBase58()) ?? [],
+      readDepositorFunds: async () => ({ usdc: 1_000_000_000n, lamports: 1_000_000_000 }),
+      ...extra,
+    } satisfies UserTransactionDeps;
+  }
+
+  /** A transaction carrying a real signature, so its id is readable before the send. */
+  function signedTransfer(): { base64: string; id: string } {
+    const payer = Keypair.generate();
+    const transaction = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash });
+    transaction.add(
+      SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: vault, lamports: 1 }),
+    );
+    transaction.sign(payer);
+    return {
+      base64: transaction.serialize().toString("base64"),
+      id: encodeBase58(transaction.signature as Uint8Array),
+    };
+  }
+
+  it("builds ONE transaction: a private base → base transfer of the full amount to F", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+
+    const response = await buildUserTransactions(
+      "f_a",
+      { depositor: DEPOSITOR },
+      fillerDeps(client),
+    );
+
+    expect(response.transactions).toHaveLength(1);
+    expect(response.transactions[0]?.step).toBe("redistribute");
+    expect(client.calls).toEqual(["buildPrivateTransfer"]);
+    expect(client.lastRequest).toMatchObject({
+      from: DEPOSITOR,
+      to: FRESH,
+      amount: Number(AMOUNT),
+      mint: USDC_MINT.devnet,
+      fromBalance: "base",
+      toBalance: "base",
+    });
+    // No delay window unless configured, and never the gasless path.
+    expect(client.lastRequest).not.toHaveProperty("maxDelayMs");
+    expect(client.lastRequest?.gasless).toBeUndefined();
+  });
+
+  it("asks MagicBlock for a random delivery delay when configured", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    const delayed = {
+      ...fillerDeps(client),
+      config: { ...fillerConfig, privateMaxDelayMs: 30_000 } as OrchestratorConfig,
+    };
+
+    await buildUserTransactions("f_a", { depositor: DEPOSITOR }, delayed);
+
+    // Strings: the live API refuses JSON numbers for these two fields.
+    expect(client.lastRequest).toMatchObject({ minDelayMs: "0", maxDelayMs: "30000" });
+  });
+
+  it("refuses a transfer MagicBlock routed into the rollup instead of the base layer", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    // FakeClient builds transfers with sendTo: "ephemeral".
+    await expect(
+      buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(new FakeClient())),
+    ).rejects.toThrow(/expected "base"/);
+  });
+
+  it("submits to the base layer and records it as both step 1 and step 3", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+
+    const response = await submitUserTransactions(
+      "f_a",
+      { redistribute: "cHJpdmF0ZQ==" },
+      fillerDeps(client),
+    );
+
+    expect(client.sendTo).toEqual(["base"]);
+    expect(response.deposit).toBe(response.redistribute);
+    const flow = store.get("f_a");
+    expect(flow?.signatures.deposit).toBe(response.redistribute);
+    expect(flow?.signatures.redistribute).toBe(response.redistribute);
+    expect(flow?.fundsLocation).toBe("magicblock-vault");
+  });
+
+  it("refuses a two-transaction body rather than sending a stray DEPOSIT", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+
+    await expect(
+      submitUserTransactions(
+        "f_a",
+        { deposit: "ZGVwb3NpdA==", redistribute: "cHJpdmF0ZQ==" },
+        fillerDeps(client),
+      ),
+    ).rejects.toThrow(/filler route/);
+    expect(client.sendTo).toEqual([]);
+  });
+
+  it("makes a transfer that failed on chain signable again — nothing moved", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    const failing = fillerDeps(client, {
+      confirmDeposit: async () => {
+        throw new TransactionFailedOnChain("custom program error: 0x1");
+      },
+    });
+
+    await expect(
+      submitUserTransactions("f_a", { redistribute: "cHJpdmF0ZQ==" }, failing),
+    ).rejects.toThrow(/failed on chain/);
+
+    const flow = store.get("f_a");
+    expect(flow?.signatures).toEqual({});
+    expect(flow?.fundsLocation).toBe("wallet-a");
+    // And the flow can be built again.
+    await expect(
+      buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(client)),
+    ).resolves.toBeDefined();
+  });
+
+  it("never invites a second signature for a transfer that is merely unconfirmed", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    const slow = fillerDeps(client, {
+      confirmDeposit: async () => {
+        throw new Error("Still unconfirmed after 45s");
+      },
+    });
+
+    const response = await submitUserTransactions("f_a", { redistribute: "cHJpdmF0ZQ==" }, slow);
+
+    expect(response.redistribute).toBeDefined();
+    // It may still land, so building again must be refused.
+    await expect(
+      buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(client)),
+    ).rejects.toThrow(ApiError);
+  });
+
+  it("refuses to hand the wallet a transfer whose lookup table names F's token account", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    const freshAta = associatedTokenAddress(new PublicKey(FRESH), new PublicKey(USDC_MINT.devnet));
+    client.tableEntries = [vault, freshAta];
+    tables.set(table.toBase58(), [vault, freshAta]);
+
+    await expect(
+      buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(client)),
+    ).rejects.toThrow(/publish the link/);
+  });
+
+  it("refuses a transfer that wants a signature from anyone but the depositor", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    client.signers = [DEPOSITOR, FRESH];
+
+    await expect(
+      buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(client)),
+    ).rejects.toThrow(/only the depositor's was expected/);
+  });
+
+  it("refuses before building when the depositor cannot pay the amount plus the fee", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    // 25 USDC plus the 0.1% fee is 25.025; one base unit short.
+    const short = fillerDeps(client, {
+      readDepositorFunds: async () => ({ usdc: 25_024_999n, lamports: 1_000_000_000 }),
+    });
+
+    await expect(buildUserTransactions("f_a", { depositor: DEPOSITOR }, short)).rejects.toThrow(
+      /holds 25.024999 USDC and this transfer takes 25.025/,
+    );
+    expect(client.calls).toEqual([]);
+  });
+
+  it("refuses before building when the depositor has no SOL for its own fee", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    const broke = fillerDeps(client, {
+      readDepositorFunds: async () => ({ usdc: 1_000_000_000n, lamports: 0 }),
+    });
+
+    await expect(buildUserTransactions("f_a", { depositor: DEPOSITOR }, broke)).rejects.toThrow(
+      /not enough to pay its own transaction fee/,
+    );
+  });
+
+  describe("direct delivery", () => {
+    const fillerSolana = Keypair.generate().publicKey;
+    const directConfig = {
+      ...fillerConfig,
+      fillerDirect: true,
+      fillerSolanaAddress: fillerSolana.toBase58(),
+    } as unknown as OrchestratorConfig;
+    const direct = (client: MagicBlockUserClient, extra: Partial<UserTransactionDeps> = {}) => ({
+      ...fillerDeps(client, extra),
+      config: directConfig,
+      readFillerUsdc: async () => 7_000_000n,
+      ...extra,
+    });
+
+    it("addresses the transfer to the filler, not to a fresh wallet", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+
+      await buildUserTransactions("f_a", { depositor: DEPOSITOR }, direct(client));
+
+      expect(client.lastRequest).toMatchObject({ to: fillerSolana.toBase58() });
+    });
+
+    it("refuses a transfer that names the filler's token account", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+      const ata = associatedTokenAddress(fillerSolana, new PublicKey(USDC_MINT.devnet));
+      client.tableEntries = [vault, ata];
+      tables.set(table.toBase58(), [vault, ata]);
+
+      await expect(
+        buildUserTransactions("f_a", { depositor: DEPOSITOR }, direct(client)),
+      ).rejects.toThrow(/publish the link/);
+    });
+
+    it("records the filler's baseline before the transfer is sent", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+      const seen: (string | undefined)[] = [];
+      client.failSend = () => {
+        seen.push(store.get("f_a")?.fillerBaseline);
+        return null;
+      };
+
+      await submitUserTransactions(
+        "f_a",
+        { redistribute: signedTransfer().base64 },
+        direct(client),
+      );
+
+      expect(seen).toEqual(["7000000"]);
+      expect(store.get("f_a")?.fillerBaseline).toBe("7000000");
+    });
+
+    it("two direct submits at once: exactly one is sent", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      await store.create(record("f_b", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+      let reads = 0;
+      const deps = direct(client, {
+        // Slow enough that, without the gate, both submits would read before
+        // either recorded its signature.
+        readFillerUsdc: async () => {
+          reads += 1;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return 7_000_000n;
+        },
+      });
+
+      const results = await Promise.allSettled([
+        submitUserTransactions("f_a", { redistribute: signedTransfer().base64 }, deps),
+        submitUserTransactions("f_b", { redistribute: signedTransfer().base64 }, deps),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const refused = results.find((result) => result.status === "rejected");
+      expect(String((refused as PromiseRejectedResult).reason)).toMatch(/being delivered/);
+      expect(reads).toBe(1);
+    });
+
+    it("admits one direct flow in flight at a time", async () => {
+      await store.create(
+        record("f_busy", {
+          settlement: "filler",
+          fillerDelivery: "direct",
+          signatures: { redistribute: "sig-busy" },
+        }),
+      );
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+
+      await expect(
+        buildUserTransactions("f_a", { depositor: DEPOSITOR }, direct(client)),
+      ).rejects.toThrow(/being delivered to the filler/);
+      expect(client.calls).toEqual([]);
+    });
+  });
+
+  it("refuses a CCTP flow on a filler orchestrator, before anything is built", async () => {
+    await store.create(record("f_a", { settlement: "cctp" }));
+    const client = new BaseTransferClient();
+
+    await expect(
+      buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(client)),
+    ).rejects.toThrow(/created on the cctp route/);
+    expect(client.calls).toEqual([]);
+  });
+
+  it("keeps the signature when a send fails ambiguously, so nobody signs twice", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    client.failSend = () => new Error("socket hang up");
+    const { base64, id } = signedTransfer();
+
+    const response = await submitUserTransactions(
+      "f_a",
+      { redistribute: base64 },
+      fillerDeps(client),
+    );
+
+    expect(response.redistribute).toBe(id);
+    expect(store.get("f_a")?.signatures.redistribute).toBe(id);
+    await expect(
+      buildUserTransactions("f_a", { depositor: DEPOSITOR }, fillerDeps(client)),
+    ).rejects.toThrow(ApiError);
+  });
+
+  it("clears the signature when MagicBlock refused the send outright", async () => {
+    await store.create(record("f_a", { settlement: "filler" }));
+    const client = new BaseTransferClient();
+    client.failSend = () => new MagicBlockError("bad request", 400, "{}");
+    const { base64 } = signedTransfer();
+
+    await expect(
+      submitUserTransactions("f_a", { redistribute: base64 }, fillerDeps(client)),
+    ).rejects.toThrow();
+
+    const flow = store.get("f_a");
+    expect(flow?.signatures).toEqual({});
+    expect(flow?.fundsLocation).toBe("wallet-a");
   });
 });

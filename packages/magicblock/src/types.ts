@@ -100,6 +100,16 @@ export interface TransferRequest {
   initAtasIfMissing?: boolean;
   initVaultIfMissing?: boolean;
   gasless?: boolean;
+  /**
+   * Random delivery delay window for a private transfer, in milliseconds.
+   * MagicBlock's validator delivers somewhere inside it, which blurs the timing
+   * link between the sender's transaction and the recipient's credit.
+   *
+   * Decimal **strings**: the live API answers 422 "expected string, received
+   * number" to a JSON number (measured 2026-11-28).
+   */
+  minDelayMs?: string;
+  maxDelayMs?: string;
 }
 
 /**

@@ -43,6 +43,13 @@ import { randomBytes } from "node:crypto";
 import { HYPERCORE_TESTNET_MAX, baseUnitsToUsdc } from "@lethe/config";
 import { buildBridgePlan, quoteFees } from "@lethe/cctp";
 import { PreflightFailedError, preflightRecipient } from "@lethe/hyperliquid";
+import { LetheError } from "@lethe/core";
+import {
+  committedToOtherFlows,
+  directFlowInFlight,
+  fillerPreflight,
+  fillerQuote,
+} from "./filler.js";
 import type { OrchestratorConfig } from "./config.js";
 import { assertSafeToOperate } from "./config.js";
 import { ApiError, guardrailFailed, invalidRequest } from "./errors.js";
@@ -106,10 +113,13 @@ export async function createIntent(body: unknown, deps: IntentDeps): Promise<Int
   if (amount < config.minAmount) {
     throw guardrailFailed(
       `${baseUnitsToUsdc(amount)} USDC is below the ${baseUnitsToUsdc(config.minAmount)} USDC ` +
-        "minimum for this flow. Fees across the pipeline total roughly 1.84 USDC " +
-        "(gasless relay, CCTP protocol and forwarding, Hyperliquid activation for a new " +
-        "account), so a smaller transfer technically works and delivers crumbs — which " +
-        "reads as a bug.",
+        "minimum for this flow. " +
+        (config.settlement === "filler"
+          ? "A smaller transfer is easier to single out among the vault's traffic, and the " +
+            "filler is not worth running for crumbs."
+          : "Fees across the pipeline total roughly 1.84 USDC (gasless relay, CCTP protocol " +
+            "and forwarding, Hyperliquid activation for a new account), so a smaller " +
+            "transfer technically works and delivers crumbs — which reads as a bug."),
       "intent",
       "Send at least 5 USDC.",
     );
@@ -122,7 +132,7 @@ export async function createIntent(body: unknown, deps: IntentDeps): Promise<Int
       "Raise LETHE_MAX_AMOUNT_USDC if that is deliberate.",
     );
   }
-  if (amount > HYPERCORE_TESTNET_MAX) {
+  if (config.settlement === "cctp" && amount > HYPERCORE_TESTNET_MAX) {
     throw guardrailFailed(
       `Circle caps testnet HyperCore transfers at ${baseUnitsToUsdc(HYPERCORE_TESTNET_MAX)} USDC.`,
       "intent",
@@ -141,6 +151,17 @@ export async function createIntent(body: unknown, deps: IntentDeps): Promise<Int
   )}`;
 
   const relay = reserveRelay(keys, flowId);
+
+  if (config.settlement === "filler") {
+    return createFillerIntent({
+      deps,
+      flowId,
+      network: request.network,
+      amount,
+      destination,
+      filler: relay.address,
+    });
+  }
 
   // --- 5 and 6. PREFLIGHT -------------------------------------------------
   await preflight(destination.address, request.network, "the destination");
@@ -184,6 +205,7 @@ export async function createIntent(body: unknown, deps: IntentDeps): Promise<Int
       netAmount: plan.summary.netAmount.toString(),
       estimatedCredited: plan.summary.estimatedCredited.toString(),
     },
+    settlement: "cctp",
     step: "intent",
     status: "running",
     // The user has deposited into the pool by now (step 1 precedes step 2), but
@@ -214,6 +236,117 @@ export async function createIntent(body: unknown, deps: IntentDeps): Promise<Int
       maxFee: plan.maxFee.toString(),
       estimatedCredited: plan.summary.estimatedCredited.toString(),
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Filler route (LETHE_SETTLEMENT=filler) — see filler.ts
+// ---------------------------------------------------------------------------
+
+/**
+ * The filler-route intent. Same record, same response, different checks:
+ * existence and inventory on the network the filler pays on, and a flat filler
+ * quote instead of a CCTP plan. Both checks run before the user signs.
+ */
+async function createFillerIntent(args: {
+  deps: IntentDeps;
+  flowId: string;
+  network: "devnet" | "mainnet";
+  amount: bigint;
+  destination: { address: string; encrypted: boolean };
+  filler: string;
+}): Promise<IntentResponse> {
+  const { deps, flowId, network, amount, destination, filler } = args;
+  const { config, keys, store } = deps;
+
+  if (config.fillerDirect) {
+    const busy = directFlowInFlight(store.list(), flowId);
+    if (busy) throw directBusy(busy);
+  }
+
+  let quote;
+  try {
+    quote = fillerQuote(amount, config.fillerFee);
+  } catch (cause) {
+    throw guardrailFailed(describeCause(cause), "intent", "Send more, or lower the filler fee.");
+  }
+
+  let check;
+  try {
+    check = await fillerPreflight({
+      network,
+      destination: destination.address,
+      filler,
+      netAmount: BigInt(quote.netAmount),
+      committed: committedToOtherFlows(store.list(), flowId),
+      allowUnready: config.fillerAllowUnready,
+    });
+  } catch (cause) {
+    if (cause instanceof LetheError) {
+      throw new ApiError(
+        400,
+        "preflight_failed",
+        `${cause.message} Refused before anything was signed; nothing has moved.`,
+        "preflight",
+        { cause, recoverable: true, ...(cause.hint ? { hint: cause.hint } : {}) },
+      );
+    }
+    throw new ApiError(
+      502,
+      "preflight_failed",
+      `Could not reach Hyperliquid to check the destination and the filler: ` +
+        `${cause instanceof Error ? cause.message : String(cause)}. Refusing to continue.`,
+      "preflight",
+      { cause, recoverable: true },
+    );
+  }
+  for (const warning of check.warnings) {
+    logger.warn(
+      `[filler] ${flowId}: ${warning} Accepted only because LETHE_FILLER_ALLOW_UNREADY=true ` +
+        "on devnet. Step 6 re-checks and stops the flow there, with the USDC at the filler " +
+        `on Solana; once fixed, POST /v1/flows/${flowId}/resume completes it.`,
+    );
+  }
+
+  const fresh = await keys.freshWallet(flowId);
+  const now = new Date();
+  const record: FlowRecord = {
+    schema: 1,
+    flowId,
+    network,
+    amount: amount.toString(),
+    destination: destination.address,
+    destinationWasEncrypted: destination.encrypted,
+    relay: filler,
+    freshWallet: fresh.publicKey.toBase58(),
+    destinationDex: config.destinationDex,
+    quote,
+    settlement: "filler",
+    fillerDelivery: config.fillerDirect ? "direct" : "fresh",
+    step: "intent",
+    status: "running",
+    fundsLocation: "wallet-a",
+    signatures: {},
+    steps: [],
+    error: null,
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + config.intentTtlMs).toISOString(),
+  };
+  await store.create(record);
+
+  logger.flow(flowId, "intent", "Intent accepted (filler route).", {
+    amount: baseUnitsToUsdc(amount),
+    encrypted: destination.encrypted,
+    estimatedCredited: baseUnitsToUsdc(BigInt(quote.estimatedCredited)),
+  });
+
+  return {
+    flowId,
+    freshWallet: record.freshWallet,
+    relay: filler,
+    expiresAt: record.expiresAt,
+    quote: { maxFee: quote.maxFee, estimatedCredited: quote.estimatedCredited },
   };
 }
 
@@ -367,4 +500,21 @@ async function preflight(address: string, network: "devnet" | "mainnet", what: s
       { cause, recoverable: true },
     );
   }
+}
+
+function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Direct delivery admits one flow in flight; see `directFlowInFlight`. */
+export function directBusy(busy: string): ApiError {
+  return new ApiError(
+    409,
+    "flow_conflict",
+    `Another transfer (${busy}) is being delivered to the filler. Direct delivery tells ` +
+      "transfers apart by the filler's balance, so they run one at a time. Nothing has been " +
+      "signed; try again in a few seconds.",
+    "intent",
+    { recoverable: true },
+  );
 }

@@ -34,11 +34,21 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import { MAGICBLOCK_FEES, USDC_MINT, baseUnitsToUsdc } from "@lethe/config";
 import type { BalanceLocation, BuiltTransaction } from "@lethe/magicblock";
-import { MagicBlockClient } from "@lethe/magicblock";
+import { MagicBlockClient, MagicBlockError } from "@lethe/magicblock";
+import { LetheError } from "@lethe/core";
 import type { OrchestratorConfig } from "./config.js";
 import { ApiError, flowConflict, flowNotFound, invalidRequest } from "./errors.js";
 import { describe, logger } from "./log.js";
-import type { FlowRecord, FlowStore } from "./store.js";
+import {
+  configuredSettlement,
+  isDirectDelivery,
+  settlementOf,
+  type FlowRecord,
+  type FlowStore,
+} from "./store.js";
+import { assertDoesNotNameFresh, directFlowInFlight, transactionId } from "./filler.js";
+import { directBusy } from "./intent.js";
+import { associatedTokenAddress } from "./faucet.js";
 
 /** The two steps the user signs. Deliberately not a `Step` — only these two. */
 export type UserStep = "deposit" | "redistribute";
@@ -113,8 +123,36 @@ export interface MagicBlockUserClient {
     amount: number;
     mint: string;
     gasless?: boolean;
+    fromBalance?: BalanceLocation;
+    toBalance?: BalanceLocation;
+    minDelayMs?: string;
+    maxDelayMs?: string;
   }): Promise<BuiltTransaction>;
-  sendTransaction(transactionBase64: string): Promise<{ signature: string }>;
+  sendTransaction(
+    transactionBase64: string,
+    sendTo: BalanceLocation,
+  ): Promise<{ signature: string }>;
+}
+
+/**
+ * Where each user-signed step is routed. The browser posts back only the
+ * signed bytes, so the router destination is fixed per step rather than read
+ * from the build. Both values were observed on the live API on 2026-11-28: a
+ * gasless DEPOSIT builds with `sendTo: "base"`, a private TRANSFER with
+ * `sendTo: "ephemeral"`.
+ */
+const SEND_TO: Record<UserStep, BalanceLocation> = {
+  deposit: "base",
+  redistribute: "ephemeral",
+};
+
+/**
+ * The transaction is on chain and it failed. Distinct from "still unconfirmed",
+ * because a failed transaction moved nothing and may safely be signed again,
+ * while an unconfirmed one may yet land and must not be.
+ */
+export class TransactionFailedOnChain extends Error {
+  override readonly name = "TransactionFailedOnChain";
 }
 
 /** Wait for the DEPOSIT to be on chain. Injected so tests stay offline. */
@@ -127,6 +165,18 @@ export interface UserTransactionDeps {
   client?: MagicBlockUserClient;
   /** Overridden in tests. Defaults to polling `config.solanaRpcUrl`. */
   confirmDeposit?: ConfirmDeposit;
+  /**
+   * Filler route: an address lookup table's addresses, so the privacy check
+   * sees every account the user's transaction names. Overridden in tests.
+   */
+  resolveLookupTable?: (table: PublicKey) => Promise<PublicKey[]>;
+  /**
+   * Filler route: the depositor's USDC (base units) and SOL (lamports) on the
+   * base layer, read before the transfer is built. Overridden in tests.
+   */
+  readDepositorFunds?: (owner: PublicKey) => Promise<{ usdc: bigint; lamports: number }>;
+  /** Direct delivery: the filler's USDC balance on Solana. Overridden in tests. */
+  readFillerUsdc?: (owner: PublicKey) => Promise<bigint>;
 }
 
 // ---------------------------------------------------------------------------
@@ -280,6 +330,10 @@ export async function buildUserTransactions(
   const record = requireSignableFlow(flowId, deps);
   const client = deps.client ?? magicblock(deps.config);
 
+  if (settlementOf(record) === "filler") {
+    return buildFillerTransaction(record, depositor, client, deps);
+  }
+
   const amounts = planStepAmounts({
     amount: BigInt(record.amount),
     gasless: deps.config.gasless,
@@ -320,6 +374,88 @@ export async function buildUserTransactions(
     freshWallet: record.freshWallet,
     depositor,
     transactions,
+  };
+}
+
+/**
+ * Filler route: ONE transaction, A → F, MagicBlock private transfer base → base.
+ *
+ * Labelled `redistribute` because it is step 3 — the confidential A→F edge —
+ * and the client already knows how to sign and submit a REDISTRIBUTE alone. It
+ * does the DEPOSIT's job too (A's USDC enters MagicBlock's vault), which is why
+ * there is no separate step 1 here. Measured on devnet 2026-11-28: A's
+ * transaction does not list F, and the delivery transaction does not list A.
+ *
+ * Not gasless: a base → base transfer is a plain Solana transaction from A, and
+ * A pays its own fee in SOL like any other. The fresh wallet still holds none.
+ * MagicBlock adds its privacy fee on top, so F receives exactly `amount`.
+ */
+async function buildFillerTransaction(
+  record: FlowRecord,
+  depositor: string,
+  client: MagicBlockUserClient,
+  deps: UserTransactionDeps,
+): Promise<UserTransactionsResponse> {
+  const { config } = deps;
+  const amount = BigInt(record.amount);
+  await assertDepositorCanPay(record, depositor, deps);
+  const direct = isDirectDelivery(record);
+  if (direct) {
+    const busy = directFlowInFlight(deps.store.list(), record.flowId);
+    if (busy) throw directBusy(busy);
+  }
+  const recipient = recipientOf(record, config);
+  const built = await client.buildPrivateTransfer({
+    from: depositor,
+    to: recipient,
+    amount: Number(amount),
+    mint: USDC_MINT[record.network],
+    fromBalance: "base",
+    toBalance: "base",
+    ...(config.privateMaxDelayMs > 0
+      ? { minDelayMs: "0", maxDelayMs: String(config.privateMaxDelayMs) }
+      : {}),
+  });
+  if (built.sendTo !== "base") {
+    // A base → base transfer that MagicBlock routes into the rollup is not the
+    // transaction this route was measured with. Refuse rather than guess.
+    throw new ApiError(
+      502,
+      "internal_error",
+      `MagicBlock built the private transfer for "${built.sendTo}", expected "base".`,
+      "redistribute",
+      { recoverable: true },
+    );
+  }
+
+  try {
+    await assertDoesNotNameFresh({
+      transactionBase64: built.transactionBase64,
+      requiredSigners: built.requiredSigners,
+      depositor,
+      // Direct delivery: the filler is the recipient, and must not be named either.
+      fresh: recipient,
+      network: record.network,
+      resolveLookupTable: deps.resolveLookupTable ?? lookupTablesOn(config.solanaRpcUrl),
+    });
+  } catch (cause) {
+    throw new ApiError(502, "internal_error", describe(cause), "redistribute", {
+      cause,
+      recoverable: true,
+      hint: "Nothing has been signed. This is a refusal on our side, not a wallet problem.",
+    });
+  }
+
+  logger.flow(record.flowId, "intent", "Built the private transfer the user has to sign.", {
+    amount: baseUnitsToUsdc(amount),
+    route: "filler",
+  });
+
+  return {
+    flowId: record.flowId,
+    freshWallet: record.freshWallet,
+    depositor,
+    transactions: [toUserTransaction("redistribute", built, amount)],
   };
 }
 
@@ -369,6 +505,16 @@ export async function submitUserTransactions(
   const { store } = deps;
   const client = deps.client ?? magicblock(deps.config);
   const confirm = deps.confirmDeposit ?? confirmOnBaseLayer(deps.config.solanaRpcUrl);
+
+  if (settlementOf(record) === "filler") {
+    return submitFillerTransaction(flowId, request, {
+      client,
+      confirm,
+      store,
+      config: deps.config,
+      ...(deps.readFillerUsdc ? { readFillerUsdc: deps.readFillerUsdc } : {}),
+    });
+  }
 
   const alreadyDeposited = record.signatures.deposit;
   if (alreadyDeposited && request.deposit) {
@@ -432,6 +578,164 @@ export async function submitUserTransactions(
 }
 
 /**
+ * Filler route: submit the single A → F private transfer.
+ *
+ * It is a base-layer transaction, so it is confirmed like the DEPOSIT is, and
+ * recorded as both step 1 and step 3 — it is both. A `deposit` field means a
+ * client built for the two-transaction route; refuse it rather than send it.
+ */
+async function submitFillerTransaction(
+  flowId: string,
+  request: SubmitRequest,
+  deps: {
+    client: MagicBlockUserClient;
+    confirm: ConfirmDeposit;
+    store: FlowStore;
+    config: OrchestratorConfig;
+    readFillerUsdc?: (owner: PublicKey) => Promise<bigint>;
+  },
+): Promise<SubmitResponse> {
+  if (request.deposit) {
+    throw invalidRequest(
+      "This orchestrator runs the filler route: one private transfer, no separate DEPOSIT. " +
+        "Submit `redistribute` alone, as returned by POST /v1/flows/:flowId/transactions.",
+      "deposit",
+    );
+  }
+
+  // Persist before you act. The id is in the signed bytes, so the record says
+  // "a transfer may be in flight" before the bytes leave this process — a send
+  // that reaches Solana and loses its answer must not leave the flow signable.
+  const pending = transactionId(request.redistribute);
+  const clear = () =>
+    deps.store.update(flowId, (next) => {
+      delete next.signatures.deposit;
+      delete next.signatures.redistribute;
+      next.fundsLocation = "wallet-a";
+    });
+
+  // Direct delivery: the baseline step 4 measures the delivery against, read
+  // and persisted BEFORE the transfer can land — afterwards it would already
+  // include it. And never two direct flows in flight (`directFlowInFlight`).
+  const record = deps.store.get(flowId);
+  const reserve = async () => {
+    let baseline: bigint | null = null;
+    if (record && isDirectDelivery(record)) {
+      if (!pending) {
+        throw new ApiError(
+          400,
+          "invalid_request",
+          "The signed transfer carries no signature. Nothing was sent.",
+          "redistribute",
+        );
+      }
+      const busy = directFlowInFlight(deps.store.list(), flowId);
+      if (busy) throw directBusy(busy);
+      const filler = new PublicKey(recipientOf(record, deps.config));
+      try {
+        baseline = await (
+          deps.readFillerUsdc ?? usdcBalanceOn(deps.config.solanaRpcUrl, record.network)
+        )(filler);
+      } catch (cause) {
+        throw new ApiError(
+          502,
+          "internal_error",
+          `Could not read the filler's USDC balance on Solana: ${describe(cause)}. Nothing ` +
+            "was sent; submit again.",
+          "redistribute",
+          { cause, recoverable: true },
+        );
+      }
+    }
+
+    if (pending || baseline !== null) {
+      await deps.store.update(flowId, (next) => {
+        if (baseline !== null) next.fillerBaseline = baseline.toString();
+        if (pending) {
+          next.signatures.deposit = pending;
+          next.signatures.redistribute = pending;
+          next.fundsLocation = "magicblock-vault";
+        }
+      });
+    }
+  };
+  // Check, baseline and persist under one gate: two direct submits arriving
+  // together would otherwise both pass the in-flight check before either
+  // recorded its signature, and each could take the other's delivery.
+  if (record && isDirectDelivery(record)) await underDirectGate(reserve);
+  else await reserve();
+
+  let signature: string;
+  try {
+    signature = await send(deps.client, request.redistribute, "redistribute", flowId, "base");
+  } catch (cause) {
+    if (isBlockhashRefusal(cause)) {
+      await clear();
+      throw new ApiError(
+        409,
+        "blockhash_expired",
+        `The private transfer expired before it could be sent: ${describe(cause)}`,
+        "redistribute",
+        {
+          cause,
+          recoverable: true,
+          hint: "Nothing moved — the USDC is still in your wallet. Sign a fresh transfer.",
+        },
+      );
+    }
+    if (!pending || wasRefusedOutright(cause)) {
+      // MagicBlock answered 4xx: it validated and rejected, nothing went out.
+      if (pending) await clear();
+      throw cause;
+    }
+    // A timeout, a 5xx, a dropped connection: it may have gone out. Never
+    // offer a second signature for that; the engine's delivery wait decides.
+    logger.warn(
+      `[filler] ${flowId}: the send of ${pending} failed ambiguously (${describe(cause)}). ` +
+        "Keeping the signature and handing over to the engine.",
+    );
+    signature = pending;
+  }
+
+  await deps.store.update(flowId, (next) => {
+    next.signatures.deposit = signature;
+    next.signatures.redistribute = signature;
+    next.fundsLocation = "magicblock-vault";
+  });
+  logger.flow(flowId, "redistribute", "Private transfer submitted; waiting for it to land.", {
+    signature,
+  });
+
+  try {
+    await deps.confirm(signature);
+  } catch (cause) {
+    if (cause instanceof TransactionFailedOnChain) {
+      // On chain and failed: nothing moved, so the flow is signable again.
+      await clear();
+      throw new ApiError(
+        502,
+        "internal_error",
+        `The private transfer ${signature} failed on chain: ${describe(cause)}`,
+        "redistribute",
+        {
+          cause,
+          recoverable: true,
+          hint: "Nothing moved — the USDC is still in your wallet. Sign the transfer again.",
+        },
+      );
+    }
+    // Unconfirmed is not failed: it may still land, so it is never re-signed.
+    // The engine's delivery wait is the authoritative check, so hand over.
+    logger.warn(
+      `[filler] ${flowId}: ${signature} not confirmed yet (${describe(cause)}). Handing over ` +
+        "to the engine, whose delivery wait decides.",
+    );
+  }
+
+  return { flowId, deposit: signature, redistribute: signature, depositSubmittedNow: true };
+}
+
+/**
  * Submit one transaction and translate a failure into something actionable.
  *
  * ## The blockhash case, and why it gets its own code
@@ -453,9 +757,10 @@ async function send(
   transactionBase64: string,
   step: UserStep,
   flowId: string,
+  sendTo: BalanceLocation = SEND_TO[step],
 ): Promise<string> {
   try {
-    const { signature } = await client.sendTransaction(transactionBase64);
+    const { signature } = await client.sendTransaction(transactionBase64, sendTo);
     return signature;
   } catch (cause) {
     const reason = describe(cause);
@@ -486,6 +791,165 @@ async function send(
       { cause, recoverable: true },
     );
   }
+}
+
+/** `send` already classified this as a stale blockhash. Nothing was broadcast. */
+function isBlockhashRefusal(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.code === "blockhash_expired";
+}
+
+/**
+ * Statuses that mean MagicBlock rejected the request without forwarding it:
+ * malformed, unauthorised, unknown route, too large, failed validation, rate
+ * limited. Not 408 or 409: a timeout or a conflict can be answered after the
+ * transaction went out, and an ambiguous send must never be offered again.
+ */
+const REFUSED_BEFORE_BROADCAST = new Set([400, 401, 403, 404, 413, 422, 429]);
+
+/**
+ * MagicBlock rejected the send before broadcasting it. Anything else — a
+ * timeout, a 5xx, a 408/409, a network error — is ambiguous.
+ */
+function wasRefusedOutright(cause: unknown): boolean {
+  const inner = cause instanceof LetheError ? cause.options.cause : cause;
+  return (
+    inner instanceof MagicBlockError &&
+    inner.status !== undefined &&
+    REFUSED_BEFORE_BROADCAST.has(inner.status)
+  );
+}
+
+/**
+ * Lamports the depositor must hold to pay its own transaction. Measured on
+ * devnet on 2026-11-28: 0.00454 SOL — the signature fee plus the rent of the
+ * accounts MagicBlock's transfer creates. Rounded up for a priority fee.
+ */
+const MIN_DEPOSITOR_LAMPORTS = 6_000_000;
+
+/**
+ * Refuse to build a transfer the depositor cannot pay for.
+ *
+ * Not cosmetic. MagicBlock answers an underfunded transfer with a 502 at send
+ * time, which is indistinguishable from a send that may have gone out — so the
+ * flow keeps the signature, waits out the delivery window and fails at step 4,
+ * three minutes later, for a reason that was knowable before the user signed.
+ */
+async function assertDepositorCanPay(
+  record: FlowRecord,
+  depositor: string,
+  deps: UserTransactionDeps,
+): Promise<void> {
+  const amount = BigInt(record.amount);
+  const fee = (amount * BigInt(MAGICBLOCK_FEES.PRIVACY_FEE_BPS) + 9_999n) / 10_000n;
+  const needed = amount + fee;
+  const read =
+    deps.readDepositorFunds ?? depositorFundsOn(deps.config.solanaRpcUrl, record.network);
+
+  let funds: { usdc: bigint; lamports: number };
+  try {
+    funds = await read(new PublicKey(depositor));
+  } catch (cause) {
+    throw new ApiError(
+      502,
+      "internal_error",
+      `Could not read ${depositor}'s balances on Solana: ${describe(cause)}. Nothing has been ` +
+        "signed; try again.",
+      "redistribute",
+      { cause, recoverable: true },
+    );
+  }
+  if (funds.usdc < needed) {
+    throw new ApiError(
+      400,
+      "guardrail_failed",
+      `${depositor} holds ${baseUnitsToUsdc(funds.usdc)} USDC and this transfer takes ` +
+        `${baseUnitsToUsdc(needed)} (${baseUnitsToUsdc(amount)} plus MagicBlock's ` +
+        `${baseUnitsToUsdc(fee)} privacy fee). Nothing has been signed.`,
+      "redistribute",
+      { recoverable: true, hint: "Top up the wallet, or send less." },
+    );
+  }
+  if (funds.lamports < MIN_DEPOSITOR_LAMPORTS) {
+    throw new ApiError(
+      400,
+      "guardrail_failed",
+      `${depositor} holds ${funds.lamports / 1e9} SOL, not enough to pay its own transaction ` +
+        "fee. Nothing has been signed.",
+      "redistribute",
+      { recoverable: true, hint: "Add 0.01 SOL to the wallet; the transfer costs about 0.0045." },
+    );
+  }
+}
+
+function depositorFundsOn(
+  rpcUrl: string,
+  network: FlowRecord["network"],
+): (owner: PublicKey) => Promise<{ usdc: bigint; lamports: number }> {
+  return async (owner) => {
+    const connection = new Connection(rpcUrl, "confirmed");
+    const ata = associatedTokenAddress(owner, new PublicKey(USDC_MINT[network]));
+    const [lamports, usdc] = await Promise.all([
+      connection.getBalance(owner),
+      connection
+        .getTokenAccountBalance(ata)
+        .then(({ value }) => BigInt(value.amount))
+        // No token account is a balance of zero, not an error.
+        .catch((cause: unknown) => {
+          if (/could not find account|Invalid param/i.test(describe(cause))) return 0n;
+          throw cause;
+        }),
+    ]);
+    return { usdc, lamports };
+  };
+}
+
+/**
+ * Serialises the direct-delivery reservation in this process. One orchestrator
+ * process owns the flow store, so an in-process gate is the whole story.
+ */
+let directGate: Promise<unknown> = Promise.resolve();
+function underDirectGate<T>(task: () => Promise<T>): Promise<T> {
+  const run = directGate.then(task, task);
+  directGate = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * Who MagicBlock delivers to: the fresh wallet, or — direct delivery — the
+ * filler's Solana account.
+ */
+function recipientOf(record: FlowRecord, config: OrchestratorConfig): string {
+  if (!isDirectDelivery(record)) return record.freshWallet;
+  if (!config.fillerSolanaAddress) {
+    throw new ApiError(500, "internal_error", "LETHE_FILLER_SOLANA_ADDRESS is not set.", "intent");
+  }
+  return config.fillerSolanaAddress;
+}
+
+/** An owner's USDC balance on the base layer; no token account reads as 0. */
+function usdcBalanceOn(
+  rpcUrl: string,
+  network: FlowRecord["network"],
+): (owner: PublicKey) => Promise<bigint> {
+  return async (owner) => {
+    const ata = associatedTokenAddress(owner, new PublicKey(USDC_MINT[network]));
+    try {
+      const { value } = await new Connection(rpcUrl, "confirmed").getTokenAccountBalance(ata);
+      return BigInt(value.amount);
+    } catch (cause) {
+      if (/could not find account|Invalid param/i.test(describe(cause))) return 0n;
+      throw cause;
+    }
+  };
+}
+
+/** Address lookup tables, read from the base layer. */
+function lookupTablesOn(rpcUrl: string): (table: PublicKey) => Promise<PublicKey[]> {
+  return async (table) => {
+    const { value } = await new Connection(rpcUrl, "confirmed").getAddressLookupTable(table);
+    if (!value) throw new Error(`Address lookup table ${table.toBase58()} not found.`);
+    return value.state.addresses;
+  };
 }
 
 /**
@@ -549,6 +1013,14 @@ const ORCHESTRATOR_STEPS = ["unshield", "bridge", "poll", "forward"] as const;
 function requireSignableFlow(flowId: string, deps: UserTransactionDeps): FlowRecord {
   const record = deps.store.get(flowId);
   if (!record) throw flowNotFound(flowId);
+
+  if (settlementOf(record) !== configuredSettlement(deps.config)) {
+    throw flowConflict(
+      `Flow ${flowId} was created on the ${settlementOf(record)} route and this orchestrator ` +
+        `runs ${configuredSettlement(deps.config)}. Nothing has been signed; create a new intent.`,
+      "intent",
+    );
+  }
 
   if (record.signatures.redistribute) {
     throw flowConflict(
@@ -637,7 +1109,9 @@ function confirmOnBaseLayer(rpcUrl: string): ConfirmDeposit {
       const status = value[0];
 
       if (status?.err) {
-        throw new Error(`The deposit transaction failed on chain: ${JSON.stringify(status.err)}`);
+        throw new TransactionFailedOnChain(
+          `The transaction failed on chain: ${JSON.stringify(status.err)}`,
+        );
       }
       if (
         status?.confirmationStatus === "confirmed" ||

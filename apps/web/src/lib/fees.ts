@@ -34,6 +34,14 @@ export const GASLESS_LEGS = 3n;
 export const ROLLUP_RELAY_FEES: bigint = MAGICBLOCK_FEES.GASLESS_RELAY_FEE * GASLESS_LEGS;
 
 export interface FeeBreakdown {
+  /** Which route these numbers describe. */
+  route: "cctp" | "filler";
+  /** Filler route: MagicBlock's privacy fee, paid on top by the sender. */
+  privacyFee?: bigint;
+  /** Filler route: the filler's flat fee. */
+  fillerFee?: bigint;
+  /** Filler route: what actually leaves the wallet (gross + privacy fee). */
+  walletDebit?: bigint;
   /** What the user typed. */
   gross: bigint;
   /** MagicBlock gasless relay, steps 1, 3 and 4. */
@@ -58,6 +66,53 @@ export interface FeeBreakdown {
   credited: bigint;
   /** Every fee added together — the compact footer line. */
   totalFees: bigint;
+}
+
+/**
+ * The filler route's numbers, in the same shape so the UI renders one panel.
+ *
+ * - `gross` is what reaches the fresh wallet and what the orchestrator is told.
+ * - MagicBlock's 0.1% privacy fee on a private base → base transfer is charged
+ *   **on top**, from the sender: measured on devnet 2026-11-28, a 2 USDC private
+ *   transfer debited 2.002 from wallet A and delivered exactly 2. It is carried
+ *   in `relayFees` and `privacyFee`, and `walletDebit` is the real outflow.
+ * - No CCTP: `maxFee`, `protocolFeeBps` and `forwardFee` are zero.
+ * - No activation fee: the filler route requires an existing destination.
+ */
+export function buildFillerBreakdown(options: { gross: bigint; fillerFee: bigint }): FeeBreakdown {
+  const { gross, fillerFee } = options;
+  if (gross <= 0n) throw new FeeBreakdownError("Enter an amount.");
+
+  const privacyFee = ceilBps(gross, MAGICBLOCK_FEES.PRIVACY_FEE_BPS);
+  const credited = gross - fillerFee;
+  if (credited <= 0n) {
+    throw new FeeBreakdownError("The filler fee alone exceeds this amount. Nothing would arrive.");
+  }
+
+  return {
+    route: "filler",
+    gross,
+    relayFees: privacyFee,
+    privacyFee,
+    fillerFee,
+    walletDebit: gross + privacyFee,
+    afterDeposit: gross,
+    afterHop: gross,
+    bridgeAmount: gross,
+    protocolFeeBps: 0,
+    forwardFee: 0n,
+    maxFee: 0n,
+    netAmount: credited,
+    activationFee: 0n,
+    credited,
+    totalFees: privacyFee + fillerFee,
+  };
+}
+
+/** `amount × bps / 10 000`, rounded up so the estimate never under-states. */
+function ceilBps(amount: bigint, bps: number): bigint {
+  const numerator = amount * BigInt(bps);
+  return (numerator + 9_999n) / 10_000n;
 }
 
 export class FeeBreakdownError extends Error {
@@ -105,6 +160,7 @@ export function buildFeeBreakdown(options: {
   }
 
   return {
+    route: "cctp",
     gross,
     relayFees: ROLLUP_RELAY_FEES,
     afterDeposit,
@@ -125,18 +181,26 @@ export function buildFeeBreakdown(options: {
  *
  * Returns `null` when the amount is fine, otherwise the sentence to render.
  */
-export function validateAmount(amount: bigint, network: Network, maxAmount: bigint): string | null {
+export function validateAmount(
+  amount: bigint,
+  network: Network,
+  maxAmount: bigint,
+  settlement: "cctp" | "filler" = "cctp",
+): string | null {
   if (amount <= 0n) return null;
   if (amount < MIN_FLOW_AMOUNT) {
     return (
       `Minimum is ${baseUnitsToUsdc(MIN_FLOW_AMOUNT)} USDC. ` +
-      "Below that the fee stack eats most of the transfer."
+      (settlement === "filler"
+        ? "Below that a transfer is easy to single out among the vault's traffic."
+        : "Below that the fee stack eats most of the transfer.")
     );
   }
   if (amount > maxAmount) {
     return `This build caps a single transfer at ${baseUnitsToUsdc(maxAmount)} USDC.`;
   }
-  if (network === "devnet" && amount > HYPERCORE_TESTNET_MAX) {
+  // Circle's testnet cap binds the CCTP burn only; the filler route never burns.
+  if (settlement === "cctp" && network === "devnet" && amount > HYPERCORE_TESTNET_MAX) {
     return `Circle caps testnet HyperCore transfers at ${baseUnitsToUsdc(HYPERCORE_TESTNET_MAX)} USDC.`;
   }
   return null;

@@ -5,6 +5,8 @@ import "./TeamPage.css";
 // a fifth of the whole deploy — rendered into a 200 x 200 box. The alpha
 // channel was uniform 255 and the rounded corners come from CSS.
 import pfpRight from "../assets/pfp-card-right.webp";
+// A monogram until a photo is chosen: 400 x 400 SVG, under 1 kB.
+import pfpLeft from "../assets/pfp-card-left.svg";
 
 export default function TeamPage() {
   return (
@@ -14,9 +16,7 @@ export default function TeamPage() {
       </div>
 
       <div className="team-grid">
-        {/* Left slot is intentionally empty — rendered as a placeholder so the
-            two-card grid stays balanced until it is filled in. */}
-        <ProfileCard />
+        <ProfileCard avatarUrl={pfpLeft} name="Jean" github="https://github.com/vassCaR" />
         <ProfileCard
           avatarUrl={pfpRight}
           name="Aiden"

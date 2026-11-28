@@ -89,9 +89,19 @@ export default defineConfig(({ command, mode }) => {
            *      71 kB, ogl 44 kB, React 139 kB.
            *
            * Named by what they are, so a regression names itself in CI output.
+           *
+           * **No cycles between chunks.** A chunk that imports from a chunk that
+           * imports it back is evaluated before its dependency is initialised,
+           * and the production page dies at load with "Cannot access 'x' before
+           * initialization" while `vite dev` — which does not chunk — works.
+           * That shipped once: `vendor-misc` held `scheduler` (imported by
+           * React) and a module importing `@solana/web3.js`, while web3 imported
+           * its crypto back from `vendor-misc`. So `scheduler` lives with React,
+           * and web3's dependency tree lives with web3.
            */
           manualChunks(id: string): string | undefined {
             if (!id.includes("node_modules")) return undefined;
+            if (id.includes("/scheduler/")) return "vendor-react";
             if (id.includes("@solana/web3.js")) return "vendor-web3";
             if (
               id.includes("wallet-adapter") ||
@@ -105,8 +115,10 @@ export default defineConfig(({ command, mode }) => {
             if (id.includes("/ogl")) return "vendor-ogl";
             if (id.includes("react-router")) return "vendor-router";
             if (id.includes("/react-dom/") || id.includes("/react/")) return "vendor-react";
-            // Mostly the crypto and encoding tree under @solana/web3.js.
-            return "vendor-misc";
+            // Mostly the crypto and encoding tree under @solana/web3.js. Kept in
+            // web3's chunk rather than a `vendor-misc` of its own: split apart,
+            // the two import each other (see above).
+            return "vendor-web3";
           },
         },
       },

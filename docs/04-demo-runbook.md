@@ -205,6 +205,66 @@ destination" until the orchestrator actually runs in `dstack` mode. See
 
 ---
 
+## The filler route — devnet, no Hyperliquid mainnet account needed
+
+The CCTP route needs a relay that exists on Hyperliquid **mainnet**. If nobody on the team
+has one, run the filler route instead ([ADR-0011](adr/0011-filler-settlement-route-for-devnet.md)).
+The user signs once; the destination is paid on Hyperliquid **testnet** by the filler.
+
+1. **Keys.** The filler's HyperCore key goes in `LETHE_RELAY_POOL` /
+   `LETHE_RELAY_EVM_KEY_SEALED`. Generate a Solana keypair for the filler's settlement
+   account and put its pubkey in `LETHE_FILLER_SOLANA_ADDRESS` — only the pubkey; the
+   orchestrator never needs that key.
+2. **Fund the filler on Hyperliquid testnet** with more USDC than the demo will move. The
+   testnet faucet only serves addresses that have deposited on mainnet, so this usually
+   means a teammate sending testnet USDC to the filler with `usdSend`. **`usdSend` spends
+   the perp balance (`withdrawable`)**: USDC that arrived in spot needs a
+   `usdClassTransfer` with `toPerp: true` first, or INVENTORY reads zero.
+3. **Activate the destination** on Hyperliquid testnet: it must have held a balance there,
+   because `usdSend` refuses an account it has never seen. One small send from the filler
+   does it; Hyperliquid keeps 1 USDC of the first one as the activation fee.
+4. **Sponsor SOL.** The sponsor pays every settlement and the filler's token-account rent
+   (~0.002 SOL the first time).
+5. **Switches.** Orchestrator: `LETHE_SETTLEMENT=filler`. Web:
+   `VITE_LETHE_SETTLEMENT=filler`. Recommended: `LETHE_FILLER_DIRECT=true` and
+   `VITE_LETHE_FILLER_DIRECT=true` — MagicBlock delivers straight to the filler, three
+   transactions instead of four ([ADR-0012](adr/0012-filler-direct-delivery.md)); one
+   direct flow runs at a time, so do not start a second tab mid-flow. Optional:
+   `LETHE_PRIVATE_MAX_DELAY_SECONDS` for a random delivery delay, `LETHE_FILLER_FEE_USDC`
+   (mirror it in `VITE_LETHE_FILLER_FEE_USDC`).
+   **The user's wallet** needs the amount plus MagicBlock's 0.1% fee in USDC, and 0.006
+   SOL; the orchestrator refuses to build the transfer otherwise, before any popup.
+6. **Before step 2 is done,** `LETHE_FILLER_ALLOW_UNREADY=true` lets you run the Solana half:
+   the flow stops at step 6 with the USDC at the filler on Solana (`filler-solana`). Once
+   the filler is funded and the destination active, `POST /v1/flows/:flowId/resume`
+   completes it — step 6 is a read, so it is safe to repeat. A flow left failed there
+   reserves nothing; its 5 USDC sit with the filler on Solana until you resume it or
+   settle it by hand. Set the switch back to `false` for the demo, so a missing inventory
+   is refused before anyone signs.
+7. **The page and the orchestrator must agree.** The page reads the route from
+   `GET /v1/health` before the intent and refuses a mismatch; it also refuses an intent
+   that quotes less than the page displayed.
+
+What to show: the user's transaction on the explorer lists only their wallet and
+MagicBlock's vault; the fresh wallet's history starts with a delivery paid by MagicBlock's
+validator that does not list the user; the settlement is paid by the sponsor; the fresh
+wallet holds 0 SOL. With direct delivery: the filler's token account receives a delivery
+paid by MagicBlock's validator that does not list the user, and its `usdSend` to the
+destination appears on Hyperliquid testnet seconds later.
+
+Measured 2026-11-28, 5 USDC, one signature:
+
+| Transaction                                      | Fresh wallet (4 tx) | Direct (3 tx)  |
+| ------------------------------------------------ | ------------------- | -------------- |
+| A → MagicBlock vault (the user)                  | t = 0               | t = 0          |
+| vault → F / → filler (delivery)                  | +3 s (11 slots)     | +3 s (9 slots) |
+| F → filler (SETTLE)                              | +2 s                | —              |
+| filler → destination `usdSend`                   | +2.4 s              | +3.9 s         |
+| Signature → done, as the orchestrator records it | 8.9 s               | 6.5 s          |
+
+The user pays 0.0045 SOL for their transaction either way. Block times are whole seconds,
+so the per-transaction figures are ±1 s.
+
 ## Rehearsal checklist — the day before
 
 - [ ] `pnpm verify` green

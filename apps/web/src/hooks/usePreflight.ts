@@ -28,6 +28,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PreflightFailedError, preflightRecipient, type PreflightProof } from "@lethe/hyperliquid";
 import { NETWORK } from "../lib/network.js";
+import { SETTLEMENT } from "../lib/settlement.js";
 import {
   BROWSER_REQUEST_TIMEOUT_MS,
   describeRequestError,
@@ -90,6 +91,10 @@ export function usePreflight() {
       const proof = await preflightRecipient({
         network: NETWORK,
         address,
+        // The filler route has no Circle in it: the filler pays with usdSend on
+        // the network we run on, so existence is checked there. The CCTP route
+        // keeps the mainnet check Circle enforces.
+        queryOwnNetwork: SETTLEMENT === "filler",
         timeoutMs: BROWSER_REQUEST_TIMEOUT_MS,
         fetchImpl: fetchWithTimeout(BROWSER_REQUEST_TIMEOUT_MS, controller.signal),
       });
@@ -99,7 +104,11 @@ export function usePreflight() {
       if (token !== latest.current || isAbort(error)) return;
 
       if (error instanceof PreflightFailedError) {
-        setState({ status: "refused", address, reason: error.message });
+        setState({
+          status: "refused",
+          address,
+          reason: SETTLEMENT === "filler" ? fillerRefusal(address, error) : error.message,
+        });
         return;
       }
 
@@ -128,4 +137,21 @@ export function preflightPassed(
   state: PreflightState,
 ): state is { status: "passed"; address: string; proof: PreflightProof } {
   return state.status === "passed";
+}
+
+/**
+ * The CCTP refusal text talks about a silent burn, which cannot happen on the
+ * filler route: nothing is signed until this passes, and usdSend refuses an
+ * unknown account loudly. Say what is actually true here.
+ */
+function fillerRefusal(address: string, error: PreflightFailedError): string {
+  const { check } = error.detail;
+  // No check means the address itself was refused (malformed): keep that text.
+  if (check === null) return error.message;
+  if (check.isSanctioned) return `${address} is flagged as sanctioned by Hyperliquid.`;
+  return (
+    `${address} does not exist on Hyperliquid ${NETWORK === "devnet" ? "testnet" : "mainnet"}. ` +
+    "The filler pays out inside Hyperliquid, which refuses an account it has never seen. " +
+    "Use an account that has held a balance there. Nothing has been signed."
+  );
 }

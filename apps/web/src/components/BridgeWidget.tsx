@@ -41,13 +41,18 @@ import { HYPERCORE_DEX, MIN_FLOW_AMOUNT, baseUnitsToUsdc, usdcToBaseUnits } from
 import { quoteAgeSeconds, useFeeQuote } from "../hooks/useFeeQuote.js";
 import { useFlowRun, type FlowRun } from "../hooks/useFlowRun.js";
 import { usePreflight } from "../hooks/usePreflight.js";
-import { buildFeeBreakdown, type FeeBreakdown } from "../lib/fees.js";
+import { buildFeeBreakdown, buildFillerBreakdown, type FeeBreakdown } from "../lib/fees.js";
 import { validateAmount } from "../lib/fees.js";
 import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
 import type { FlowSigner } from "../lib/orchestrator.js";
-import { STEPS, type LiveFlow } from "../lib/pipeline.js";
+import { stepsFor, type LiveFlow } from "../lib/pipeline.js";
+import { FILLER_DIRECT, FILLER_FEE, SETTLEMENT } from "../lib/settlement.js";
 import { ArrowDownIcon, HyperliquidLogo, SolanaLogo, UsdcLogo, WalletIcon } from "./Logos.js";
 import "./BridgeWidget.css";
+
+/** The filler route has no Circle quote, no burn plan and one signature. */
+const FILLER = SETTLEMENT === "filler";
+const STEPS = stepsFor(SETTLEMENT, FILLER_DIRECT);
 
 /**
  * The slider is deferred.
@@ -103,7 +108,7 @@ export default function BridgeWidget({
   const [showPlan, setShowPlan] = useState(false);
 
   const amount = parseAmount(amountInput);
-  const amountProblem = validateAmount(amount, NETWORK, MAX_AMOUNT);
+  const amountProblem = validateAmount(amount, NETWORK, MAX_AMOUNT, SETTLEMENT);
 
   // Whole-USDC bounds for the slider. Integer division on bigints, so no float
   // ever touches an amount.
@@ -128,9 +133,16 @@ export default function BridgeWidget({
   // --- Fee breakdown ------------------------------------------------------
   const breakdownResult = useMemo(():
     { ok: true; value: FeeBreakdown } | { ok: false; reason: string | null } => {
-    if (quote === null) return { ok: false, reason: null };
     if (amount <= 0n) return { ok: false, reason: null };
     if (amountProblem) return { ok: false, reason: amountProblem };
+    if (FILLER) {
+      try {
+        return { ok: true, value: buildFillerBreakdown({ gross: amount, fillerFee: FILLER_FEE }) };
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    if (quote === null) return { ok: false, reason: null };
     try {
       return {
         ok: true,
@@ -153,6 +165,7 @@ export default function BridgeWidget({
   // and "something must actually arrive".
   const plan = useMemo(():
     { ok: true; value: BridgePlan } | { ok: false; reason: string } | null => {
+    if (FILLER) return null;
     if (!breakdown || preflight.status !== "passed" || !publicKey) return null;
     if (quote === null) return null;
     try {
@@ -191,7 +204,10 @@ export default function BridgeWidget({
   );
 
   const readyToSend =
-    breakdown !== null && preflight.status === "passed" && connected && plan?.ok === true;
+    breakdown !== null &&
+    preflight.status === "passed" &&
+    connected &&
+    (FILLER || plan?.ok === true);
 
   // --- The run ------------------------------------------------------------
   // The diff on the right renders the same steps, so its highlight comes from
@@ -233,6 +249,10 @@ export default function BridgeWidget({
       destination: preflight.address,
       network: NETWORK,
       wallet: signer,
+      // Exact on the filler route (amount minus a flat fee), so the page's
+      // figure can be held against the intent's. The CCTP figure is an
+      // estimate with a different rounding, and is not compared.
+      ...(FILLER ? { expectedCredited: breakdown.credited } : {}),
     });
   }, [signer, breakdown, preflight, startRun]);
 
@@ -287,9 +307,9 @@ export default function BridgeWidget({
 
     if (amount <= 0n) return { text: "Enter an amount", disabled: true, variant: "secondary" };
     if (amountProblem) return { text: amountProblem, disabled: true, variant: "secondary" };
-    if (quoteNeverLanded && quoteState.loading)
+    if (!FILLER && quoteNeverLanded && quoteState.loading)
       return { text: "Quoting fees…", disabled: true, variant: "secondary" };
-    if (quoteNeverLanded)
+    if (!FILLER && quoteNeverLanded)
       return {
         text: "Fee quote failed — retry",
         disabled: false,
@@ -336,7 +356,7 @@ export default function BridgeWidget({
     // The burn plan is the confirm step. `mintRecipient` and
     // `destinationCaller` decide between "credited" and "permanently stuck"
     // (CONTEXT.md rule 3), so the click that spends real USDC is behind them.
-    if (!showPlan)
+    if (!FILLER && !showPlan)
       return {
         text: "Review the burn plan",
         disabled: false,
@@ -344,7 +364,9 @@ export default function BridgeWidget({
         onClick: () => setShowPlan(true),
       };
     return {
-      text: `Deposit ${baseUnitsToUsdc(breakdown.gross)} USDC`,
+      text: FILLER
+        ? `Send ${baseUnitsToUsdc(breakdown.gross)} USDC privately`
+        : `Deposit ${baseUnitsToUsdc(breakdown.gross)} USDC`,
       disabled: false,
       variant: "primary",
       onClick: handleDeposit,
@@ -364,22 +386,52 @@ export default function BridgeWidget({
         {/* WHAT THIS SCREEN DOES — first, not last. See the module doc, point 4. */}
         <div className="bridge-honesty" role="note">
           <strong className="bridge-honesty-title">
-            One signature from you. Two transactions on chain.
+            {FILLER
+              ? "One signature from you. Solana in, Hyperliquid out."
+              : "One signature from you. Two transactions on chain."}
           </strong>
-          <span className="bridge-honesty-body">
-            It quotes Circle live, asks Hyperliquid whether your destination exists, builds the
-            exact burn plan, then asks your wallet once — that approval covers step 1 and step 3,
-            which stay separate transactions because merging them would publish the link this
-            product exists to remove. The orchestrator takes it from there; it is told your
-            destination and it holds the fresh wallet&apos;s key. Every step is written and{" "}
-            <strong>none of them has run on a live network before</strong> — no deposit on the
-            private cluster, no CCTP burn landed, no transfer accepted by Hyperliquid. If it stops,
-            it stops with your USDC in the fresh wallet, which only the orchestrator can move, and
-            this screen says where and what to do.
-            {readyToSend && (
-              <span className="bridge-honesty-ready"> Everything below checks out.</span>
-            )}
-          </span>
+          {FILLER && FILLER_DIRECT ? (
+            <span className="bridge-honesty-body">
+              It asks Hyperliquid testnet whether your destination exists, then asks your wallet
+              once for a MagicBlock private transfer to the filler. Your transaction pays
+              MagicBlock&apos;s vault and does not name the filler; MagicBlock&apos;s validator pays
+              the filler in a transaction that does not name you, and the filler pays your
+              Hyperliquid account out of its own balance. Three transactions in all, one of them
+              yours. The orchestrator and the filler know both ends; amounts and timing are public.
+              Devnet and Hyperliquid testnet only.
+              {readyToSend && (
+                <span className="bridge-honesty-ready"> Everything below checks out.</span>
+              )}
+            </span>
+          ) : FILLER ? (
+            <span className="bridge-honesty-body">
+              It asks Hyperliquid testnet whether your destination exists, then asks your wallet
+              once for a MagicBlock private transfer to a fresh wallet the orchestrator issues. Your
+              transaction pays MagicBlock&apos;s vault and does not name the fresh wallet;
+              MagicBlock&apos;s validator delivers to it in a transaction that does not name you.
+              The fresh wallet repays a filler on Solana, and the filler pays your Hyperliquid
+              account out of its own balance. The orchestrator and the filler know both ends;
+              amounts and timing are public. Devnet and Hyperliquid testnet only.
+              {readyToSend && (
+                <span className="bridge-honesty-ready"> Everything below checks out.</span>
+              )}
+            </span>
+          ) : (
+            <span className="bridge-honesty-body">
+              It quotes Circle live, asks Hyperliquid whether your destination exists, builds the
+              exact burn plan, then asks your wallet once — that approval covers step 1 and step 3,
+              which stay separate transactions because merging them would publish the link this
+              product exists to remove. The orchestrator takes it from there; it is told your
+              destination and it holds the fresh wallet&apos;s key. Every step is written and{" "}
+              <strong>none of them has run on a live network before</strong> — no deposit on the
+              private cluster, no CCTP burn landed, no transfer accepted by Hyperliquid. If it
+              stops, it stops with your USDC in the fresh wallet, which only the orchestrator can
+              move, and this screen says where and what to do.
+              {readyToSend && (
+                <span className="bridge-honesty-ready"> Everything below checks out.</span>
+              )}
+            </span>
+          )}
         </div>
 
         {/* FROM */}
@@ -566,7 +618,11 @@ export default function BridgeWidget({
 
             {preflight.status === "refused" && (
               <div className="preflight preflight-bad" role="alert">
-                <strong>Refused — this would eat your funds.</strong>
+                <strong>
+                  {FILLER
+                    ? "Refused — Hyperliquid does not know this account."
+                    : "Refused — this would eat your funds."}
+                </strong>
                 <span className="preflight-reason">{preflight.reason}</span>
               </div>
             )}
@@ -622,26 +678,55 @@ export default function BridgeWidget({
                 <span className="bridge-info-label">You send</span>
                 <span className="bridge-info-value">{baseUnitsToUsdc(breakdown.gross)}</span>
               </div>
-              <div className="bridge-info-row">
-                <span className="bridge-info-label">
-                  Rollup relay · 3 legs, gasless so the fresh wallet never holds SOL
-                </span>
-                <span className="bridge-info-value">−{baseUnitsToUsdc(breakdown.relayFees)}</span>
-              </div>
-              <div className="bridge-info-row">
-                <span className="bridge-info-label">
-                  Circle CCTP · {breakdown.protocolFeeBps} bp protocol + forwarding
-                </span>
-                <span className="bridge-info-value">−{baseUnitsToUsdc(breakdown.maxFee)}</span>
-              </div>
-              <div className="bridge-info-row">
-                <span className="bridge-info-label">
-                  Hyperliquid activation {breakdown.activationFee === 0n ? "· not owed" : ""}
-                </span>
-                <span className="bridge-info-value">
-                  −{baseUnitsToUsdc(breakdown.activationFee)}
-                </span>
-              </div>
+              {breakdown.route === "filler" ? (
+                <>
+                  <div className="bridge-info-row">
+                    <span className="bridge-info-label">
+                      MagicBlock privacy fee · 0.1%, paid on top from your wallet
+                    </span>
+                    <span className="bridge-info-value">
+                      +{baseUnitsToUsdc(breakdown.privacyFee ?? 0n)}
+                    </span>
+                  </div>
+                  <div className="bridge-info-row">
+                    <span className="bridge-info-label">Filler fee</span>
+                    <span className="bridge-info-value">
+                      −{baseUnitsToUsdc(breakdown.fillerFee ?? 0n)}
+                    </span>
+                  </div>
+                  <div className="bridge-info-row">
+                    <span className="bridge-info-label">Leaves your wallet</span>
+                    <span className="bridge-info-value">
+                      {baseUnitsToUsdc(breakdown.walletDebit ?? breakdown.gross)} · plus SOL fees
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="bridge-info-row">
+                    <span className="bridge-info-label">
+                      Rollup relay · 3 legs, gasless so the fresh wallet never holds SOL
+                    </span>
+                    <span className="bridge-info-value">
+                      −{baseUnitsToUsdc(breakdown.relayFees)}
+                    </span>
+                  </div>
+                  <div className="bridge-info-row">
+                    <span className="bridge-info-label">
+                      Circle CCTP · {breakdown.protocolFeeBps} bp protocol + forwarding
+                    </span>
+                    <span className="bridge-info-value">−{baseUnitsToUsdc(breakdown.maxFee)}</span>
+                  </div>
+                  <div className="bridge-info-row">
+                    <span className="bridge-info-label">
+                      Hyperliquid activation {breakdown.activationFee === 0n ? "· not owed" : ""}
+                    </span>
+                    <span className="bridge-info-value">
+                      −{baseUnitsToUsdc(breakdown.activationFee)}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="bridge-info-row">
                 <span className="bridge-info-label">
                   <strong>Credited</strong>
@@ -659,7 +744,7 @@ export default function BridgeWidget({
                 </span>
                 <span className="bridge-route-meta-sep" />
                 <span className="bridge-route-meta-item">
-                  fees {baseUnitsToUsdc(breakdown.relayFees + breakdown.maxFee)}
+                  fees {baseUnitsToUsdc(breakdown.totalFees - breakdown.activationFee)}
                 </span>
                 <span className="bridge-route-meta-sep" />
                 <span className="bridge-route-meta-item">
@@ -683,7 +768,7 @@ export default function BridgeWidget({
         {/* A stale quote with a refresh beats a blank panel: the Circle rate is
             per-route and moves slowly, so the numbers above are still the right
             shape. The age is stated so nobody has to guess. */}
-        {quoteIsStale && (
+        {!FILLER && quoteIsStale && (
           <div className="bridge-stale" role="status">
             <span>
               Fee quote is {quoteAge === null ? "stale" : `${quoteAge}s old`} — the last refresh
@@ -700,7 +785,7 @@ export default function BridgeWidget({
           </div>
         )}
 
-        {quoteNeverLanded && !quoteState.loading && (
+        {!FILLER && quoteNeverLanded && !quoteState.loading && (
           <div className="bridge-error-msg" role="alert">
             Could not reach Circle for a fee quote. {quoteState.error}
             <button
@@ -763,10 +848,15 @@ function RunPanel({ run }: { run: FlowRun }) {
   const rows: [string, string][] = [];
   if (run.flowId) rows.push(["Flow", run.flowId]);
   if (run.flow) rows.push(["Where the funds are", run.flow.fundsLocation]);
-  if (signatures.deposit) rows.push(["Step 1 DEPOSIT", shortenHex(signatures.deposit)]);
-  if (signatures.redistribute) {
-    rows.push(["Step 3 REDISTRIBUTE", shortenHex(signatures.redistribute)]);
+  if (signatures.deposit && signatures.deposit === signatures.redistribute) {
+    rows.push(["Private transfer", shortenHex(signatures.deposit)]);
+  } else {
+    if (signatures.deposit) rows.push(["Step 1 DEPOSIT", shortenHex(signatures.deposit)]);
+    if (signatures.redistribute) {
+      rows.push(["Step 3 REDISTRIBUTE", shortenHex(signatures.redistribute)]);
+    }
   }
+  if (signatures.bridge && FILLER) rows.push(["Step 5 SETTLE", shortenHex(signatures.bridge)]);
 
   return (
     <>
@@ -781,7 +871,10 @@ function RunPanel({ run }: { run: FlowRun }) {
         <div className="preflight preflight-good" role="status">
           <strong>Credited.</strong>
           <span className="preflight-reason">
-            {run.note ?? "Step 7 landed and the relay forwarded the balance."}
+            {run.note ??
+              (FILLER
+                ? "Step 7 landed: the filler paid your Hyperliquid account."
+                : "Step 7 landed and the relay forwarded the balance.")}
           </span>
         </div>
       )}

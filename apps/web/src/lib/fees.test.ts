@@ -27,6 +27,7 @@ import {
   GASLESS_LEGS,
   ROLLUP_RELAY_FEES,
   buildFeeBreakdown,
+  buildFillerBreakdown,
   validateAmount,
 } from "./fees.js";
 
@@ -133,5 +134,58 @@ describe("validateAmount", () => {
     expect(validateAmount(HYPERCORE_TESTNET_MAX + 1n, "devnet", generous)).toContain("testnet");
     // Mainnet has no such cap, so the same amount passes there.
     expect(validateAmount(HYPERCORE_TESTNET_MAX + 1n, "mainnet", generous)).toBeNull();
+  });
+});
+
+describe("buildFillerBreakdown", () => {
+  it("delivers the full amount and charges MagicBlock's 0.1% on top, as measured on devnet", () => {
+    // 2026-11-28: a 2 USDC private base → base transfer debited 2.002 from the
+    // sender and delivered exactly 2 to the recipient.
+    const breakdown = buildFillerBreakdown({ gross: usdcToBaseUnits("2"), fillerFee: 0n });
+    expect(MAGICBLOCK_FEES.PRIVACY_FEE_BPS).toBe(10);
+    expect(breakdown.privacyFee).toBe(2_000n);
+    expect(breakdown.walletDebit).toBe(2_002_000n);
+    expect(breakdown.bridgeAmount).toBe(2_000_000n);
+    expect(breakdown.credited).toBe(2_000_000n);
+    expect(breakdown.maxFee).toBe(0n);
+    expect(breakdown.activationFee).toBe(0n);
+    expect(breakdown.route).toBe("filler");
+  });
+
+  it("takes the filler's fee out of what is credited, not out of what is sent", () => {
+    const breakdown = buildFillerBreakdown({
+      gross: usdcToBaseUnits("5"),
+      fillerFee: usdcToBaseUnits("0.1"),
+    });
+    expect(breakdown.bridgeAmount).toBe(5_000_000n);
+    expect(breakdown.credited).toBe(4_900_000n);
+    expect(breakdown.totalFees).toBe(5_000n + 100_000n);
+  });
+
+  it("rounds the privacy fee up, so the estimate never under-states the debit", () => {
+    expect(buildFillerBreakdown({ gross: 1_001n, fillerFee: 0n }).privacyFee).toBe(2n);
+  });
+
+  it("refuses a fee that leaves nothing to credit", () => {
+    expect(() => buildFillerBreakdown({ gross: 1_000_000n, fillerFee: 1_000_000n })).toThrow(
+      FeeBreakdownError,
+    );
+  });
+});
+
+describe("parseFillerFee", () => {
+  it("reads a decimal fee and falls back to 0 instead of blanking the page", async () => {
+    const { parseFillerFee } = await import("./settlement.js");
+    expect(parseFillerFee("0.25")).toBe(250_000n);
+    expect(parseFillerFee(undefined)).toBe(0n);
+    expect(parseFillerFee("not-a-number")).toBe(0n);
+  });
+});
+
+describe("validateAmount on the filler route", () => {
+  it("does not apply Circle's testnet cap to a route that never burns", () => {
+    const big = 50_000_000_000n;
+    expect(validateAmount(big, "devnet", big * 2n, "cctp")).toMatch(/Circle/);
+    expect(validateAmount(big, "devnet", big * 2n, "filler")).toBeNull();
   });
 });

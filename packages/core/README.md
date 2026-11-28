@@ -66,14 +66,16 @@ still free.
 
 Every step failure throws a `PartialFlowError` carrying a `where.location`:
 
-| Location         | What it means                            | Who can recover it                        |
-| ---------------- | ---------------------------------------- | ----------------------------------------- |
-| `wallet-a`       | Nothing moved                            | **The user** — retry freely               |
-| `pool`           | In the user's own private rollup balance | **The user** — withdraw, or retry step 3  |
-| `fresh-private`  | In the fresh wallet's private balance    | The orchestrator — it holds the key       |
-| `fresh-wallet`   | In the fresh wallet on Solana            | The orchestrator — nothing burned         |
-| `in-flight-cctp` | Burned, awaiting Circle's attestation    | Nobody yet — pending, not lost            |
-| `relay`          | Credited to the relay, awaiting step 7   | The orchestrator — re-drive the `usdSend` |
+| Location           | What it means                                                                          | Who can recover it                                              |
+| ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `wallet-a`         | Nothing moved                                                                          | **The user** — retry freely                                     |
+| `pool`             | In the user's own private rollup balance                                               | **The user** — withdraw, or retry step 3                        |
+| `fresh-private`    | In the fresh wallet's private balance                                                  | The orchestrator — it holds the key                             |
+| `fresh-wallet`     | In the fresh wallet on Solana                                                          | The orchestrator — nothing burned                               |
+| `in-flight-cctp`   | Burned, awaiting Circle's attestation                                                  | Nobody yet — pending, not lost                                  |
+| `relay`            | Credited to the relay, awaiting step 7                                                 | The orchestrator — re-drive the `usdSend`                       |
+| `magicblock-vault` | Filler route: in MagicBlock's vault, or still in wallet A if the transfer never landed | MagicBlock delivers it; `POST /v1/flows/:id/resume` waits again |
+| `filler-solana`    | Filler route: paid to the filler on Solana, fill owed on HyperCore                     | The filler — top it up, then `resume`                           |
 
 `PartialFlowError.userCanRecover` is true for exactly the first two. **That is the custody
 trade-off ADR-0008 accepted**, and the reason **OQ-6** — the escape hatch when the
