@@ -63,12 +63,25 @@ import {
   type UsdSendOptions,
 } from "@lethe/hyperliquid";
 import { LetheError, StepError, type FundsLocation, type Step } from "@lethe/core";
-import type { OrchestratorConfig } from "./config.js";
+import type { OrchestratorConfig, Settlement } from "./config.js";
 import { flowConflict, flowNotFound } from "./errors.js";
 import type { OrchestratorKeys, RelaySigner } from "./keys.js";
 import { describe, logger } from "./log.js";
-import { signBuiltTransaction } from "./solana.js";
-import type { FlowRecord, FlowStore } from "./store.js";
+import { encodeBase58, signBuiltTransaction } from "./solana.js";
+import {
+  buildSettlementTransaction,
+  committedToOtherFlows,
+  fillerPreflight,
+  waitForDelivery,
+} from "./filler.js";
+import {
+  configuredSettlement,
+  isDirectDelivery,
+  settlementOf,
+  stepSafety,
+  type FlowRecord,
+  type FlowStore,
+} from "./store.js";
 
 type AssertAssignable<T extends U, U> = T;
 
@@ -177,27 +190,7 @@ export class FlowEngine {
       // so two calls a second apart give the same answer.
       return { flowId, step: this.nextStep(record), started: false };
     }
-
-    const inDoubt = this.deps.store.inDoubtStep(flowId);
-    if (inDoubt) {
-      throw flowConflict(
-        `Flow ${flowId} has a ${inDoubt.step} that was started at ${inDoubt.startedAt} and ` +
-          "never recorded an outcome. Replaying it could move the same funds twice, so it " +
-          "needs a human. Check the chain for that step before resuming.",
-        inDoubt.step,
-      );
-    }
-
-    if (
-      !this.deps.store.hasSucceeded(flowId, "unshield") &&
-      Date.now() > Date.parse(record.expiresAt)
-    ) {
-      throw flowConflict(
-        `Flow ${flowId} expired at ${record.expiresAt}. Create a new intent — the fresh ` +
-          "wallet for an expired flow should not be redistributed to.",
-        "intent",
-      );
-    }
+    this.assertDrivable(record);
 
     const next = this.nextStep(record);
     const driver = this.drive(flowId).finally(() => this.drivers.delete(flowId));
@@ -224,8 +217,20 @@ export class FlowEngine {
     for (const record of pending) {
       // Flows that never got past the intent are waiting on the *user* to sign
       // the redistribute. Resuming them would drive steps 4–7 against an empty
-      // wallet; leave them to be started by the client.
-      if (record.step === "intent") continue;
+      // wallet; leave them to be started by the client. Except a filler flow
+      // whose transfer is already on record: the process may have died between
+      // persisting the signature and answering the submit, and step 4 — a wait —
+      // is safe to run whether or not the transfer landed.
+      if (record.step === "intent" && !fundsAreMoving(record, this.deps.store)) continue;
+      // Another route's flow: leave it running for an orchestrator that runs
+      // that route, rather than failing a flow nothing is wrong with.
+      if (settlementOf(record) !== configuredSettlement(this.deps.config)) {
+        logger.warn(
+          `Not resuming ${record.flowId}: it runs on the ${settlementOf(record)} route. ` +
+            `Restart with LETHE_SETTLEMENT=${settlementOf(record)} to drive it.`,
+        );
+        continue;
+      }
 
       try {
         this.start(record.flowId);
@@ -237,11 +242,87 @@ export class FlowEngine {
     }
   }
 
+  /**
+   * Re-drive a FAILED flow from the step it failed at — only when that step is
+   * a read that is safe to repeat.
+   *
+   * Exists for the failures that are waiting on something outside the flow:
+   * the filler topped up, MagicBlock's delivery arriving late, Circle's
+   * attestation outliving the poll window. A step that submits something
+   * (`once`) is never reopened here: "it failed" may mean "it may have moved",
+   * and that needs a human with an explorer, not an endpoint.
+   */
+  async resume(flowId: string): Promise<StartResult> {
+    // A driver that just failed the flow is only removed once its promise
+    // settles. Wait for it, so a resume right after a failure sees the failure
+    // rather than a phantom run.
+    await this.drivers.get(flowId)?.catch(() => undefined);
+    const record = this.deps.store.get(flowId);
+    if (!record) throw flowNotFound(flowId);
+    if (record.status !== "failed") return this.start(flowId);
+
+    const route = settlementOf(record);
+    const driven = ["unshield", "bridge", "poll", "forward"].includes(record.step);
+    if (!driven || stepSafety(record.step, route) !== "repeatable") {
+      throw flowConflict(
+        `Flow ${flowId} failed at ${record.step}, which submits a transaction. It may have ` +
+          "landed, so it is not retried automatically — check it on an explorer first.",
+        record.step,
+      );
+    }
+    // Refuse before reopening, never after.
+    this.assertDrivable(record);
+    logger.flow(flowId, record.step, "Resuming a failed flow at a repeatable step.");
+    // `reopen` updates the in-memory record before its first await, so a second
+    // resume arriving meanwhile sees `running` and joins the driver.
+    await this.deps.store.reopen(flowId);
+    return this.start(flowId);
+  }
+
+  /**
+   * Every reason not to drive a flow that is not `done`, `failed` or already
+   * being driven. Shared by `start` and `resume`, so `resume` can refuse
+   * BEFORE it reopens a failed flow — a reopened flow that `start` then
+   * refuses would sit at `running` with no driver.
+   */
+  private assertDrivable(record: FlowRecord): void {
+    const { flowId } = record;
+    if (settlementOf(record) !== configuredSettlement(this.deps.config)) {
+      // Driving a flow down the route it was not quoted for would settle a CCTP
+      // flow to the filler, or burn a filler flow towards an address that was
+      // only ever checked on testnet.
+      throw flowConflict(
+        `Flow ${flowId} was created on the ${settlementOf(record)} route and this ` +
+          `orchestrator runs ${configuredSettlement(this.deps.config)}. Restart it with ` +
+          `LETHE_SETTLEMENT=${settlementOf(record)} to drive this flow.`,
+        record.step,
+      );
+    }
+
+    const inDoubt = this.deps.store.inDoubtStep(flowId);
+    if (inDoubt) {
+      throw flowConflict(
+        `Flow ${flowId} has a ${inDoubt.step} that was started at ${inDoubt.startedAt} and ` +
+          "never recorded an outcome. Replaying it could move the same funds twice, so it " +
+          "needs a human. Check the chain for that step before resuming.",
+        inDoubt.step,
+      );
+    }
+
+    if (!fundsAreMoving(record, this.deps.store) && Date.now() > Date.parse(record.expiresAt)) {
+      throw flowConflict(
+        `Flow ${flowId} expired at ${record.expiresAt}. Create a new intent — the fresh ` +
+          "wallet for an expired flow should not be redistributed to.",
+        "intent",
+      );
+    }
+  }
+
   /** Which step runs next, given what already succeeded. */
   private nextStep(record: FlowRecord): Step {
     const { store } = this.deps;
     if (!store.hasSucceeded(record.flowId, "unshield")) return "unshield";
-    if (!store.hasSucceeded(record.flowId, "bridge")) return "bridge";
+    if (!isDirectDelivery(record) && !store.hasSucceeded(record.flowId, "bridge")) return "bridge";
     if (!store.hasSucceeded(record.flowId, "poll")) return "poll";
     return "forward";
   }
@@ -259,9 +340,17 @@ export class FlowEngine {
     const { store } = this.deps;
 
     try {
-      await this.stepUnshield(flowId);
-      await this.stepBridge(flowId);
-      await this.stepPoll(flowId);
+      const route = settlementOf(this.requireFlow(flowId));
+      if (route === "filler") {
+        await this.stepAwaitDelivery(flowId);
+        // Direct delivery lands on the filler itself: there is nothing to settle.
+        if (!isDirectDelivery(this.requireFlow(flowId))) await this.stepSettle(flowId);
+        await this.stepCheckInventory(flowId);
+      } else {
+        await this.stepUnshield(flowId);
+        await this.stepBridge(flowId);
+        await this.stepPoll(flowId);
+      }
       await this.stepForward(flowId);
 
       const record = store.get(flowId);
@@ -272,7 +361,13 @@ export class FlowEngine {
       const step = cause instanceof LetheError ? cause.step : (store.get(flowId)?.step ?? "intent");
       const reason = describe(cause);
       logger.flowError(flowId, step, reason);
-      await store.failStep(flowId, step, reason, fundsLocationFor(step));
+      const record = store.get(flowId);
+      await store.failStep(
+        flowId,
+        step,
+        reason,
+        fundsLocationFor(step, record ? settlementOf(record) : "cctp"),
+      );
     }
   }
 
@@ -280,10 +375,10 @@ export class FlowEngine {
    * The gate before the burn: does the fresh wallet really hold the USDC?
    *
    * Replaces a rollup-side private-balance read. That read needed the
-   * challenge → sign → login handshake, which is **OQ-1** and unresolved —
-   * `POST /v1/spl/login` answered 422 against the live API on 2026-11-27 — so
-   * it put the only auth-gated calls in the pipeline on the critical path of
-   * every transfer. Nothing else in steps 1–7 needs a bearer token.
+   * challenge → sign → login handshake (**OQ-1**). It answered 422 on
+   * 2026-11-27 because our client omitted `challenge`, and works since — but it
+   * would still put the only auth-gated calls in the pipeline on the critical
+   * path of every transfer. Nothing else in steps 1–7 needs a bearer token.
    *
    * Reading the base layer is better evidence anyway, not just cheaper:
    *
@@ -309,7 +404,13 @@ export class FlowEngine {
     const ata = associatedTokenAddress(fresh.publicKey, mint);
     const amount = BigInt(record.amount);
 
-    logger.flow(flowId, "bridge", "Checking the fresh wallet's base-layer USDC before burning.");
+    const filler = settlementOf(record) === "filler";
+    const untouched = filler ? "Nothing has been settled." : "Nothing has been burned.";
+    logger.flow(
+      flowId,
+      "bridge",
+      `Checking the fresh wallet's base-layer USDC before ${filler ? "settling" : "burning"}.`,
+    );
 
     let balance: bigint;
     try {
@@ -327,9 +428,12 @@ export class FlowEngine {
           cause,
           recoverable: true,
           hint:
-            "Nothing has been burned. A missing token account means step 4 (UNSHIELD) did " +
-            "not deliver, usually because step 3 was never signed — submit the confidential " +
-            "transfer to the fresh wallet and start the flow again. " +
+            `${untouched} A missing token account means step 4 ` +
+            `${filler ? "" : "(UNSHIELD) "}did not deliver` +
+            (filler
+              ? ". "
+              : ", usually because step 3 was never signed — submit the confidential " +
+                "transfer to the fresh wallet and start the flow again. ") +
             "Otherwise check that SOLANA_RPC_URL points at the same cluster as LETHE_NETWORK.",
         },
       );
@@ -338,15 +442,18 @@ export class FlowEngine {
     if (balance < amount) {
       throw new StepError(
         `The fresh wallet holds ${baseUnitsToUsdc(balance)} USDC on the base layer but the ` +
-          `intent was for ${baseUnitsToUsdc(amount)} USDC. Refusing to burn a short balance.`,
+          `intent was for ${baseUnitsToUsdc(amount)} USDC. Refusing to ` +
+          `${filler ? "settle" : "burn"} a short balance.`,
         "bridge",
         {
           recoverable: true,
-          hint:
-            "Nothing has been burned and whatever did arrive is still in the fresh wallet. " +
-            "If step 3 (the confidential transfer to the fresh wallet) was never signed, " +
-            "submit it and start the flow again; if it was, step 4 (UNSHIELD) is still " +
-            "settling, so retry in a moment.",
+          hint: filler
+            ? `${untouched} Whatever arrived is still in the fresh wallet, which needs an ` +
+              "operator: this flow does not resume on its own."
+            : "Nothing has been burned and whatever did arrive is still in the fresh wallet. " +
+              "If step 3 (the confidential transfer to the fresh wallet) was never signed, " +
+              "submit it and start the flow again; if it was, step 4 (UNSHIELD) is still " +
+              "settling, so retry in a moment.",
         },
       );
     }
@@ -388,7 +495,7 @@ export class FlowEngine {
       step: "unshield",
       mustNotPayFees: fresh.publicKey.toBase58(),
     });
-    const { signature } = await client.sendTransaction(signed);
+    const { signature } = await client.sendTransaction(signed, built.sendTo);
 
     await store.completeStep(flowId, "unshield", { signature, fundsLocation: "fresh-wallet" });
     logger.flow(flowId, "unshield", "Fresh wallet now holds USDC on Solana.", { signature });
@@ -567,7 +674,7 @@ export class FlowEngine {
         hint:
           "Nothing was burned — the funds are still in the fresh wallet on Solana. A " +
           "blockhash-expired or insufficient-sponsor-SOL failure arrives this way; check " +
-          "the sponsor's balance and start the flow again.",
+          `the sponsor's balance.${OPERATOR_ONLY}`,
       });
     }
 
@@ -650,7 +757,7 @@ export class FlowEngine {
           recoverable: true,
           hint:
             "Not necessarily lost: the burn succeeded and the attestation can take longer " +
-            "than the poll window. Start the flow again to resume from this step.",
+            "than the poll window. POST /v1/flows/:flowId/resume polls again from this step.",
         },
       );
     }
@@ -660,6 +767,250 @@ export class FlowEngine {
       detail: `credited +${result.delta}`,
     });
     logger.flow(flowId, "poll", "Relay credited.", { delta: result.delta });
+  }
+
+  // -------------------------------------------------------------------------
+  // Filler route (LETHE_SETTLEMENT=filler) — steps 4 to 6. See filler.ts.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Step 4, filler route — wait for MagicBlock to deliver to the fresh wallet.
+   *
+   * There is nothing to withdraw: the user's private transfer was base → base,
+   * so MagicBlock's own validator delivers onto the base layer. Read-only.
+   */
+  private async stepAwaitDelivery(flowId: string): Promise<void> {
+    const { store, config } = this.deps;
+    const record = this.requireFlow(flowId);
+
+    const claim = await this.claimOrSkip(flowId, "unshield");
+    if (!claim) return;
+
+    const direct = isDirectDelivery(record);
+    const amount = BigInt(record.amount);
+    let owner: PublicKey;
+    if (direct) {
+      if (!config.fillerSolanaAddress || record.fillerBaseline === undefined) {
+        // No baseline means the submit never recorded one, so a balance read
+        // now could not tell this delivery from the filler's existing USDC.
+        throw new StepError(
+          "Direct delivery without a recorded filler baseline; cannot tell this delivery apart.",
+          "unshield",
+          {
+            recoverable: false,
+            hint: `Check the filler's account for the transfer.${OPERATOR_ONLY}`,
+          },
+        );
+      }
+      owner = new PublicKey(config.fillerSolanaAddress);
+    } else {
+      owner = (await this.deps.keys.freshWallet(flowId)).publicKey;
+    }
+    logger.flow(
+      flowId,
+      "unshield",
+      `Waiting for the private transfer to deliver ${baseUnitsToUsdc(amount)} USDC` +
+        (direct ? " to the filler." : "."),
+    );
+
+    const balance = await waitForDelivery({
+      rpc: this.rpc(),
+      owner,
+      network: record.network,
+      amount,
+      timeoutMs: config.deliveryTimeoutMs,
+      ...(direct ? { baseline: BigInt(record.fillerBaseline ?? "0"), who: "The filler" } : {}),
+      ...(this.deliveryIntervalMs === undefined ? {} : { intervalMs: this.deliveryIntervalMs }),
+    });
+
+    await store.completeStep(flowId, "unshield", {
+      fundsLocation: direct ? "filler-solana" : "fresh-wallet",
+      detail: `delivered ${balance}`,
+    });
+    logger.flow(
+      flowId,
+      "unshield",
+      direct
+        ? "The filler received the private transfer."
+        : "Fresh wallet received the private transfer.",
+      { balance: balance.toString() },
+    );
+  }
+
+  /** Overridden by tests so the delivery wait does not sleep for real. */
+  protected deliveryIntervalMs: number | undefined = undefined;
+
+  /**
+   * Step 5, filler route — SETTLE: the fresh wallet pays the filler on Solana.
+   *
+   * The sponsor pays the fee and the filler's token account rent; the fresh
+   * wallet only authorises the token transfer, so it still never holds SOL.
+   */
+  private async stepSettle(flowId: string): Promise<void> {
+    const { store, keys, config } = this.deps;
+    const record = this.requireFlow(flowId);
+
+    const claim = await this.claimOrSkip(flowId, "bridge");
+    if (!claim) return;
+
+    const sponsor = keys.sponsor;
+    if (!sponsor) {
+      throw new StepError(
+        "No sponsor keypair is configured, so nothing can pay for the settlement. The fresh " +
+          "wallet holds no SOL and the user's wallet must never fund it.",
+        "bridge",
+        { recoverable: true, hint: "Set LETHE_SPONSOR_KEYPAIR or LETHE_SPONSOR_KEYPAIR_PATH." },
+      );
+    }
+    if (!config.fillerSolanaAddress) {
+      throw new StepError("LETHE_FILLER_SOLANA_ADDRESS is not set.", "bridge", {
+        recoverable: true,
+        hint: `The USDC is still in the fresh wallet. Set the address and restart.${OPERATOR_ONLY}`,
+      });
+    }
+
+    const fresh = await keys.freshWallet(flowId);
+    const amount = BigInt(record.amount);
+    await this.assertFreshWalletFunded(flowId, record, fresh);
+
+    logger.flow(flowId, "bridge", `Settling ${baseUnitsToUsdc(amount)} USDC to the filler.`);
+
+    const rpc = this.rpc();
+    const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash();
+    const transaction = buildSettlementTransaction({
+      network: record.network,
+      fresh: fresh.publicKey,
+      sponsor: sponsor.publicKey,
+      filler: new PublicKey(config.fillerSolanaAddress),
+      amount,
+      recentBlockhash: blockhash,
+    });
+    transaction.sign(sponsor, fresh);
+
+    // Persist before you act: if the send lands and its answer is lost, the
+    // record already names the transaction to look up on an explorer.
+    const pending = encodeBase58(transaction.signature as Uint8Array);
+    await store.update(flowId, (next) => {
+      next.signatures.bridge = pending;
+    });
+
+    let signature: string;
+    try {
+      signature = await this.sendAndConfirm(
+        rpc,
+        transaction.serialize(),
+        { blockhash, lastValidBlockHeight },
+        "settlement",
+      );
+    } catch (cause) {
+      // Refused, or failed on chain: that transaction moved nothing, so the
+      // record must not show it as step 5. Lost track (not recoverable): keep it.
+      if (cause instanceof StepError && cause.recoverable) {
+        await store.update(flowId, (next) => {
+          delete next.signatures.bridge;
+        });
+      }
+      throw cause;
+    }
+
+    await store.completeStep(flowId, "bridge", { signature, fundsLocation: "filler-solana" });
+    logger.flow(flowId, "bridge", "Filler repaid on Solana.", { signature });
+  }
+
+  /**
+   * Step 6, filler route — the filler can pay, and the destination can receive.
+   * Read-only, so safe to repeat and to resume.
+   *
+   * The intent checked both, but the inventory is shared between flows and can
+   * have been spent since, and `LETHE_FILLER_ALLOW_UNREADY` may have let either
+   * through. Failing here — rather than inside the `usdSend` at step 7, which
+   * is `once` — is what keeps the flow resumable: the user's USDC is with the
+   * filler on Solana, and POST /v1/flows/:flowId/resume picks it up again.
+   */
+  private async stepCheckInventory(flowId: string): Promise<void> {
+    const { store } = this.deps;
+    const record = this.requireFlow(flowId);
+
+    const claim = await this.claimOrSkip(flowId, "poll");
+    if (!claim) return;
+
+    const needed = BigInt(record.quote.netAmount);
+    const check = await fillerPreflight({
+      network: record.network,
+      destination: record.destination,
+      filler: record.relay,
+      netAmount: needed,
+      // Only flows ahead of this one in the queue: counting later ones too would
+      // make two over-committed flows block each other forever.
+      committed: committedToOtherFlows(store.list(), record),
+      allowUnready: false,
+    }).catch((cause: unknown) => {
+      throw new StepError(describe(cause), "poll", {
+        cause,
+        recoverable: true,
+        hint:
+          "Nothing is lost: the user's USDC is with the filler on Solana. Fix the above " +
+          "(top up the filler, or activate the destination on Hyperliquid), then " +
+          `POST /v1/flows/${flowId}/resume.`,
+      });
+    });
+
+    await store.completeStep(flowId, "poll", {
+      fundsLocation: "filler-solana",
+      detail: `inventory ${check.inventory}`,
+    });
+    logger.flow(flowId, "poll", "Filler inventory covers the fill.", {
+      inventory: check.inventory.toString(),
+    });
+  }
+
+  /**
+   * Send a signed base-layer transaction and wait for it, with the same three
+   * failure cases `submitBridge` distinguishes: refused (nothing moved), lost
+   * (may have moved — never recoverable), failed on chain (nothing moved).
+   */
+  private async sendAndConfirm(
+    rpc: EngineRpc,
+    raw: Buffer,
+    window: { blockhash: string; lastValidBlockHeight: number },
+    what: string,
+  ): Promise<string> {
+    let signature: string;
+    try {
+      signature = await rpc.sendRawTransaction(raw);
+    } catch (cause) {
+      throw new StepError(`The RPC refused the ${what} transaction: ${describe(cause)}`, "bridge", {
+        cause,
+        recoverable: true,
+        hint:
+          "Nothing moved — the USDC is still in the fresh wallet. Check the sponsor's SOL." +
+          OPERATOR_ONLY,
+      });
+    }
+
+    let confirmation: { value: { err: unknown } };
+    try {
+      confirmation = await rpc.confirmTransaction({ signature, ...window });
+    } catch (cause) {
+      throw new StepError(
+        `Lost track of ${what} transaction ${signature}: ${describe(cause)}`,
+        "bridge",
+        {
+          cause,
+          recoverable: false,
+          hint: "It may have landed. Look the signature up on an explorer before doing anything else.",
+        },
+      );
+    }
+    if (confirmation.value.err) {
+      throw new StepError(
+        `The ${what} transaction ${signature} failed on chain: ` +
+          JSON.stringify(confirmation.value.err),
+        "bridge",
+        { recoverable: true, hint: `Nothing moved but the sponsor's fee.${OPERATOR_ONLY}` },
+      );
+    }
+    return signature;
   }
 
   /**
@@ -831,8 +1182,40 @@ function buildBridgeInstruction(
   }
 }
 
+/**
+ * Has the user's money started moving? Then an expired intent is no reason to
+ * stop: the TTL guards the moment before anything is signed, not a delivery
+ * that arrives late. CCTP: the withdraw has landed. Filler: the user's private
+ * transfer is on record — it is the only transaction the user signs.
+ */
+function fundsAreMoving(record: FlowRecord, store: FlowStore): boolean {
+  if (store.hasSucceeded(record.flowId, "unshield")) return true;
+  return settlementOf(record) === "filler" && Boolean(record.signatures.redistribute);
+}
+
+/** Appended to every hint for a failure at a step `resume` will not reopen. */
+const OPERATOR_ONLY =
+  " A step that submits a transaction is never retried, by `start` or by `resume`: this " +
+  "needs manual intervention — check the explorer, then finish or refund by hand.";
+
 /** Where the money sits when a given step fails. */
-function fundsLocationFor(step: Step): FundsLocation | undefined {
+function fundsLocationFor(step: Step, settlement: Settlement): FundsLocation | undefined {
+  if (settlement === "filler") {
+    switch (step) {
+      // Delivery not seen: MagicBlock's vault holds it, or — if the user's
+      // transfer never landed — wallet A still does. The signature says which.
+      case "unshield":
+        return "magicblock-vault";
+      case "bridge":
+        return "fresh-wallet";
+      // Settled: the filler holds the user's USDC on Solana and owes the fill.
+      case "poll":
+      case "forward":
+        return "filler-solana";
+      default:
+        return undefined;
+    }
+  }
   switch (step) {
     // No step of the pipeline fails as `redistribute` any more — the base-layer
     // gate reports as `bridge`. Kept because a record written by an older

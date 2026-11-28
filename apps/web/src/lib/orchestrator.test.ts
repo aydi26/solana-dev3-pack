@@ -480,3 +480,84 @@ describe("describeWalletError", () => {
     expect(describeWalletError(new Error("Unexpected error"))).toContain("Unexpected error");
   });
 });
+
+describe("startFlow route and quote guards", () => {
+  /** Answers /v1/health and /v1/intent; anything else is a test failure. */
+  function orchestrator(health: Record<string, unknown>, credited = "25000000") {
+    const calls: string[] = [];
+    const impl = (async (input: string | URL) => {
+      const url = String(input);
+      calls.push(url);
+      const body = url.endsWith("/v1/health")
+        ? health
+        : {
+            flowId: "f_guard",
+            freshWallet: FRESH,
+            relay: "0x2222222222222222222222222222222222222222",
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            quote: { maxFee: "0", estimatedCredited: credited },
+          };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as unknown as typeof fetch;
+    return { impl, calls };
+  }
+
+  const base = {
+    amount: 25_000_000n,
+    destination: "0x1111111111111111111111111111111111111111",
+    network: "devnet" as const,
+    wallet: batchingWallet({ popups: 0 }),
+  };
+
+  it("refuses before the intent when the orchestrator runs another route", async () => {
+    const fake = orchestrator({ ok: true, settlement: "cctp" });
+    const result = await startFlow({ ...base, settlement: "filler", fetchImpl: fake.impl });
+
+    expect(result).toMatchObject({ kind: "error", stage: "config" });
+    expect(result.kind === "error" && result.message).toMatch(/orchestrator runs cctp/);
+    expect(fake.calls.some((url) => url.endsWith("/v1/intent"))).toBe(false);
+  });
+
+  it("reads an orchestrator that reports no route as CCTP", async () => {
+    const fake = orchestrator({ ok: true });
+    const result = await startFlow({ ...base, settlement: "filler", fetchImpl: fake.impl });
+    expect(result.kind === "error" && result.message).toMatch(/orchestrator runs cctp/);
+  });
+
+  it("refuses to sign when the intent credits less than the page showed", async () => {
+    const fake = orchestrator({ ok: true, settlement: "filler" }, "24000000");
+    const result = await startFlow({
+      ...base,
+      settlement: "filler",
+      expectedCredited: 25_000_000n,
+      fetchImpl: fake.impl,
+    });
+
+    expect(result).toMatchObject({ kind: "error", stage: "intent", flowId: "f_guard" });
+    expect(result.kind === "error" && result.message).toMatch(/Nothing has been signed/);
+    expect(fake.calls.some((url) => url.includes("/transactions"))).toBe(false);
+  });
+});
+
+describe("startFlow delivery-mode guard", () => {
+  it("refuses a direct-delivery page against a fresh-wallet orchestrator", async () => {
+    const calls: string[] = [];
+    const impl = (async (input: string | URL) => {
+      calls.push(String(input));
+      return new Response(
+        JSON.stringify({ ok: true, settlement: "filler", fillerDelivery: "fresh" }),
+      );
+    }) as unknown as typeof fetch;
+    const result = await startFlow({
+      amount: 5_000_000n,
+      destination: "0x1111111111111111111111111111111111111111",
+      network: "devnet",
+      wallet: batchingWallet({ popups: 0 }),
+      settlement: "filler",
+      fillerDelivery: "direct",
+      fetchImpl: impl,
+    });
+    expect(result.kind === "error" && result.message).toMatch(/built for direct delivery/);
+    expect(calls.some((url) => url.endsWith("/v1/intent"))).toBe(false);
+  });
+});

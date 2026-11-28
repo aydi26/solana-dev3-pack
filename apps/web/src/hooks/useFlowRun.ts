@@ -31,6 +31,7 @@ import {
   type StartFlowResult,
 } from "../lib/orchestrator.js";
 import type { LiveFlow } from "../lib/pipeline.js";
+import { FILLER_DIRECT, SETTLEMENT } from "../lib/settlement.js";
 
 /** How often the UI asks the orchestrator where the money is. */
 export const POLL_INTERVAL_MS = 2_500;
@@ -79,6 +80,8 @@ export interface RunOptions {
   destination: string;
   network: Network;
   wallet: FlowSigner;
+  /** What the page showed as credited; an intent quoting less is refused. */
+  expectedCredited?: bigint;
 }
 
 /**
@@ -98,22 +101,33 @@ export interface RunOptions {
 function describeEvent(event: FlowEvent): string | null {
   switch (event.type) {
     case "intent":
-      return "The orchestrator issued a fresh wallet for this transfer.";
+      return FILLER_DIRECT
+        ? "The orchestrator accepted the transfer; the filler can pay it."
+        : "The orchestrator issued a fresh wallet for this transfer.";
     case "built":
       return "Waiting for your wallet…";
     case "one-popup":
-      return `One approval covers both transactions (${event.count}).`;
+      return event.count === 1
+        ? `One approval: a single private transfer to the ${FILLER_DIRECT ? "filler" : "fresh wallet"}.`
+        : `One approval covers both transactions (${event.count}).`;
     case "two-popups":
       return event.reason;
     case "submitting":
-      return "Submitting the deposit, then the confidential transfer once it lands.";
+      return SETTLEMENT === "filler"
+        ? "Submitting the private transfer."
+        : "Submitting the deposit, then the confidential transfer once it lands.";
     case "submitted":
-      return "Steps 1 and 3 are on chain.";
+      return SETTLEMENT === "filler"
+        ? "The private transfer is submitted. MagicBlock delivers it to the " +
+            (FILLER_DIRECT ? "filler." : "fresh wallet.")
+        : "Steps 1 and 3 are on chain.";
     case "resigning":
       return (
-        "The transfer went stale while the deposit confirmed — nothing moved twice, and one " +
-        "more signature sends it. " +
-        event.reason
+        (SETTLEMENT === "filler"
+          ? "The transfer expired before it was sent — nothing moved, and one more signature " +
+            "sends a fresh one. "
+          : "The transfer went stale while the deposit confirmed — nothing moved twice, and " +
+            "one more signature sends it. ") + event.reason
       );
     case "started":
       return "The orchestrator has taken over steps 4 to 7.";
@@ -154,6 +168,11 @@ export function useFlowRun() {
       destination: options.destination,
       network: options.network,
       wallet: options.wallet,
+      settlement: SETTLEMENT,
+      ...(SETTLEMENT === "filler" ? { fillerDelivery: FILLER_DIRECT ? "direct" : "fresh" } : {}),
+      ...(options.expectedCredited === undefined
+        ? {}
+        : { expectedCredited: options.expectedCredited }),
       onEvent: (event) => {
         if (event.type === "submitted") {
           signatures.deposit = event.deposit;

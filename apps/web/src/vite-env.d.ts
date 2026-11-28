@@ -11,6 +11,11 @@ interface ImportMetaEnv {
   readonly VITE_SOLANA_RPC_URL?: string;
   /** Ceiling on a single transfer, in whole USDC. Defaults to `10`. */
   readonly VITE_LETHE_MAX_AMOUNT_USDC?: string;
+  /** `cctp` (default) or `filler`. Must match the orchestrator's LETHE_SETTLEMENT. */
+  readonly VITE_LETHE_SETTLEMENT?: string;
+  /** Filler route: the filler's flat fee in whole USDC. Mirrors LETHE_FILLER_FEE_USDC. */
+  readonly VITE_LETHE_FILLER_FEE_USDC?: string;
+  readonly VITE_LETHE_FILLER_DIRECT?: string;
 }
 
 interface ImportMeta {

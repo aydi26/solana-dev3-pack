@@ -49,13 +49,16 @@ Plus the gate that precedes the burn:
 
 | **PREFLIGHT** | Verify the HyperCore recipient exists | `packages/hyperliquid` |
 
-**The user signs exactly two transactions — steps 1 and 3 — in exactly one wallet
-approval.** The orchestrator builds both, the browser signs them with
+**On the CCTP route the user signs exactly two transactions — steps 1 and 3 — in exactly
+one wallet approval.** (The devnet filler route of
+[ADR-0011](docs/adr/0011-filler-settlement-route-for-devnet.md) folds 1 and 3 into a
+single MagicBlock private `base → base` transfer, so the user signs one; the paragraphs
+below are about CCTP.) The orchestrator builds both, the browser signs them with
 `signAllTransactions`, and they are submitted in order. Everything after is the
 orchestrator's. If you find yourself adding a third approval, you have drifted back to the
 old four-leg design; stop and re-read ADR-0008.
 
-**Four on-chain transactions is the floor and it is not negotiable.** Steps 1 and 3 stay
+**On the CCTP route, four on-chain transactions is the floor and it is not negotiable.** Steps 1 and 3 stay
 two separate Solana transactions: merging them puts the A→F edge in one transaction, and
 that edge is the entire product. Steps 4 and 5 stay separate too: the withdraw is built
 and fee-paid by MagicBlock's gasless relay, so appending our burn would spend their fee
