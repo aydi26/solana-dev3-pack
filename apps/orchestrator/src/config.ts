@@ -50,6 +50,21 @@
  *                                  accept a bare 0x destination even on
  *                                  hardware. Default false. See ADR-0009 P3.
  *   LETHE_CORS_ORIGIN              default "*", so the local UI can call us.
+ *   LETHE_SETTLEMENT               cctp | filler. Default cctp. `filler` is
+ *                                  the devnet route that needs nothing on
+ *                                  Hyperliquid mainnet — see filler.ts.
+ *   LETHE_FILLER_SOLANA_ADDRESS    filler mode: Solana pubkey the fresh wallet
+ *                                  settles to. Public; the key stays elsewhere.
+ *   LETHE_FILLER_FEE_USDC          filler mode: flat fee, whole USDC. Default 0.
+ *   LETHE_FILLER_ALLOW_UNREADY     filler mode, devnet only: accept an intent
+ *                                  the HyperCore side cannot complete yet (no
+ *                                  inventory, destination not activated).
+ *                                  FORWARD re-checks both. Default false.
+ *   LETHE_PRIVATE_MAX_DELAY_SECONDS filler mode: MagicBlock delivers the
+ *                                  private transfer after a random delay up to
+ *                                  this, to blur timing correlation. Default 0.
+ *   LETHE_DELIVERY_TIMEOUT_SECONDS filler mode: how long step 4 waits for the
+ *                                  private transfer to reach the fresh wallet.
  */
 
 import {
@@ -60,8 +75,12 @@ import {
   usdcToBaseUnits,
   type Network,
 } from "@lethe/config";
+import { PublicKey } from "@solana/web3.js";
 import type { TeeClient, TeeMode } from "./tee.js";
 import { ApiError } from "./errors.js";
+
+/** Which route carries the USDC to HyperCore. `filler` is described in filler.ts. */
+export type Settlement = "cctp" | "filler";
 
 export class ConfigurationError extends Error {
   override readonly name = "ConfigurationError";
@@ -90,6 +109,18 @@ export interface OrchestratorConfig {
   magicblockPaymentsUrl: string;
   solanaRpcUrl: string;
   corsOrigin: string;
+  /** Which route carries the USDC to HyperCore. See filler.ts. */
+  settlement: Settlement;
+  /** Filler mode: where the fresh wallet settles on Solana. */
+  fillerSolanaAddress: string | null;
+  /** Filler mode: flat fee in base units. */
+  fillerFee: bigint;
+  /** Filler mode, devnet only: accept intents the HyperCore side cannot complete yet. */
+  fillerAllowUnready: boolean;
+  /** Filler mode: upper bound of MagicBlock's random delivery delay. 0 = none. */
+  privateMaxDelayMs: number;
+  /** Filler mode: step 4's wait for MagicBlock's delivery. */
+  deliveryTimeoutMs: number;
 }
 
 type Env = NodeJS.ProcessEnv;
@@ -179,6 +210,51 @@ export function loadOrchestratorConfig(env: Env = process.env): OrchestratorConf
     );
   }
 
+  const rawSettlement = (env.LETHE_SETTLEMENT?.trim() || "cctp").toLowerCase();
+  if (rawSettlement !== "cctp" && rawSettlement !== "filler") {
+    throw new ConfigurationError(
+      `LETHE_SETTLEMENT must be "cctp" or "filler", got "${rawSettlement}".`,
+    );
+  }
+  const settlement: Settlement = rawSettlement;
+  const fillerSolanaAddress = optional("LETHE_FILLER_SOLANA_ADDRESS", env);
+  if (settlement === "filler") {
+    if (network !== "devnet") {
+      throw new ConfigurationError(
+        "LETHE_SETTLEMENT=filler is a devnet route. The filler is custodial between SETTLE " +
+          "and FORWARD, and OQ-6 is as open for it as for the relay.",
+      );
+    }
+    if (!fillerSolanaAddress) {
+      throw new ConfigurationError(
+        "LETHE_SETTLEMENT=filler needs LETHE_FILLER_SOLANA_ADDRESS: the Solana pubkey the " +
+          "fresh wallet pays at step 5.",
+      );
+    }
+    try {
+      new PublicKey(fillerSolanaAddress);
+    } catch {
+      throw new ConfigurationError(
+        `LETHE_FILLER_SOLANA_ADDRESS "${fillerSolanaAddress}" is not a Solana pubkey.`,
+      );
+    }
+    if (relayPool.length === 0 || relayKeys.length === 0) {
+      throw new ConfigurationError(
+        "LETHE_SETTLEMENT=filler needs the filler's HyperCore address and key in " +
+          "LETHE_RELAY_POOL and LETHE_RELAY_EVM_KEY_SEALED: step 7 pays from it.",
+      );
+    }
+  }
+
+  const deliveryTimeoutMs = integer("LETHE_DELIVERY_TIMEOUT_SECONDS", env, 180) * 1000;
+  const privateMaxDelayMs = integer("LETHE_PRIVATE_MAX_DELAY_SECONDS", env, 0) * 1000;
+  if (privateMaxDelayMs >= deliveryTimeoutMs) {
+    // Step 4 would give up on a delivery MagicBlock was told it may still make.
+    throw new ConfigurationError(
+      "LETHE_PRIVATE_MAX_DELAY_SECONDS must be below LETHE_DELIVERY_TIMEOUT_SECONDS.",
+    );
+  }
+
   return {
     network,
     port: integer("LETHE_ORCHESTRATOR_PORT", env, 8787),
@@ -208,6 +284,12 @@ export function loadOrchestratorConfig(env: Env = process.env): OrchestratorConf
     magicblockPaymentsUrl: env.MAGICBLOCK_PAYMENTS_URL?.trim() || MAGICBLOCK_PAYMENTS_URL,
     solanaRpcUrl: env.SOLANA_RPC_URL?.trim() || SOLANA_RPC_DEFAULT[network],
     corsOrigin: optional("LETHE_CORS_ORIGIN", env) ?? "*",
+    settlement,
+    fillerSolanaAddress,
+    fillerFee: usdcToBaseUnits(env.LETHE_FILLER_FEE_USDC?.trim() || "0"),
+    fillerAllowUnready: bool("LETHE_FILLER_ALLOW_UNREADY", env, false),
+    deliveryTimeoutMs,
+    privateMaxDelayMs,
   };
 }
 

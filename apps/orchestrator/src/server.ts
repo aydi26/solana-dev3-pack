@@ -6,6 +6,7 @@
  *   POST /v1/flows/:flowId/transactions    build steps 1 and 3 for the browser
  *   POST /v1/flows/:flowId/submit          submit the two signed transactions
  *   POST /v1/flows/:flowId/start           kicks off steps 4–7
+ *   POST /v1/flows/:flowId/resume          re-drives a failed flow at a repeatable step
  *   GET  /v1/flows/:flowId                 status, polled by the UI
  *
  * Plus an optional `POST /v1/faucet`, owned by another module — see
@@ -146,6 +147,8 @@ export function buildRouter(deps: ServerDeps): Router {
       intentEncryptionPublicKey: tee.intentEncryptionPublicKey,
       /** How many pre-activated relays are available. 1 means "no rotation yet". */
       relayPoolSize: keys.relays.length,
+      /** `cctp` or `filler`: which route carries the USDC to HyperCore. */
+      settlement: config.settlement,
     },
   }));
 
@@ -175,6 +178,14 @@ export function buildRouter(deps: ServerDeps): Router {
 
   router.post("/v1/flows/:flowId/start", (ctx) => {
     const result = engine.start(ctx.params.flowId ?? "");
+    return { status: 202, body: { flowId: result.flowId, step: result.step } };
+  });
+
+  // Re-drive a flow that FAILED at a step safe to repeat (a read): the filler
+  // topped up, a late MagicBlock delivery, a slow attestation. Refuses a step
+  // that submits something — see `FlowEngine.resume`.
+  router.post("/v1/flows/:flowId/resume", async (ctx) => {
+    const result = await engine.resume(ctx.params.flowId ?? "");
     return { status: 202, body: { flowId: result.flowId, step: result.step } };
   });
 

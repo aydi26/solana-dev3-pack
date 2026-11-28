@@ -22,6 +22,7 @@ import { FlowEngine, type EngineDeps, type EngineRpc, type UsdSendRequest } from
 import { ApiError } from "./errors.js";
 import type { OrchestratorConfig } from "./config.js";
 import type { OrchestratorKeys } from "./keys.js";
+import { encodeBase58 } from "./solana.js";
 import { FlowStore, type FlowRecord } from "./store.js";
 
 let dir: string;
@@ -573,5 +574,364 @@ describe("step 7 request shape", () => {
     expect(signed.request.action.amount).toBe("24.76293");
     expect(signed.request.signature.r).toMatch(/^0x[0-9a-f]{64}$/);
     expect(signed.sender).toMatch(/^0x[0-9a-f]{40}$/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Filler route — steps 4 to 7 end to end, offline.
+// ---------------------------------------------------------------------------
+
+describe("FlowEngine filler route", () => {
+  const FILLER_HL = "0x2222222222222222222222222222222222222222";
+  const DESTINATION_HL = "0x1111111111111111111111111111111111111111";
+  const sponsor = Keypair.generate();
+  const fillerSolana = Keypair.generate().publicKey;
+  const freshByFlow = new Map<string, Keypair>();
+
+  const fillerKeys: OrchestratorKeys = {
+    sponsor,
+    relays: [{ address: FILLER_HL, privateKeyHex: "11".repeat(32) }],
+    freshWallet: (flowId: string) => {
+      const existing = freshByFlow.get(flowId) ?? Keypair.generate();
+      freshByFlow.set(flowId, existing);
+      return Promise.resolve(existing);
+    },
+    provenance: { sponsor: "env", relay: "env-sealed", freshWallet: "mock-derived" },
+  } as unknown as OrchestratorKeys;
+
+  const fillerConfig = {
+    ...config,
+    settlement: "filler",
+    fillerSolanaAddress: fillerSolana.toBase58(),
+    // Counted in poll intervals of 1 ms, so a missing delivery fails fast.
+    deliveryTimeoutMs: 50,
+  } as unknown as OrchestratorConfig;
+
+  class FastEngine extends FlowEngine {
+    protected override deliveryIntervalMs: number | undefined = 1;
+  }
+
+  /** The base layer: the fresh wallet holds `balance`; sends are recorded. */
+  function baseLayer(balance: string) {
+    const sent: Buffer[] = [];
+    const rpc: EngineRpc = {
+      getLatestBlockhash: async () => ({
+        blockhash: Keypair.generate().publicKey.toBase58(),
+        lastValidBlockHeight: 100,
+      }),
+      getTokenAccountBalance: async () => ({ value: { amount: balance } }),
+      sendRawTransaction: async (raw: Buffer) => {
+        sent.push(raw);
+        return "settle-signature";
+      },
+      confirmTransaction: async () => ({ value: { err: null } }),
+    };
+    return { rpc, sent };
+  }
+
+  /** Hyperliquid testnet: the filler's inventory, and what /exchange received. */
+  function hyperliquid(inventory: { value: string }) {
+    const exchanged: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (String(url).endsWith("/exchange")) {
+        exchanged.push(body);
+        return new Response(JSON.stringify({ status: "ok", response: { type: "default" } }));
+      }
+      if (body.type === "preTransferCheck") {
+        return new Response(
+          JSON.stringify({
+            userExists: true,
+            isSanctioned: false,
+            fee: "0.0",
+            userHasSentTx: true,
+          }),
+        );
+      }
+      // `withdrawable` is what a usdSend can move; account value is a decoy.
+      return new Response(
+        JSON.stringify({ marginSummary: { accountValue: "999.0" }, withdrawable: inventory.value }),
+      );
+    });
+    return { exchanged };
+  }
+
+  function fillerRecord(flowId: string, overrides: Partial<FlowRecord> = {}): FlowRecord {
+    return record(flowId, {
+      amount: "5000000",
+      relay: FILLER_HL,
+      destination: DESTINATION_HL,
+      quote: { maxFee: "0", netAmount: "5000000", estimatedCredited: "5000000" },
+      settlement: "filler",
+      fundsLocation: "magicblock-vault",
+      signatures: { deposit: "private-transfer", redistribute: "private-transfer" },
+      ...overrides,
+    });
+  }
+
+  async function settle(store: FlowStore, flowId: string): Promise<void> {
+    for (let tick = 0; tick < 200 && store.get(flowId)?.status === "running"; tick += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+
+  async function run(
+    flowId: string,
+    rpc: EngineRpc,
+    seed: FlowRecord[] = [],
+  ): Promise<{ store: FlowStore; engine: FlowEngine }> {
+    const store = await FlowStore.open(dir);
+    for (const other of seed) await store.create(other);
+    await store.create(fillerRecord(flowId));
+    const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
+    engine.start(flowId);
+    await settle(store, flowId);
+    return { store, engine };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("delivers, settles to the filler, and forwards from the filler's inventory", async () => {
+    const { rpc, sent } = baseLayer("5000000");
+    const { exchanged } = hyperliquid({ value: "50.0" });
+
+    const { store } = await run("f_fill", rpc);
+    const flow = store.get("f_fill");
+
+    expect(flow?.status).toBe("done");
+    expect(flow?.step).toBe("forward");
+    expect(flow?.signatures.bridge).toBe("settle-signature");
+
+    // One settlement, paid by the sponsor, authorised by the fresh wallet.
+    expect(sent).toHaveLength(1);
+    const settlement = Transaction.from(sent[0] as Buffer);
+    expect(settlement.feePayer?.equals(sponsor.publicKey)).toBe(true);
+    expect(settlement.verifySignatures()).toBe(true);
+    const fresh = freshByFlow.get("f_fill") as Keypair;
+    expect(settlement.signatures.some((entry) => entry.publicKey.equals(fresh.publicKey))).toBe(
+      true,
+    );
+    // Exactly the user's amount, from F's token account to the filler's.
+    const mint = new PublicKey(USDC_MINT.devnet);
+    const transfer = settlement.instructions[1];
+    expect(transfer?.keys[0]?.pubkey.equals(associatedTokenAddress(fresh.publicKey, mint))).toBe(
+      true,
+    );
+    expect(transfer?.keys[2]?.pubkey.equals(associatedTokenAddress(fillerSolana, mint))).toBe(true);
+    expect(transfer?.data.readBigUInt64LE(1)).toBe(5_000_000n);
+
+    // One usdSend, to the user's destination, for the net amount.
+    expect(exchanged).toHaveLength(1);
+    const action = exchanged[0]?.action as { type: string; destination: string; amount: string };
+    expect(action.type).toBe("usdSend");
+    expect(action.destination.toLowerCase()).toBe(DESTINATION_HL);
+    expect(action.amount).toBe("5");
+  });
+
+  it("stops before the forward when the filler cannot pay, with the money at the filler", async () => {
+    const { rpc, sent } = baseLayer("5000000");
+    const inventory = { value: "1.0" };
+    const { exchanged } = hyperliquid(inventory);
+
+    const { store, engine } = await run("f_short", rpc);
+    const flow = store.get("f_short");
+
+    expect(flow?.status).toBe("failed");
+    expect(flow?.step).toBe("poll");
+    expect(flow?.fundsLocation).toBe("filler-solana");
+    expect(flow?.error).toMatch(/can send 1 USDC/);
+    expect(exchanged).toHaveLength(0);
+
+    // Topped up: resume picks it up at the read-only step and completes it,
+    // without settling a second time.
+    inventory.value = "50.0";
+    await engine.resume("f_short");
+    await settle(store, "f_short");
+    expect(store.get("f_short")?.status).toBe("done");
+    expect(sent).toHaveLength(1);
+    expect(exchanged).toHaveLength(1);
+  });
+
+  it("counts inventory already owed to other unforwarded flows", async () => {
+    const { rpc } = baseLayer("5000000");
+    const { exchanged } = hyperliquid({ value: "8.0" });
+
+    // 8 USDC withdrawable, 5 of it owed to an older flow still in the queue.
+    const owed = fillerRecord("f_owed", {
+      step: "poll",
+      createdAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const { store } = await run("f_second", rpc, [owed]);
+    const flow = store.get("f_second");
+
+    expect(flow?.status).toBe("failed");
+    expect(flow?.step).toBe("poll");
+    expect(flow?.error).toMatch(/5 USDC of it owed to other transfers/);
+    expect(exchanged).toHaveLength(0);
+  });
+
+  it("serves the older of two over-committed flows instead of refusing both", async () => {
+    const { rpc } = baseLayer("5000000");
+    const { exchanged } = hyperliquid({ value: "8.0" });
+
+    // A newer flow, also unforwarded, must not hold back the older one.
+    const newer = fillerRecord("f_newer", {
+      step: "poll",
+      createdAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const { store } = await run("f_older", rpc, [newer]);
+
+    expect(store.get("f_older")?.status).toBe("done");
+    expect(exchanged).toHaveLength(1);
+  });
+
+  it("does not let a failed flow hold a reservation nothing can release", async () => {
+    const { rpc } = baseLayer("5000000");
+    hyperliquid({ value: "5.0" });
+
+    const rehearsal = fillerRecord("f_rehearsal", {
+      step: "poll",
+      status: "failed",
+      fundsLocation: "filler-solana",
+      createdAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const { store } = await run("f_demo", rpc, [rehearsal]);
+
+    expect(store.get("f_demo")?.status).toBe("done");
+  });
+
+  it("resumes a late delivery after the intent expired, because the user already signed", async () => {
+    const { rpc, sent } = baseLayer("5000000");
+    hyperliquid({ value: "50.0" });
+    const store = await FlowStore.open(dir);
+    await store.create(
+      fillerRecord("f_late", {
+        step: "unshield",
+        status: "failed",
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        steps: [{ step: "unshield", phase: "failed", startedAt: new Date().toISOString() }],
+      }),
+    );
+    const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
+
+    await engine.resume("f_late");
+    await settle(store, "f_late");
+
+    expect(store.get("f_late")?.status).toBe("done");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("refuses a resume it cannot drive without leaving the flow running", async () => {
+    const { rpc } = baseLayer("5000000");
+    const store = await FlowStore.open(dir);
+    await store.create(
+      fillerRecord("f_other_route", { settlement: "cctp", step: "poll", status: "failed" }),
+    );
+    const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
+
+    await expect(engine.resume("f_other_route")).rejects.toThrow(/created on the cctp route/);
+    expect(store.get("f_other_route")?.status).toBe("failed");
+  });
+
+  it("picks up on boot a filler flow whose transfer was recorded before a crash", async () => {
+    const { rpc } = baseLayer("5000000");
+    hyperliquid({ value: "50.0" });
+    const store = await FlowStore.open(dir);
+    await store.create(fillerRecord("f_crashed_submit", { step: "intent" }));
+    const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
+
+    await engine.resumeAll();
+    await settle(store, "f_crashed_submit");
+
+    expect(store.get("f_crashed_submit")?.status).toBe("done");
+  });
+
+  it("refuses to resume a failure at a step that submits something", async () => {
+    const { rpc } = baseLayer("5000000");
+    hyperliquid({ value: "50.0" });
+    const store = await FlowStore.open(dir);
+    await store.create(
+      fillerRecord("f_settle_failed", {
+        step: "bridge",
+        status: "failed",
+        fundsLocation: "fresh-wallet",
+      }),
+    );
+    const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
+    await expect(engine.resume("f_settle_failed")).rejects.toThrow(/may have landed/);
+  });
+
+  it("resumes a delivery wait interrupted by a restart instead of calling it in doubt", async () => {
+    const { rpc } = baseLayer("5000000");
+    hyperliquid({ value: "50.0" });
+    const store = await FlowStore.open(dir);
+    await store.create(
+      fillerRecord("f_restart", {
+        step: "unshield",
+        steps: [{ step: "unshield", phase: "started", startedAt: new Date().toISOString() }],
+      }),
+    );
+    const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
+    await engine.resumeAll();
+    await settle(store, "f_restart");
+    expect(store.get("f_restart")?.status).toBe("done");
+  });
+
+  it("records the settlement before sending it, and never resumes one it lost track of", async () => {
+    const { rpc, sent } = baseLayer("5000000");
+    rpc.confirmTransaction = async () => {
+      throw new Error("block height exceeded");
+    };
+    hyperliquid({ value: "50.0" });
+
+    const { store, engine } = await run("f_lost", rpc);
+    const flow = store.get("f_lost");
+
+    expect(flow?.status).toBe("failed");
+    expect(flow?.step).toBe("bridge");
+    expect(flow?.fundsLocation).toBe("fresh-wallet");
+    expect(flow?.error).toMatch(/Lost track of settlement/);
+    // The id of what was sent is on the record, for the explorer lookup.
+    const signed = Transaction.from(sent[0] as Buffer);
+    expect(flow?.signatures.bridge).toBe(encodeBase58(signed.signature as Uint8Array));
+    await expect(engine.resume("f_lost")).rejects.toThrow(/may have landed/);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("drops the step 5 signature when the settlement failed on chain", async () => {
+    const { rpc } = baseLayer("5000000");
+    rpc.confirmTransaction = async () => ({ value: { err: { InstructionError: [1, "x"] } } });
+    hyperliquid({ value: "50.0" });
+
+    const { store } = await run("f_settle_err", rpc);
+    const flow = store.get("f_settle_err");
+
+    expect(flow?.status).toBe("failed");
+    expect(flow?.step).toBe("bridge");
+    expect(flow?.signatures.bridge).toBeUndefined();
+  });
+
+  it("refuses to drive a flow down a route it was not created on", async () => {
+    const { rpc, sent } = baseLayer("5000000");
+    const store = await FlowStore.open(dir);
+    await store.create(fillerRecord("f_cctp_flow", { settlement: "cctp" }));
+    const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
+    expect(() => engine.start("f_cctp_flow")).toThrow(/created on the cctp route/);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("never settles a fresh wallet that was not delivered to", async () => {
+    const { rpc, sent } = baseLayer("0");
+    hyperliquid({ value: "50.0" });
+
+    const { store } = await run("f_empty", rpc);
+    const flow = store.get("f_empty");
+
+    expect(flow?.status).toBe("failed");
+    expect(flow?.step).toBe("unshield");
+    expect(flow?.fundsLocation).toBe("magicblock-vault");
+    expect(sent).toHaveLength(0);
   });
 });

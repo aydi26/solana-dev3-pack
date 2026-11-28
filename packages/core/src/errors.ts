@@ -103,7 +103,18 @@ export type FundsLocation =
   /** Burned on Solana, awaiting Circle's attestation. Pending, not lost. */
   | "in-flight-cctp"
   /** Credited to the relay's HyperCore account, awaiting the forward. */
-  | "relay";
+  | "relay"
+  /**
+   * Filler route: between the user's private transfer and its delivery — in
+   * MagicBlock's vault, or still in wallet A if the transfer never landed.
+   * Which one is answered by the user's transaction signature.
+   */
+  | "magicblock-vault"
+  /**
+   * Filler route: paid to the filler's Solana account at SETTLE. The filler owes
+   * the destination the fill on HyperCore.
+   */
+  | "filler-solana";
 
 /**
  * The flow stopped partway with funds in an intermediate location.

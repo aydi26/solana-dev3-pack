@@ -42,6 +42,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Network } from "@lethe/config";
 import type { FundsLocation, Step } from "@lethe/core";
+import type { Settlement } from "./config.js";
 import { logger } from "./log.js";
 
 /** The three statuses the API exposes. Deliberately no fourth. */
@@ -96,6 +97,13 @@ export interface FlowRecord {
    * and a relay that is reused across flows always has a non-zero balance.
    */
   relayBaseline?: string;
+  /**
+   * Which route this flow runs on, fixed at INTENT. Absent on records written
+   * before the filler route existed, which were all CCTP. Read from the record,
+   * never from the process config, so a restart under a different
+   * `LETHE_SETTLEMENT` cannot replay a flow down the other route.
+   */
+  settlement?: Settlement;
   /** The step the flow has reached. */
   step: Step;
   status: FlowStatus;
@@ -128,6 +136,30 @@ const STEP_SAFETY: Partial<Record<Step, "once" | "repeatable">> = {
   poll: "repeatable",
   forward: "once",
 };
+
+/**
+ * On the filler route, step 4 submits nothing: it waits for MagicBlock's
+ * delivery to the fresh wallet. A crash in the middle of a read is not a
+ * reason to stop a flow for a human.
+ */
+const FILLER_STEP_SAFETY: Partial<Record<Step, "once" | "repeatable">> = {
+  ...STEP_SAFETY,
+  unshield: "repeatable",
+};
+
+export function settlementOf(record: Pick<FlowRecord, "settlement">): Settlement {
+  return record.settlement ?? "cctp";
+}
+
+/** The route an orchestrator runs. A config written before the field existed is CCTP. */
+export function configuredSettlement(config: { settlement?: Settlement }): Settlement {
+  return config.settlement ?? "cctp";
+}
+
+export function stepSafety(step: Step, settlement: Settlement): "once" | "repeatable" {
+  const table = settlement === "filler" ? FILLER_STEP_SAFETY : STEP_SAFETY;
+  return table[step] ?? "once";
+}
 
 export type StepClaim =
   /** Nothing has run. A `started` record is on disk; go ahead. */
@@ -232,7 +264,7 @@ export class FlowStore {
     if (last?.phase === "started") {
       if (this.inFlight.has(key(flowId, step))) return { outcome: "in-progress" };
       // Started by a process that is no longer here.
-      if ((STEP_SAFETY[step] ?? "once") === "once") {
+      if (stepSafety(step, settlementOf(record)) === "once") {
         return { outcome: "in-doubt", startedAt: last.startedAt };
       }
     }
@@ -297,6 +329,19 @@ export class FlowStore {
     });
   }
 
+  /**
+   * Put a failed flow back to running, so `start` will drive it again.
+   *
+   * Only for a failure at a step that is safe to repeat — the caller checks
+   * that. The failed attempt stays in the ledger; the next claim appends.
+   */
+  async reopen(flowId: string): Promise<FlowRecord> {
+    return this.update(flowId, (next) => {
+      next.status = "running";
+      next.error = null;
+    });
+  }
+
   /** Has this step already succeeded? Used by resume to find the entry point. */
   hasSucceeded(flowId: string, step: Step): boolean {
     const record = this.records.get(flowId);
@@ -309,6 +354,7 @@ export class FlowStore {
     const record = this.records.get(flowId);
     if (!record) return undefined;
     for (const step of ["unshield", "bridge", "forward"] as const) {
+      if (stepSafety(step, settlementOf(record)) !== "once") continue;
       const last = findLast(record.steps, (entry) => entry.step === step);
       if (last?.phase === "started" && !this.inFlight.has(key(flowId, step))) return last;
     }
