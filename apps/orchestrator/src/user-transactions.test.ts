@@ -772,6 +772,32 @@ describe("filler route", () => {
       expect(store.get("f_a")?.fillerBaseline).toBe("7000000");
     });
 
+    it("two direct submits at once: exactly one is sent", async () => {
+      await store.create(record("f_a", { settlement: "filler", fillerDelivery: "direct" }));
+      await store.create(record("f_b", { settlement: "filler", fillerDelivery: "direct" }));
+      const client = new BaseTransferClient();
+      let reads = 0;
+      const deps = direct(client, {
+        // Slow enough that, without the gate, both submits would read before
+        // either recorded its signature.
+        readFillerUsdc: async () => {
+          reads += 1;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return 7_000_000n;
+        },
+      });
+
+      const results = await Promise.allSettled([
+        submitUserTransactions("f_a", { redistribute: signedTransfer().base64 }, deps),
+        submitUserTransactions("f_b", { redistribute: signedTransfer().base64 }, deps),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const refused = results.find((result) => result.status === "rejected");
+      expect(String((refused as PromiseRejectedResult).reason)).toMatch(/being delivered/);
+      expect(reads).toBe(1);
+    });
+
     it("admits one direct flow in flight at a time", async () => {
       await store.create(
         record("f_busy", {

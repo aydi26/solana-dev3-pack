@@ -618,37 +618,52 @@ async function submitFillerTransaction(
   // and persisted BEFORE the transfer can land — afterwards it would already
   // include it. And never two direct flows in flight (`directFlowInFlight`).
   const record = deps.store.get(flowId);
-  let baseline: bigint | null = null;
-  if (record && isDirectDelivery(record)) {
-    const busy = directFlowInFlight(deps.store.list(), flowId);
-    if (busy) throw directBusy(busy);
-    const filler = new PublicKey(recipientOf(record, deps.config));
-    try {
-      baseline = await (
-        deps.readFillerUsdc ?? usdcBalanceOn(deps.config.solanaRpcUrl, record.network)
-      )(filler);
-    } catch (cause) {
-      throw new ApiError(
-        502,
-        "internal_error",
-        `Could not read the filler's USDC balance on Solana: ${describe(cause)}. Nothing was ` +
-          "sent; submit again.",
-        "redistribute",
-        { cause, recoverable: true },
-      );
-    }
-  }
-
-  if (pending || baseline !== null) {
-    await deps.store.update(flowId, (next) => {
-      if (baseline !== null) next.fillerBaseline = baseline.toString();
-      if (pending) {
-        next.signatures.deposit = pending;
-        next.signatures.redistribute = pending;
-        next.fundsLocation = "magicblock-vault";
+  const reserve = async () => {
+    let baseline: bigint | null = null;
+    if (record && isDirectDelivery(record)) {
+      if (!pending) {
+        throw new ApiError(
+          400,
+          "invalid_request",
+          "The signed transfer carries no signature. Nothing was sent.",
+          "redistribute",
+        );
       }
-    });
-  }
+      const busy = directFlowInFlight(deps.store.list(), flowId);
+      if (busy) throw directBusy(busy);
+      const filler = new PublicKey(recipientOf(record, deps.config));
+      try {
+        baseline = await (
+          deps.readFillerUsdc ?? usdcBalanceOn(deps.config.solanaRpcUrl, record.network)
+        )(filler);
+      } catch (cause) {
+        throw new ApiError(
+          502,
+          "internal_error",
+          `Could not read the filler's USDC balance on Solana: ${describe(cause)}. Nothing ` +
+            "was sent; submit again.",
+          "redistribute",
+          { cause, recoverable: true },
+        );
+      }
+    }
+
+    if (pending || baseline !== null) {
+      await deps.store.update(flowId, (next) => {
+        if (baseline !== null) next.fillerBaseline = baseline.toString();
+        if (pending) {
+          next.signatures.deposit = pending;
+          next.signatures.redistribute = pending;
+          next.fundsLocation = "magicblock-vault";
+        }
+      });
+    }
+  };
+  // Check, baseline and persist under one gate: two direct submits arriving
+  // together would otherwise both pass the in-flight check before either
+  // recorded its signature, and each could take the other's delivery.
+  if (record && isDirectDelivery(record)) await underDirectGate(reserve);
+  else await reserve();
 
   let signature: string;
   try {
@@ -886,6 +901,17 @@ function depositorFundsOn(
     ]);
     return { usdc, lamports };
   };
+}
+
+/**
+ * Serialises the direct-delivery reservation in this process. One orchestrator
+ * process owns the flow store, so an in-process gate is the whole story.
+ */
+let directGate: Promise<unknown> = Promise.resolve();
+function underDirectGate<T>(task: () => Promise<T>): Promise<T> {
+  const run = directGate.then(task, task);
+  directGate = run.catch(() => undefined);
+  return run;
 }
 
 /**
