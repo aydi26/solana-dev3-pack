@@ -1,6 +1,8 @@
 # ADR-0010 · Four on-chain transactions is the floor; one wallet approval is the ceiling
 
-**Status:** Accepted
+**Status:** Accepted — for the CCTP route. The devnet filler route
+([ADR-0011](0011-filler-settlement-route-for-devnet.md)) merges steps 1 and 3 into one
+`base → base` private transfer, which this ADR's argument does not cover.
 **Date:** 2026-11-27
 
 > Records a decision that was already load-bearing in the code and nowhere in the docs.

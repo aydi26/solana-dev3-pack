@@ -110,13 +110,31 @@ calls carry a header — not evidence that steps 1–4 work.
 **Fallback if ❌.** Run everything on mainnet with small amounts. Expensive and slow to
 iterate; would reshape the whole plan. Know this early.
 
-**Result.** _Round trip not yet run._ One fragment of evidence, from the orchestrator
-work on 2026-11-27: `POST /v1/spl/login` answered **HTTP 422** against the live API. That
-is why the handshake was taken off the money path rather than debugged. It says nothing
-about whether the round trip works.
+**Result.** _Partly answered on 2026-11-28 — see below._ On 2026-11-27,
+`POST /v1/spl/login` answered **HTTP 422** against the live API, which is why the
+handshake was taken off the money path rather than debugged. The 2026-11-28 run found the
+cause (ours) and made the handshake succeed; what remains open is the CCTP route's
+`ephemeral → ephemeral` REDISTRIBUTE, which still fails.
 
-**Nothing to decide here was downgraded.** The handshake question remains ❓ because
-nobody has made it succeed; it has simply stopped being able to stop a transfer.
+**Measured on devnet, 2026-11-28** (raw outputs kept locally, not committed):
+
+- **The login 422 was ours.** `POST /v1/spl/login` wants `{ pubkey, challenge, signature,
+cluster }`; the client omitted `challenge`. With it, the handshake succeeds — the UTF-8
+  challenge string is what gets signed, ed25519, base58 signature. Three other request
+  shapes were wrong in the same client and are fixed: `/v1/transaction/send` takes
+  `{ transactionBase64, sendTo }`, and the balance endpoints take `address`, not `owner`.
+- **Devnet USDC is accepted** on `devnet-private`, and a DEPOSIT lands.
+- **The `ephemeral → ephemeral` REDISTRIBUTE fails** with `custom program error: 0x1`: the
+  depositor's private balance reads 0 after a landed DEPOSIT. 5 devnet USDC are stuck in
+  that deposit. Unresolved — the CCTP route's steps 1 → 3 do not run as built.
+- **The private `base → base` transfer works**, and is what the filler route uses
+  ([ADR-0011](adr/0011-filler-settlement-route-for-devnet.md)). The sender's transaction
+  does not list the recipient; the validator's delivery, a few slots later, does not list
+  the sender; the recipient never holds SOL. The 0.1% privacy fee is charged on top.
+- **End to end on the filler route, 2026-11-28:** wallet A → fresh wallet F (5 USDC,
+  private) → delivery → settlement F → filler, in about six seconds, stopping at step 6
+  because the filler had no HyperCore inventory yet. Hyperliquid testnet recovered the
+  filler's address from our `usdSend` signature and refused only for want of a deposit.
 
 ---
 

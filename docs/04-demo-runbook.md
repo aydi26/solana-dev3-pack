@@ -205,6 +205,43 @@ destination" until the orchestrator actually runs in `dstack` mode. See
 
 ---
 
+## The filler route — devnet, no Hyperliquid mainnet account needed
+
+The CCTP route needs a relay that exists on Hyperliquid **mainnet**. If nobody on the team
+has one, run the filler route instead ([ADR-0011](adr/0011-filler-settlement-route-for-devnet.md)).
+The user signs once; the destination is paid on Hyperliquid **testnet** by the filler.
+
+1. **Keys.** The filler's HyperCore key goes in `LETHE_RELAY_POOL` /
+   `LETHE_RELAY_EVM_KEY_SEALED`. Generate a Solana keypair for the filler's settlement
+   account and put its pubkey in `LETHE_FILLER_SOLANA_ADDRESS` — only the pubkey; the
+   orchestrator never needs that key.
+2. **Fund the filler on Hyperliquid testnet** with more USDC than the demo will move. The
+   testnet faucet only serves addresses that have deposited on mainnet, so this usually
+   means a teammate sending testnet USDC to the filler with `usdSend`.
+3. **Activate the destination** on Hyperliquid testnet: it must have held a balance there,
+   because `usdSend` refuses an account it has never seen. One small send from the filler
+   does it.
+4. **Sponsor SOL.** The sponsor pays every settlement and the filler's token-account rent
+   (~0.002 SOL the first time).
+5. **Switches.** Orchestrator: `LETHE_SETTLEMENT=filler`. Web:
+   `VITE_LETHE_SETTLEMENT=filler`. Optional: `LETHE_PRIVATE_MAX_DELAY_SECONDS` for a random
+   delivery delay, `LETHE_FILLER_FEE_USDC` (mirror it in `VITE_LETHE_FILLER_FEE_USDC`).
+6. **Before step 2 is done,** `LETHE_FILLER_ALLOW_UNREADY=true` lets you run the Solana half:
+   the flow stops at step 6 with the USDC at the filler on Solana (`filler-solana`). Once
+   the filler is funded and the destination active, `POST /v1/flows/:flowId/resume`
+   completes it — step 6 is a read, so it is safe to repeat. A flow left failed there
+   reserves nothing; its 5 USDC sit with the filler on Solana until you resume it or
+   settle it by hand. Set the switch back to `false` for the demo, so a missing inventory
+   is refused before anyone signs.
+7. **The page and the orchestrator must agree.** The page reads the route from
+   `GET /v1/health` before the intent and refuses a mismatch; it also refuses an intent
+   that quotes less than the page displayed.
+
+What to show: the user's transaction on the explorer lists only their wallet and
+MagicBlock's vault; the fresh wallet's history starts with a delivery paid by MagicBlock's
+validator that does not list the user; the settlement is paid by the sponsor; the fresh
+wallet holds 0 SOL.
+
 ## Rehearsal checklist — the day before
 
 - [ ] `pnpm verify` green

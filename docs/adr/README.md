@@ -3,18 +3,19 @@
 Short documents recording **why** a decision was made, so nobody re-litigates it at 2
 a.m. on day two.
 
-| #                                                          | Decision                                                          | Status                        |
-| ---------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------- |
-| [0001](0001-record-architecture-decisions.md)              | Record architecture decisions                                     | Accepted                      |
-| [0002](0002-magicblock-per-for-private-leg.md)             | Use MagicBlock Private Ephemeral Rollups for the confidential hop | Accepted                      |
-| [0003](0003-cctp-v2-hook-for-hyperliquid-leg.md)           | Use CCTP V2 with a `cctp-forward` hook for the Hyperliquid leg    | Accepted — mechanism only¹    |
-| [0004](0004-fresh-recipient-wallet-strategy.md)            | **Wallet B is fresh, unfunded, and sponsor-paid**                 | Accepted — rule only¹         |
-| [0005](0005-typescript-monorepo.md)                        | TypeScript pnpm monorepo, no custom on-chain program              | Accepted                      |
-| [0006](0006-preflight-is-mandatory.md)                     | PREFLIGHT is a type-level requirement, not a convention           | Accepted — mechanism only¹    |
-| [0007](0007-two-hop-destination-via-hypercore-transfer.md) | Reach the final destination with a HyperCore-internal transfer    | Superseded by 0008            |
-| [0008](0008-adopt-the-orchestrated-seven-step-pipeline.md) | **Adopt the orchestrated seven-step pipeline**                    | Accepted                      |
-| [0009](0009-run-the-orchestrator-in-a-tee.md)              | Run the orchestrator in a TDX confidential VM, attested on Solana | Accepted, **not yet shipped** |
-| [0010](0010-four-on-chain-transactions-is-the-floor.md)    | **Four on-chain transactions is the floor; one wallet approval**  | Accepted                      |
+| #                                                          | Decision                                                                                                                        | Status                        |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| [0001](0001-record-architecture-decisions.md)              | Record architecture decisions                                                                                                   | Accepted                      |
+| [0002](0002-magicblock-per-for-private-leg.md)             | Use MagicBlock Private Ephemeral Rollups for the confidential hop                                                               | Accepted                      |
+| [0003](0003-cctp-v2-hook-for-hyperliquid-leg.md)           | Use CCTP V2 with a `cctp-forward` hook for the Hyperliquid leg                                                                  | Accepted — mechanism only¹    |
+| [0004](0004-fresh-recipient-wallet-strategy.md)            | **Wallet B is fresh, unfunded, and sponsor-paid**                                                                               | Accepted — rule only¹         |
+| [0005](0005-typescript-monorepo.md)                        | TypeScript pnpm monorepo, no custom on-chain program                                                                            | Accepted                      |
+| [0006](0006-preflight-is-mandatory.md)                     | PREFLIGHT is a type-level requirement, not a convention                                                                         | Accepted — mechanism only¹    |
+| [0007](0007-two-hop-destination-via-hypercore-transfer.md) | Reach the final destination with a HyperCore-internal transfer                                                                  | Superseded by 0008            |
+| [0008](0008-adopt-the-orchestrated-seven-step-pipeline.md) | **Adopt the orchestrated seven-step pipeline**                                                                                  | Accepted                      |
+| [0009](0009-run-the-orchestrator-in-a-tee.md)              | Run the orchestrator in a TDX confidential VM, attested on Solana                                                               | Accepted, **not yet shipped** |
+| [0010](0010-four-on-chain-transactions-is-the-floor.md)    | **Four on-chain transactions is the floor; one wallet approval**                                                                | Accepted                      |
+| [0011](0011-filler-settlement-route-for-devnet.md)         | **A filler settlement route for devnet, alongside CCTP** — one private transfer, settle on Solana, pay from HyperCore inventory | Accepted                      |
 
 ¹ ADR-0008 changed _who performs the steps_. 0003, 0004 and 0006 remain accurate about
 their mechanism and their rule; their flow descriptions do not. Each carries a banner
