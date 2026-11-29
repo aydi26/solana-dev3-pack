@@ -23,8 +23,31 @@ Rules:
 4. **Report partial results as partial.** A spike that half-worked gets ⏳, not ✅.
 5. **Update this file in the same PR as the spike.**
 
-Status as of **2026-11-28**: **four ❓, one ⏳, two ✅.** OQ-5 is confirmed on Hyperliquid
+Status as of **2026-11-29**: **four ❓, one ⏳, two ✅.** OQ-5 is confirmed on Hyperliquid
 testnet by the filler route ([ADR-0011](adr/0011-filler-settlement-route-for-devnet.md)).
+
+**Independent on-chain re-verification, 2026-11-29.** Every signature this file and the
+filler ADRs cite was re-fetched from the devnet RPC rather than re-read from the diff, and
+45 transactions across wallet A's and the filler's histories were swept. Three outcomes,
+and the third was not expected:
+
+1. **Every documented measurement holds.** `-5.005` from A (amount + MagicBlock's 0.1%
+   fee), 4 539 280 lamports + 5 000 fee (the quoted 0.00454 SOL), the delivery's fee payer
+   is MagicBlock's validator, SETTLE's fee payer is the sponsor with F merely co-signing,
+   and the direct run is 3 s / 9 slots exactly as ADR-0012 states.
+2. **The per-flow privacy property holds on chain, on every run** — not just the two that
+   were published. Zero address-lookup tables anywhere, so nothing was hidden in a table.
+   There were **more runs than the docs claim** (at least 8), all clean.
+3. **The ledger carries an edge the flow does not.** 9 transactions name both wallet A and
+   the filler — 8 of them `filler → A`, 5 USDC, sponsor-paid, from recycling devnet USDC
+   between rehearsals. **Not a pipeline defect; an operational one**, now recorded as
+   [privacy model §3.6](02-privacy-model.md) with the mitigation. It is the single thing
+   most likely to break the demo's on-chain story, and it is a ten-minute fix: rehearse
+   from a wallet A that has never been refunded.
+
+The lesson for this file: **a swept account history is evidence; a passing flow is not.**
+Pasting a signature proves the transaction; it does not prove the account's history around
+it, and an observer reads the history.
 
 OQ-4 is retired — see [Resolved](#resolved).
 

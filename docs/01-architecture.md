@@ -79,8 +79,15 @@ all.
 `usdSend`. The legacy `runFlow` path — `packages/core/src/flow.ts` and
 `apps/cli/src/commands/plan.ts` — still passes the user's own destination, so a plan or a
 `cli run` still puts it in `hookData`. Neither path has landed a burn, so **no observed
-transaction has yet carried either value.** Until one has, do not claim the destination is
-hidden — see [privacy model §7](02-privacy-model.md), which states the precise condition.
+CCTP transaction has yet carried either value.** Until one has, do not claim the
+destination is hidden _on this route_ — see [privacy model §7](02-privacy-model.md), which
+states the precise condition.
+
+**On the filler route the clause is measured rather than argued**, because that route has
+no `hookData` and no burn at all: the destination exists only in the intent and in the
+HyperCore `usdSend`, and the Solana leg is a private transfer that never names it. That is
+the one place where "the destination never appears in a Solana transaction" is currently a
+statement about the record rather than about the code.
 
 How strong the break is depends on the pool's anonymity set, on the orchestrator not
 leaking the mapping it is given in step 2, and on five side channels. That is the subject
@@ -88,24 +95,34 @@ of [the privacy model](02-privacy-model.md), which you must read before claiming
 
 ### What is actually built
 
-**Every step is wired. No step has been run end to end against a live network.** Those
-are different claims and the difference is the whole status of this project: there is no
-longer a missing function anywhere in the pipeline, and there is also not one landed
-flow. Where each step stands:
+**This document describes the CCTP route, which is wired end to end and has never
+completed a run.** A second route — the **filler** route — was added on 2026-11-28 and is
+the one that works. It is not a variant of the table below; it replaces the settlement
+leg. See [ADR-0011](adr/0011-filler-settlement-route-for-devnet.md),
+[ADR-0012](adr/0012-filler-direct-delivery.md) and
+[privacy model §8](02-privacy-model.md), and read this section knowing which route is
+which.
 
-|   # | Step         | Code                                                    | Live evidence                                             |
-| --: | ------------ | ------------------------------------------------------- | --------------------------------------------------------- |
-|   1 | DEPOSIT      | ✅ built by the orchestrator, signed in the browser     | ⬜ none — **OQ-1**                                        |
-|   2 | INTENT       | ✅ `POST /v1/intent`, preflights before returning       | ⏳ runs locally; the destination is **not** encrypted yet |
-|   3 | REDISTRIBUTE | ✅ built by the orchestrator, same approval as step 1   | ⬜ none — **OQ-1**                                        |
-|   4 | UNSHIELD     | ✅ `FlowEngine.stepUnshield`, gasless                   | ⬜ none — **OQ-1**                                        |
-|   5 | BRIDGE       | ✅ instruction + `submitBridge`, sponsor pays           | ⏳ devnet simulation clean; **no burn** — **OQ-2**        |
-|   6 | POLL         | ✅ `waitForCredit` on the relay                         | ⬜ nothing to poll yet                                    |
-|   7 | FORWARD      | ✅ static `usdSend`, contract pinned by type assertions | ⏳ signature server-confirmed; **no transfer** — **OQ-5** |
+|   # | Step, CCTP route | Code                                                    | Live evidence                                                  |
+| --: | ---------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
+|   1 | DEPOSIT          | ✅ built by the orchestrator, signed in the browser     | ✅ lands on `devnet-private`; devnet USDC accepted             |
+|   2 | INTENT           | ✅ `POST /v1/intent`, preflights before returning       | ⏳ runs; the destination is **not** encrypted by the browser   |
+|   3 | REDISTRIBUTE     | ✅ built by the orchestrator, same approval as step 1   | ❌ **fails on devnet** — `custom program error: 0x1`, **OQ-1** |
+|   4 | UNSHIELD         | ✅ `FlowEngine.stepUnshield`, gasless                   | ⬜ never reached — step 3 fails first                          |
+|   5 | BRIDGE           | ✅ instruction + `submitBridge`, sponsor pays           | ⏳ devnet simulation clean; **no burn** — **OQ-2**             |
+|   6 | POLL             | ✅ `waitForCredit` on the relay                         | ⬜ nothing to poll yet                                         |
+|   7 | FORWARD          | ✅ static `usdSend`, contract pinned by type assertions | ✅ **accepted on HL testnet** via the filler route — **OQ-5**  |
 
-Read "wired, not live-verified" everywhere this document says a step works. What would
-verify each one is named in [open questions](03-open-questions.md); the short version is
-one devnet flow with a landed burn.
+**Step 3 is the one that matters.** The confidential `ephemeral → ephemeral` hop — the
+whole reason this product exists — does not execute on devnet: the depositor's private
+balance reads 0 after a landed DEPOSIT. That is why the filler route exists, and why it
+uses MagicBlock's private **`base → base`** transfer instead, which does work and was
+measured to split into A→vault and validator→recipient with neither transaction naming the
+other party.
+
+So the honest summary of this document: **the architecture below is the design, verified in
+code and unverified on a chain past step 1.** The architecture that has moved money is in
+ADR-0011 and ADR-0012.
 
 Step 2 is the one asymmetry worth stating twice: the orchestrator can decrypt an ECIES
 intent, and **the browser does not encrypt one** — `apps/web` has no ECIES dependency — so
@@ -319,15 +336,18 @@ mainnet before Circle will deposit to it — even during a testnet rehearsal.
 
 All of these are **runs and decisions, not unwritten code** — except the last two rows.
 
-| Gap                                             | Tracking                                                          |
-| ----------------------------------------------- | ----------------------------------------------------------------- |
-| No landed CCTP burn (the instruction is built)  | **OQ-2** ⏳                                                       |
-| No accepted `usdSend` (the signature is proven) | **OQ-5** ⏳                                                       |
-| No private round trip on devnet                 | **OQ-1**                                                          |
-| `sendTo: "ephemeral"` submission routing        | **OQ-1**                                                          |
-| Testnet `CctpForwarder` **unverifiable so far** | **OQ-3** — a live check was attempted and could not reach the RPC |
-| No escape hatch if the orchestrator dies        | **OQ-6** — blocks any mainnet run                                 |
-| TEE-derived keys across a redeploy              | **OQ-7**                                                          |
-| Orchestrator not deployed to TDX                | [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md)             |
-| `rescue` command for stranded private balances  | [roadmap](07-roadmap.md)                                          |
-| `packages/core`'s `submitBridge` still a stub   | [`packages/core/README.md`](../packages/core/README.md)           |
+| Gap                                                            | Tracking                                                          |
+| -------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **`ephemeral → ephemeral` REDISTRIBUTE fails on devnet**       | **OQ-1** ❌ — the CCTP route's step 3; blocks that route entirely |
+| No landed CCTP burn (the instruction is built)                 | **OQ-2** ⏳                                                       |
+| Testnet `CctpForwarder` **unverifiable so far**                | **OQ-3** — a live check was attempted and could not reach the RPC |
+| No escape hatch if the orchestrator dies                       | **OQ-6** — blocks any mainnet run, on **both** routes             |
+| TEE-derived keys across a redeploy                             | **OQ-7**                                                          |
+| Orchestrator not deployed to TDX; `isHardwareBacked` false     | [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md)             |
+| **The browser does not ECIES-encrypt the destination**         | [privacy model §2](02-privacy-model.md) — plaintext over TLS      |
+| **Amounts and timing are uncorrelated by nothing**             | [§3.2, §3.3](02-privacy-model.md) — standardised amounts not done |
+| **Anonymity set unmeasured; 1 on the direct filler variant**   | [§3.4](02-privacy-model.md)                                       |
+| **Out-of-band refunds re-link A and the filler on the ledger** | [§3.6](02-privacy-model.md) — operational, ten-minute fix         |
+| `rescue` command for stranded private balances                 | [roadmap](07-roadmap.md) — 5 devnet USDC are currently stuck      |
+| `packages/core`'s `submitBridge` still a stub                  | [`packages/core/README.md`](../packages/core/README.md)           |
+| Filler route is custodial and devnet-only by design            | [ADR-0011](adr/0011-filler-settlement-route-for-devnet.md)        |
