@@ -41,34 +41,61 @@ flowchart LR
     Relay -- "7. usdSend" --> Dest
 ```
 
-**The diagram above is now what the code does and not yet what has happened.** All seven
-steps are wired: the orchestrator builds steps 1 and 3 for the browser, drives 4–7 itself,
-and names the relay in the CCTP hook. **No flow has run against a live network** — no burn
-has landed and no `usdSend` has been accepted. See [Status](#status), which separates
-"written" from "observed", because for a privacy product only the second column is a
-claim.
+**There are two routes to HyperCore, and only one of them has ever run.** The diagram
+above is the **CCTP route** — the mainnet design. A second route, added for devnet, is
+the one that works today:
 
-**Privacy guarantee, as designed**: an on-chain observer sees `Pool -> FreshWallet -> Relay`
-and `Relay -> Destination`, but **cannot link** your funding wallet to your trading account.
-The destination is ECIES-encrypted to a key that exists only inside the enclave, so nobody
-on the path can read it — not a proxy, not the host, not us.
+| Route                                          | State                                                                                                          |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Filler** (devnet, `LETHE_SETTLEMENT=filler`) | ✅ **runs end to end.** Solana devnet → Hyperliquid testnet, one wallet approval, **6.5 s** signature → credit |
+| **CCTP** (the mainnet design, default)         | ⬜ wired end to end, **never completed a run.** Blocked by **OQ-1** and **OQ-2**                               |
 
-**Privacy guarantee, as built today**: the confidential hop is implemented, so the
-funding-wallet link is broken **in the code** — and unobserved on chain, because no flow
-has yet run against a live network (OQ-1). The destination stays out of the burn **on the
-orchestrator path** — step 5 passes the relay, and your account is reached by a HyperCore-internal
-`usdSend` at step 7. Two caveats, and neither is small:
+The filler route folds steps 1 and 3 into a single MagicBlock private `base → base`
+transfer and replaces the burn with a **filler** — an account that pays your destination
+on Hyperliquid from its own inventory and is repaid on Solana. See
+[ADR-0011](docs/adr/0011-filler-settlement-route-for-devnet.md) and
+[ADR-0012](docs/adr/0012-filler-direct-delivery.md), which measures the three-transaction
+direct variant.
 
-- **Nothing has been observed on chain.** The burn is built and simulated, never
-  submitted. Until one lands, "the destination never appears on Solana" is a property of
-  the code and not of the record.
+The CCTP route's two blockers are specific: its `ephemeral → ephemeral` REDISTRIBUTE
+fails on devnet with `custom program error: 0x1` (**OQ-1**), and no burn has ever landed
+(**OQ-2**). Both are measured, not assumed.
+
+**Privacy guarantee, as designed**: an on-chain observer sees two disconnected halves and
+**cannot link** your funding wallet to your trading account. The destination is
+ECIES-encrypted to a key that exists only inside the enclave, so nobody on the path can
+read it — not a proxy, not the host, not us.
+
+**Privacy guarantee, as observed — filler route, devnet, 2026-11-28.** This is the column
+that counts, and it is now non-empty:
+
+- **No transaction in the flow names both your wallet and the recipient.** Your
+  transaction names you and MagicBlock's vault; the delivery is paid by MagicBlock's own
+  validator and does not name you; zero address-lookup tables, so nothing is hidden in a
+  table. Verified on chain across every run, and enforced in code — the orchestrator
+  **refuses** a transaction from MagicBlock that names the recipient, lookup tables
+  included.
+- **Nothing on Solana names the destination.** On this route there is no `hookData` and no
+  burn, so the destination exists only in the intent and in the HyperCore `usdSend`.
+
+Four caveats, and none of them is small:
+
+- **The ledger is not the flow.** Recycling scarce devnet USDC between test runs wrote
+  **9 transactions that name both wallet A and the filler** (`filler → A`, 5 USDC, out of
+  band). The flow's own transactions are clean; the account histories are not. **Demo from
+  a wallet A that has never been refunded** — [privacy model §3.6](docs/02-privacy-model.md).
+- **The destination is not encrypted in transit yet.** The orchestrator can decrypt an
+  ECIES intent; `apps/web` has no ECIES dependency, so the destination arrives as
+  plaintext over TLS.
+- **No hardware.** `isHardwareBacked` is false everywhere this runs today, so whoever
+  operates the process can read the depositor→destination mapping.
 - **`pnpm cli plan` and `pnpm cli run` still name your destination** in `hookData`. The
   CLI uses the earlier local path, which never got a relay. If you demo from the CLI, the
   destination is public.
 
 [`docs/02-privacy-model.md` §7](docs/02-privacy-model.md) keeps a ledger of every claim
-and the exact thing that has to happen before we are allowed to make it. The relevant row
-says: a landed burn, not a diff.
+and the exact thing that has to happen before we are allowed to make it. Read it before
+saying anything about privacy.
 
 ## Step-by-Step Flow
 
@@ -102,15 +129,16 @@ the same key on restart instead of losing your funds.
 
 ## Architecture
 
-| Component        | Stack                                                        |
-| ---------------- | ------------------------------------------------------------ |
-| Confidential hop | MagicBlock Private Ephemeral Rollup, Intel TDX               |
-| Orchestrator     | Node 20 + TypeScript, Phala dstack CVM (Intel TDX)           |
-| Intent privacy   | ECIES to an enclave-derived secp256k1 key (`eciesjs`)        |
-| Bridge           | Circle CCTP V2 `depositForBurnWithHook`, `cctp-forward` hook |
-| Final hop        | Hyperliquid `usdSend`, EIP-712                               |
-| Attestation      | `@phala/dstack-sdk` TDX quote + Solana on-chain verifier     |
-| CLI              | Dependency-free arg parsing, `tsx`                           |
+| Component        | Stack                                                           |
+| ---------------- | --------------------------------------------------------------- |
+| Confidential hop | MagicBlock Private Payments, Intel TDX                          |
+| Orchestrator     | Node 20 + TypeScript, Phala dstack CVM (Intel TDX)              |
+| Intent privacy   | ECIES to an enclave-derived secp256k1 key (`eciesjs`)           |
+| Settlement       | **filler** (devnet, runs) or **CCTP** (mainnet design, default) |
+| Bridge, CCTP     | Circle CCTP V2 `depositForBurnWithHook`, `cctp-forward` hook    |
+| Final hop        | Hyperliquid `usdSend`, EIP-712                                  |
+| Attestation      | `@phala/dstack-sdk` TDX quote + Solana on-chain verifier        |
+| CLI              | Dependency-free arg parsing, `tsx`                              |
 
 No custom on-chain program. Lethe composes existing infrastructure and owns the
 orchestration, the safety rails, and the UX — see
@@ -134,11 +162,13 @@ source there is a guess.
 
 ## Features
 
-- **Unlinkable HL deposits** — deposit to the pool, the enclave redistributes to a fresh wallet, bridges via CCTP, and forwards internally on HyperCore
-- **Encrypted intent** — the destination is ECIES-encrypted to an enclave-only key, so it never enters a transaction or a log
-- **Hardware-backed orchestration** — Intel TDX via Phala dstack; keys derived in-enclave, relay key supplied as a sealed secret
-- **On-chain attestation** — the TDX measurement is verifiable on Solana, so the privacy claim is checkable rather than asserted
+- **No on-chain link, measured** — on the filler route, no transaction in the flow names both your wallet and the recipient, and nothing on Solana names the destination. Verified on devnet, and refused in code if MagicBlock ever changes that
+- **One wallet approval** — a single signature covers the whole flow; the orchestrator drives the rest
+- **Two settlement routes, one code path** — `filler` for devnet (needs nothing on Hyperliquid mainnet), `cctp` for the mainnet design. The flow record, API and UI are shared
+- **Encrypted intent** — the orchestrator decrypts an ECIES destination with an enclave-only key. The browser does not encrypt yet, so today this protects at rest, not in transit
+- **Hardware-backed orchestration** — Intel TDX via Phala dstack; keys derived in-enclave, relay key supplied as a sealed secret. **Not yet deployed**
 - **Silent-failure guard** — CCTP deposits to a non-existent HyperCore account are unrecoverable, so `preflight` is a compile-time requirement on the burn path, not a convention
+- **Fund-safety discipline in code** — every signature is persisted before its transaction is sent, so an ambiguous failure never offers the user a second transfer; steps that submit are never retried automatically
 - **Three TEE modes** — `mock` for unit tests, `simulator` for local dev, `dstack` for production, all on one code path
 
 ## Project Structure
@@ -148,15 +178,17 @@ lethe/
 ├── apps/
 │   ├── cli/                # doctor, preflight, quote, plan, run (run stops at step 5)
 │   ├── orchestrator/       # steps 2 and 4-7, builds 1 and 3 + the TDX client
+│   │   ├── src/filler.ts         # the devnet route: quote, inventory, settle, guards
 │   │   ├── Dockerfile
 │   │   ├── docker-compose.yml    # local dstack simulator
 │   │   └── dstack-compose.yml    # Phala Cloud deployment
 │   └── web/                # demo UI — one-popup deposit, live pipeline view
+│       └── src/lib/settlement.ts # which route this build drives
 ├── packages/
 │   ├── config/             # verified addresses, env, money math
-│   ├── magicblock/         # Private Payments client (steps 1, 3, 4)
+│   ├── magicblock/         # Private Payments client (deposit, transfer, withdraw)
 │   ├── cctp/               # hook encoding, fee quotes, bridge plan (step 5)
-│   ├── hyperliquid/        # preflight + credit polling (steps 6, 7)
+│   ├── hyperliquid/        # preflight, usdSend, credit polling (steps 6, 7)
 │   └── core/               # pipeline sequencing, guardrails, typed errors
 ├── spikes/                 # one network experiment per open question
 └── docs/                   # architecture, privacy model, ADRs, runbook
@@ -176,12 +208,24 @@ pnpm cli plan --recipient 0xYourHyperliquidAddress --amount 10   # dry run
 ```
 
 The actual flow runs through the orchestrator and the UI, not `cli run` — one wallet
-popup covers steps 1 and 3, and the orchestrator drives 4–7:
+popup covers the whole flow, and the orchestrator drives the rest:
 
 ```bash
 pnpm orchestrator              # :8787  (needs LETHE_TEE_MODE=mock + LETHE_TEE_MOCK_SEED)
 pnpm --filter @lethe/web dev   # :5173  talks to the above
 ```
+
+**To run the route that actually works**, set the filler route on both sides — they must
+agree, and the page refuses a mismatch it reads from `GET /v1/health`:
+
+```bash
+LETHE_SETTLEMENT=filler        LETHE_FILLER_DIRECT=true        # orchestrator
+VITE_LETHE_SETTLEMENT=filler   VITE_LETHE_FILLER_DIRECT=true   # web
+```
+
+It needs a filler funded on Hyperliquid **testnet** and a destination that exists there —
+no mainnet account anywhere. The full setup, including the two traps that make the
+inventory read zero, is in [the runbook](docs/04-demo-runbook.md#the-filler-route--devnet-no-hyperliquid-mainnet-account-needed).
 
 `pnpm cli run` still stops at step 5: it uses the earlier local path in
 `packages/core`, whose bridge submission is a stub. See
@@ -202,29 +246,37 @@ phala verify <cvm-id>
 
 ## Status
 
-**Written ≠ observed.** The pipeline is wired end to end and **has never completed a run
-against a live network.** Both halves of that sentence are load-bearing.
+**Written ≠ observed.** The second column is the only one that is a claim. As of
+**2026-11-29** it is no longer empty: the filler route has completed real flows, and the
+CCTP route still has not.
 
-| Written                                                                     | Observed on a live network                                |
-| --------------------------------------------------------------------------- | --------------------------------------------------------- |
-| ✅ Verified constants for every external contract, program and endpoint     | ✅ Circle's fee API, both environments (**OQ-4**)         |
-| ✅ `cctp-forward` hook encoder, asserted offset-by-offset against the spec  | —                                                         |
-| ✅ Preflight gate, typed so the burn path cannot compile without it         | —                                                         |
-| ✅ Fee quoting and `maxFee` math                                            | ✅ matched live quotes to within 4 base units             |
-| ✅ `depositForBurnWithHook` instruction assembly                            | ⏳ devnet simulation clean, **no burn landed** (**OQ-2**) |
-| ✅ Orchestrator service — steps 2 and 4–7, durable flow store, resume       | ⬜ no flow has run (**OQ-1**)                             |
-| ✅ `usdSend` for step 7, called statically, contract pinned by the compiler | ⏳ signature server-confirmed, **no transfer** (**OQ-5**) |
-| ✅ HyperCore credit polling                                                 | ⬜ nothing to poll yet                                    |
-| ✅ TDX client — key derivation, intent decryption, attestation              | ⬜ never run on real hardware                             |
-| ✅ Demo UI — one-popup deposit, live pipeline view, devnet faucet           | ⬜ nobody has opened it in a real browser                 |
-| —                                                                           | ❓ **four open questions** need a network experiment      |
+| Written                                                                      | Observed on a live network                                                |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| ✅ Verified constants for every external contract, program and endpoint      | ✅ Circle's fee API, both environments (**OQ-4**)                         |
+| ✅ Fee quoting and `maxFee` math                                             | ✅ matched live quotes to within 4 base units                             |
+| ✅ **Filler route — one private transfer, settle, inventory check, forward** | ✅ **end to end, devnet → HL testnet, 6.5 s, several runs**               |
+| ✅ `usdSend` for step 7, called statically, contract pinned by the compiler  | ✅ **accepted on HL testnet; destination credited** (**OQ-5**)            |
+| ✅ MagicBlock private `base → base` transfer                                 | ✅ delivered by MagicBlock's validator, recipient absent from A's tx      |
+| ✅ Demo UI — one-popup deposit, live pipeline view, devnet faucet            | ✅ production build driven end to end in a real browser                   |
+| ✅ MagicBlock `devnet-private` DEPOSIT                                       | ✅ lands, devnet USDC accepted                                            |
+| ✅ `cctp-forward` hook encoder, asserted offset-by-offset against the spec   | —                                                                         |
+| ✅ Preflight gate, typed so the burn path cannot compile without it          | —                                                                         |
+| ✅ `depositForBurnWithHook` instruction assembly                             | ⏳ devnet simulation clean, **no burn landed** (**OQ-2**)                 |
+| ✅ CCTP route — `ephemeral → ephemeral` REDISTRIBUTE                         | ❌ **fails on devnet** (`custom program error: 0x1`) — **OQ-1**           |
+| ✅ TDX client — key derivation, intent decryption, attestation               | ⬜ **never run on real hardware**; `isHardwareBacked` false everywhere    |
+| ✅ ECIES intent decryption, orchestrator side                                | ⬜ the browser does not encrypt — plaintext over TLS                      |
+| ✅ HyperCore credit polling                                                  | ⬜ CCTP route only; nothing to poll yet                                   |
+| —                                                                            | ❓ **four open questions** remain: **OQ-1**, **OQ-3**, **OQ-6**, **OQ-7** |
 
 Anything ❓ or ⏳ is **not** a known quantity. It does not go in a pitch until the matching
 spike has run and [docs/03-open-questions.md](docs/03-open-questions.md) records the raw
 output. A merged pull request is not a result.
 
-The one that would move everything: **a single completed devnet flow with a landed burn.**
-It is what OQ-1, OQ-2 and OQ-5 are all waiting on.
+**What the first end-to-end run did not unlock.** Mainnet is still out of scope: **OQ-6**
+(no escape hatch if the orchestrator dies mid-flow) blocks it, `usdSend` refuses mainnet by
+design, and the filler route refuses mainnet at config load. **OQ-3** — the unverified
+testnet `CctpForwarder` — is untouched by the filler route because that route never burns,
+and remains the one unknown whose failure mode is unrecoverable loss.
 
 ## What Lethe Is Not
 
@@ -233,13 +285,18 @@ A privacy product that overclaims is worse than one that underdelivers, so:
 - **Not anonymity.** Using Lethe is itself public.
 - **Not zero-knowledge.** It is a TEE — hardware isolation, a different and weaker
   guarantee than a proof.
-- **Not trustless.** MagicBlock, Circle, Intel and our own orchestrator are all inside
-  the trust boundary.
-- **Not custody-free.** The orchestrator holds your funds between steps 3 and 7.
-- **Not proven destination-private.** The orchestrator's burn names a relay rather than
-  your address, so the leak is closed _in the code_ — but no burn has landed, and the CLI
-  path still puts your address in the hook. Claim the code, not the chain.
-- **Not demonstrated.** Nothing in this repo has moved USDC through all seven steps.
+- **Not trustless.** MagicBlock, Circle, Intel, our own orchestrator — and on the filler
+  route the **filler**, which sees both ends — are all inside the trust boundary.
+- **Not custody-free.** The orchestrator holds your funds between steps 3 and 7; on the
+  filler route the filler holds them between delivery and forward. **OQ-6** applies to
+  both and has no answer.
+- **Not hardware-protected.** `isHardwareBacked` is false everywhere this runs today. Two
+  of the three TEE modes provide no privacy at all.
+- **Not amount- or timing-private.** Every hop carries the same number, seconds apart. The
+  mechanism is sound; the demo configuration is maximally correlatable, and the anonymity
+  set has never been measured. On the direct variant it is **1** — one flow runs at a time.
+- **Not demonstrated on mainnet, and not on the CCTP route.** One route has run, on
+  devnet, against Hyperliquid testnet. No burn has ever landed and no mainnet flow exists.
 
 The full version, including the side channels that can undo the flow and the exact
 sentences we are allowed to say, is in

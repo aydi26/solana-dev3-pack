@@ -20,12 +20,22 @@ Read in this order if you are new. Jump straight to §3 if you are picking up wo
 
 ## The state of the pipeline, in one line
 
-**Every step is wired; no flow has run against a live network.** There is no missing
-function left in the pipeline — the orchestrator drives steps 2 and 4–7, builds steps 1
-and 3 for the browser, and the burn instruction and `usdSend` both exist — and there is
-also no landed burn (**OQ-2**), no accepted forward (**OQ-5**), and no private round trip
-(**OQ-1**). Devnet is the only supported target; mainnet is gated on **OQ-6**. No doc here
-may read otherwise.
+**Two routes. The filler route runs end to end on devnet; the CCTP route never has.**
+
+- **Filler** (`LETHE_SETTLEMENT=filler`, devnet) — ✅ completed flows, Solana devnet →
+  Hyperliquid testnet, one signature, 6.5 s on the direct variant, re-verified against the
+  ledger on 2026-11-29. [ADR-0011](adr/0011-filler-settlement-route-for-devnet.md),
+  [ADR-0012](adr/0012-filler-direct-delivery.md).
+- **CCTP** (default, the mainnet design) — ⬜ wired, never completed. Its
+  `ephemeral → ephemeral` REDISTRIBUTE fails on devnet (**OQ-1**) and no burn has landed
+  (**OQ-2**).
+
+So **"it works end to end" is only sayable with the route named.** Devnet is the only
+supported target; mainnet is gated on **OQ-6** for both routes. Four unknowns remain:
+**OQ-1**, **OQ-3**, **OQ-6**, **OQ-7**. No doc here may read otherwise.
+
+And one property that is true per-flow but **false of the rehearsal accounts**: see
+[privacy model §3.6](02-privacy-model.md) before claiming anything about what is on chain.
 
 Say **"wired, not live-verified"** and name what would verify it. "It works" is a
 different sentence from "the code is complete", and only the second one is available.

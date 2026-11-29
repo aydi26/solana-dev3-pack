@@ -79,15 +79,16 @@ Hosting is still any static host. `pnpm --filter @lethe/web build` produces
 
 ## What is built
 
-| Build step                    | State | Notes                                                                      |
-| ----------------------------- | ----- | -------------------------------------------------------------------------- |
-| 1. Preflight input            | done  | Checks on blur, renders the verdict inline, refuses visibly                |
-| 2. Fee breakdown              | done  | Live `quoteFees`, five lines, net amount as the headline                   |
-| 3. Observer-vs-reality view   | done  | Always on screen; a labelled dry run until a real flow takes it over       |
-| 4. Wallet connect + faucet    | done  | Phantom/Solflare, faucet posts to the orchestrator                         |
-| 5. Team, resources, nav       | done  | Ported design, Lethe content                                               |
-| 6. Steps 1–3 from the browser | done  | One `signAllTransactions` popup, submitted through the orchestrator        |
-| Execution of steps 4–7        | done  | Driven by the orchestrator's engine; **no flow has run on a live network** |
+| Build step                    | State | Notes                                                                                          |
+| ----------------------------- | ----- | ---------------------------------------------------------------------------------------------- |
+| 1. Preflight input            | done  | Checks on blur, renders the verdict inline, refuses visibly                                    |
+| 2. Fee breakdown              | done  | Live `quoteFees`, five lines, net amount as the headline                                       |
+| 3. Observer-vs-reality view   | done  | Always on screen; a labelled dry run until a real flow takes it over                           |
+| 4. Wallet connect + faucet    | done  | Phantom/Solflare, faucet posts to the orchestrator                                             |
+| 5. Team, resources, nav       | done  | Ported design, Lethe content                                                                   |
+| 6. Steps 1–3 from the browser | done  | One `signAllTransactions` popup, submitted through the orchestrator                            |
+| Execution of steps 4–7        | done  | Driven by the orchestrator's engine. ✅ complete flows on the filler route; ⬜ never on CCTP   |
+| 7. Filler route + direct      | done  | `VITE_LETHE_SETTLEMENT`, `VITE_LETHE_FILLER_DIRECT`; refuses a mismatch read from `/v1/health` |
 
 The burn plan is built with `buildBridgePlan` — the same function the CLI uses —
 so the UI inherits every invariant: preflight proof required, EVM address

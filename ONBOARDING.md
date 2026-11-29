@@ -337,16 +337,23 @@ user's money sitting in the relay.
 
 Ranked by probability × visibility, not by how severe the label looks.
 
-**1. The flow has never run, and the stage is the worst place to find out why.** Every
-step is wired — which means the first real execution of the CCTP burn and of `usdSend`
-happens the first time someone presses the button, and it should happen in a rehearsal.
-Compounding it: the relay has real-money lead time and cannot be fixed on the day, and
-spike 03 (the testnet forwarder) **was attempted and could not reach the RPC**, so the
-address `mintRecipient` points at is still unverified. Mitigation: activate the relay
-today; find a working HyperEVM testnet RPC and finish spike 03 before any testnet bridge;
-rehearse a full devnet run and record it; script the narration to what actually worked,
-with the recording open in a second tab, tested on the presenting machine at the venue's
-resolution.
+**1. A judge opens an explorer on wallet A and finds the link you said was not there.**
+This is now the top risk, and it is the cheapest to fix. The flow's transactions are clean
+— verified on chain, every run — but the rehearsal accounts carry **9 transactions naming
+both wallet A and the filler**, from recycling scarce devnet USDC between tests. An
+observer cannot distinguish that from the real thing, and
+[`docs/09-funding.md`](docs/09-funding.md) itself predicts that if a judge checks one
+thing on chain, it will be this. Mitigation: **present from a wallet A the filler has
+never paid**, and never recycle into it. Ten minutes.
+[Privacy model §3.6](docs/02-privacy-model.md).
+
+**1b. Demoing the wrong route.** The **filler** route has completed real flows; the
+**CCTP** route has never completed one and would submit its first burn on stage. Set
+`LETHE_SETTLEMENT=filler` and `VITE_LETHE_SETTLEMENT=filler` deliberately — the page
+refuses a mismatch, so a half-set pair fails loudly rather than quietly, which is the good
+outcome. Spike 03 (the testnet forwarder) **was attempted and could not reach the RPC**, so
+`mintRecipient` is still pointed at an unverified address; that is one more reason the CCTP
+route is not the demo.
 
 **2. A judge clicks the faucet button, or the deposit button, and gets a red error.** The
 faucet's three defects were fixed in #11 and the page now has a second interactive path —
@@ -366,11 +373,22 @@ with the **built** bundle, not with `vite dev`.
 
 ---
 
-## One thing we have not done
+## Things we have not done
 
-**Nobody has opened this app in a real browser.** Everything is verified by production
-build, `tsc --noEmit`, ESLint and `vite preview` returning 200. That is not the same thing.
+**No phone has opened this app.** The **desktop** production build has now been driven end
+to end in a real browser, through a complete filler flow. The mobile breakpoint has only
+ever been checked statically.
 
-If you do one favour on your first day: run it, click everything, and write down what you
-see. No amount of static checking closes that gap, and you are the first person with fresh
-eyes.
+**No mainnet anything**, and that is deliberate: **OQ-6** has no answer, `usdSend` refuses
+mainnet by design, and the filler route refuses it at config load.
+
+**The orchestrator has never run on real TDX.** `isHardwareBacked` is false everywhere, so
+whoever operates the process can read the depositor→destination mapping. Do not describe a
+`mock`-mode run as protected by hardware.
+
+**The browser does not encrypt the destination.** The orchestrator can decrypt an ECIES
+intent; `apps/web` has no ECIES dependency, so the destination crosses as plaintext over
+TLS. This is a port that was never done, not a problem without a solution.
+
+If you do one favour on your first day: run it on a phone, click everything, and write down
+what you see.

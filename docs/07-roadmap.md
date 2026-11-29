@@ -20,12 +20,26 @@ The cheapest unknown, OQ-4, was already retired during preparation — it was on
 Apply the same instinct to the rest: do the free check before the expensive one. **OQ-3**
 and **OQ-7** are the next two freebies.
 
-**Status note, 2026-11-27 — the plan below is mostly built and mostly unrun.** Day 2's
-code tasks have landed: the instruction builder, the sponsor fee payer, the orchestrator
-service, steps 1 and 3 from the browser in one popup, and the UI that shows all seven.
-What has **not** happened is a single spike. So the sequencing inverted: this was written
-expecting unknowns to gate code, and instead the code arrived first and the unknowns are
-all that is left. Re-read day 1 as the whole of the remaining critical path.
+**Status note, 2026-11-29 — the headline goal is met, by a route this plan did not
+foresee.** The definition of success below is "one successful end-to-end run on devnet,
+recorded". That exists: several of them, on the **filler route**
+([ADR-0011](adr/0011-filler-settlement-route-for-devnet.md),
+[ADR-0012](adr/0012-filler-direct-delivery.md)), Solana devnet → Hyperliquid testnet, one
+signature, 6.5 s on the direct variant. Re-verified against the devnet ledger on
+2026-11-29.
+
+**What this plan got wrong, usefully.** It assumed the unknowns would gate the code. The
+opposite happened: the code landed first, and then the spikes revealed that **the planned
+route does not work** — the CCTP route's `ephemeral → ephemeral` REDISTRIBUTE fails on
+devnet (OQ-1) and needs a Hyperliquid _mainnet_ account nobody had. The filler route was
+not in any version of this document. It exists because running the spikes forced a
+redesign on day 2, which is exactly what "retire the unknowns before building on them" was
+supposed to buy, arriving later than hoped and still in time.
+
+**So read the tables below as a record, not a plan.** The remaining critical path on day 3
+is rehearsal and narration, plus one ten-minute operational fix:
+[privacy model §3.6](02-privacy-model.md) — rehearse from a wallet A the filler has never
+paid, or the demo's on-chain story has a direct `filler → A` edge in it.
 
 ---
 
@@ -33,16 +47,24 @@ all that is left. Re-read day 1 as the whole of the remaining critical path.
 
 Goal by end of day: **we know whether the architecture works.**
 
-| #   | Task                                                  | Why                                                                                                                                                         | Blocks               |
-| --- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| 1   | **Spike OQ-3** — verify the testnet forwarder         | Two minutes; prevents an unrecoverable loss. **Attempted 2026-11-27 and the RPC did not answer** — budget for finding another one.                          | any testnet bridge   |
-| 2   | **Spike OQ-7** — do TEE-derived keys survive redeploy | Free, one trivial deployment; getting it backwards loses a relay                                                                                            | ADR-0009 key loading |
-| 3   | **Spike OQ-1** — MagicBlock devnet round trip         | Steps 1, 3 and 4 — most of the product, and none of it has run                                                                                              | everything           |
-| 4   | **Spike OQ-2** — land a burn, not a simulation        | The instruction is built and simulates clean. What is missing is a transaction on the ledger.                                                               | step 5               |
-| 5   | **Spike OQ-5** — `usdSend` from a relay stand-in      | **Urgent for a new reason:** step 7 now calls `usdSend` for real, so without this the first live FORWARD happens with a user's money in the relay. ~2 USDC. | step 7               |
-| 6   | **Pre-activate the relay on Hyperliquid mainnet**     | Circle refuses deposits to it otherwise, even on testnet                                                                                                    | the demo             |
-| 7   | Paid RPC endpoint configured                          | Public endpoints will rate-limit the demo                                                                                                                   | the demo             |
-| 8   | **Decide OQ-6** — the escape hatch                    | Not a spike, a decision. Gates mainnet entirely.                                                                                                            | any mainnet run      |
+| #   | Task                                                  | Outcome                                                                                                                                                                    |
+| --- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Spike OQ-3** — verify the testnet forwarder         | ❓ **still open.** Attempted; `rpc.hyperliquid-testnet.xyz/evm` answered HTTP 000. Now moot for the demo — the filler route never burns — and still blocks any CCTP bridge |
+| 2   | **Spike OQ-7** — do TEE-derived keys survive redeploy | ❓ **not run.** Mitigated by design (relay key is a sealed secret, not derived), so it never became blocking                                                               |
+| 3   | **Spike OQ-1** — MagicBlock devnet round trip         | ⏳ **partly answered, and it reshaped the project.** DEPOSIT lands, devnet USDC accepted, the login 422 was ours and is fixed. **`ephemeral → ephemeral` fails (`0x1`)**   |
+| 4   | **Spike OQ-2** — land a burn, not a simulation        | ⏳ **no burn landed.** Simulation stays clean. Superseded for the demo by the filler route                                                                                 |
+| 5   | **Spike OQ-5** — `usdSend` from a relay stand-in      | ✅ **confirmed on HL testnet.** Accepted repeatedly; destination credited. Two traps found: `usdSend` spends the **perp** balance, and the destination must already exist  |
+| 6   | **Pre-activate the relay on Hyperliquid mainnet**     | ⬜ **not done, and no longer needed for the demo** — the filler route needs nothing on mainnet. Still required before any CCTP run                                         |
+| 7   | Paid RPC endpoint configured                          | ⬜ open. Public devnet held up through the rehearsals, but it is the obvious thing to throttle live                                                                        |
+| 8   | **Decide OQ-6** — the escape hatch                    | ❓ **undecided, and still gates mainnet entirely.** Durable store + resume is implemented; the lost-measurement and orchestrator-gone cases are not                        |
+
+**The decision point this table was built around fired, and the answer was neither branch
+that was written down.** The plan said: if OQ-2 fails, switch to Arbitrum; if OQ-5 fails,
+drop the relay. What actually happened is that **OQ-1 failed** — the hop before the bridge
+— and the fix was to replace the whole settlement leg with a filler, keeping the private
+transfer that does work (`base → base`). Worth remembering next time: the pre-written
+fallbacks covered the risks that were legible, and the one that bit was the step everybody
+assumed was the safe part.
 
 **Two decision points, both at the end of day 1. Neither can wait until day 3.**
 
@@ -74,20 +96,28 @@ there are two of you.
 
 Goal by end of day: **one successful end-to-end run on devnet, and a UI that shows it.**
 
-| #   | Task                                               | State                                                                                        |
-| --- | -------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| 1   | Implement `buildDepositForBurnWithHookInstruction` | ✅ done; ported, not re-derived. Devnet simulation clean, **no burn landed**.                |
-| 2   | Sponsor fee payer for the bridge transaction       | ✅ done in `FlowEngine.submitBridge`, with the fresh-wallet-is-not-fee-payer assertion       |
-| 3   | Route `sendTo: "ephemeral"` correctly              | ⬜ still blocked on OQ-1 — nobody has confirmed where those transactions go                  |
-| 4   | **Orchestrator service — steps 2, 6, 7**           | ✅ done, plus 4, 5 and the durable flow store. Wired, not live-verified.                     |
-| 5   | **First successful end-to-end run on devnet**      | ⬜ **the milestone that matters, and the only one still open**                               |
-| 6   | `cli rescue` — withdraw a stranded private balance | ⬜ required before any mainnet run; needs the OQ-1 handshake to read a private balance       |
-| 7   | **Demo UI, steps 1–3**                             | ✅ done — one-popup deposit, live pipeline view, retry only when nothing was submitted       |
-| 8   | Amount rounding to coarse denominations            | ⬜ cheap mitigation for [privacy model §3.2](02-privacy-model.md); also a good talking point |
+| #   | Task                                               | State                                                                                              |
+| --- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 1   | Implement `buildDepositForBurnWithHookInstruction` | ✅ done; ported, not re-derived. Devnet simulation clean, **no burn landed**.                      |
+| 2   | Sponsor fee payer for the bridge transaction       | ✅ done in `FlowEngine.submitBridge`, with the fresh-wallet-is-not-fee-payer assertion             |
+| 3   | Route `sendTo: "ephemeral"` correctly              | ⬜ still blocked on OQ-1 — nobody has confirmed where those transactions go                        |
+| 4   | **Orchestrator service — steps 2, 6, 7**           | ✅ done, plus 4, 5 and the durable flow store. Wired, not live-verified.                           |
+| 5   | **First successful end-to-end run on devnet**      | ✅ **done, on the filler route.** Several runs, devnet → HL testnet, one signature, 6.5 s          |
+| 6   | `cli rescue` — withdraw a stranded private balance | ⬜ still open, and now has a concrete claimant: 5 devnet USDC are stuck in the failed CCTP deposit |
+| 7   | **Demo UI, steps 1–3**                             | ✅ done — one-popup deposit, live pipeline view, retry only when nothing was submitted             |
+| 8   | Amount rounding to coarse denominations            | ⬜ **not done, and it is the cheapest privacy win left.** [§3.2](02-privacy-model.md)              |
 
-**What is left on day 2 is rows 3, 5, 6 and 8 — and row 5 is the one that counts.**
-Everything else on this table is code that exists and has never been executed against a
-network.
+**Row 5 is met and rows 3, 6 and 8 are not.** Row 3 is moot on the filler route, which
+never asks MagicBlock to route into the rollup — the orchestrator refuses a transfer whose
+`sendTo` is not `base`, rather than guessing. Rows 6 and 8 are genuine gaps, and row 8 is
+the one worth the remaining time: standardised amounts are a validation constraint, not an
+architecture change, and they close the side channel the demo is most exposed to.
+
+**One more thing landed on day 2 that this plan never listed**: a production bundle fix.
+The `vendor-misc` and `vendor-web3` chunks imported each other, so the deployed page died
+on load with "Cannot access 'x' before initialization" while `vite dev` — which does not
+split chunks — looked fine. Worth internalising: **the dev server is not the artefact you
+present.** Check the production build on the presenting machine.
 
 ### The TEE is day 2, and it is cheap
 
@@ -134,27 +164,44 @@ privacy at all, and a UI that looks identical in all three is a lie by omission.
 
 Goal: **a demo that cannot fail, because it has already succeeded twice.**
 
-| #   | Task                                                        |
-| --- | ----------------------------------------------------------- |
-| 1   | **Full devnet rehearsal.** A real run, not a dry run.       |
-| 2   | **Screen-record it.** Tested on the presentation machine.   |
-| 3   | Walk [the runbook](04-demo-runbook.md) checklist end to end |
-| 4   | Explorer tabs pre-opened; relay confirmed activated         |
-| 5   | Rehearse the _narration_, including the honest limits       |
-| 6   | Finalise README and submission                              |
-| 7   | Present                                                     |
+| #   | Task                                                                                       | State           |
+| --- | ------------------------------------------------------------------------------------------ | --------------- |
+| 0   | **Fresh wallet A, never paid by the filler** ([§3.6](02-privacy-model.md)) — do this first | ⬜ **blocking** |
+| 1   | **Full devnet rehearsal** on the filler route, direct variant. A real run, not a dry run   | ⬜              |
+| 2   | **Screen-record it.** Tested on the presentation machine, on the **production build**      | ⬜              |
+| 3   | Walk [the runbook](04-demo-runbook.md) checklist end to end                                | ⬜              |
+| 4   | Explorer tabs pre-opened — A's tx, the delivery, the HL destination                        | ⬜              |
+| 5   | Rehearse the _narration_, including the honest limits                                      | ⬜              |
+| 6   | Finalise README and submission                                                             | ✅ resynced     |
+| 7   | Present                                                                                    | ⬜              |
 
-**Do not write code on day 3** beyond fixing something the rehearsal breaks. The
-marginal feature is worth less than a rehearsed demo.
+**Row 0 is first for a reason.** The flow is clean and the rehearsal accounts are not; a
+judge who opens wallet A on an explorer sees `filler → A, 5 USDC` before they see anything
+the product does. It is the cheapest and highest-leverage task on this page.
+
+**Do not write code on day 3** beyond fixing something the rehearsal breaks. The marginal
+feature is worth less than a rehearsed demo. The one exception worth considering is
+standardised amounts (day 2, row 8), because it is a validation constraint rather than an
+architecture change and it closes the side channel the demo is most exposed to.
 
 A mainnet rehearsal is **not** on this list. It needs OQ-6 answered and a working devnet
 run first; the runbook's mainnet section says what else.
 
 ### Rehearse the limits out loud
 
-> "This is not anonymity. I used a privacy tool and that is public. And because I ran
-> the whole flow in sixty seconds for the demo, the amounts and timing line up — which
-> is the one way you could still correlate them."
+> "No transaction in that flow names both my wallet and the account that paid out — you
+> can check it on the explorer, and the orchestrator refuses to even hand the wallet a
+> transaction that would. What it does not hide: the amount is the same at every hop, the
+> whole thing took six seconds, and I was the only flow in the pool — so amount and timing
+> still line up. The mechanism is sound; this configuration is maximally correlatable. And
+> the filler sees both ends, so it is not trustless either."
+
+Three things in that paragraph are worth saying in that order: the property, checkable;
+the limits, volunteered; the trust assumption, named. It is longer than a slogan and it is
+the version that survives the follow-up question.
+
+**Say which route.** "It works end to end" is true of the filler route and false of CCTP.
+An unqualified version invites a judge to ask about the burn, and there is no burn.
 
 Volunteering this reads as competent. Getting caught overclaiming does not recover.
 Practice saying it as fluently as the pitch.
@@ -203,13 +250,21 @@ Saying no on day 0 is cheaper than saying no on day 2.
 
 Ranked. Each line is worth more than everything below it.
 
-1. **One successful end-to-end run on devnet, recorded.** Everything else is
-   commentary — and as of 2026-11-27 everything else is _done_, which makes this line the
-   entire remaining project rather than the top of a list.
-2. A UI that makes the privacy property legible to someone who has never heard of CCTP.
-3. An honest privacy model we can defend under questioning.
-4. The open questions resolved and documented — with pasted output, not merged branches.
-5. A repo a stranger can clone and run.
+1. ✅ **One successful end-to-end run on devnet, recorded.** Met on the filler route,
+   several times, and re-verified against the ledger rather than against the diff. Not met
+   on the CCTP route, which is the design the architecture doc leads with — so **say which
+   route** whenever this is claimed.
+2. ✅ **A UI that makes the privacy property legible.** One approval, a live pipeline view,
+   and the production build driven end to end in a real browser.
+3. ✅ **An honest privacy model we can defend under questioning** — and it earned its keep:
+   §3.6 exists because a sweep found the ledger contradicting a sentence four documents
+   were repeating. The model caught the project out, which is the only real test of one.
+4. ⏳ **The open questions resolved and documented.** OQ-4 and OQ-5 resolved with pasted
+   output; OQ-1 and OQ-2 partial; OQ-3, OQ-6 and OQ-7 still open and honestly marked.
+5. ✅ **A repo a stranger can clone and run** — with the filler route documented as the one
+   that works and CCTP as the mainnet design that does not yet.
 
-If only (1) happens, we have a real demo. If (2)–(5) happen without (1), we have a
-slideshow.
+**(1) happened, so there is a real demo rather than a slideshow.** What is left is not
+construction: it is rehearsing the narration, including the limits — and the one
+operational fix in §3.6, which costs ten minutes and without which the strongest claim in
+the pitch is contradicted by the first account history a judge opens.

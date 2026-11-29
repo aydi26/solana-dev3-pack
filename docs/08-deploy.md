@@ -95,8 +95,12 @@ If a key appears there, rotate it.
 - [ ] The orchestrator URL points at something that is actually running, or the faucet
       button shows a network error to every visitor
 - [ ] Opened on a phone. The widget has a mobile breakpoint since #12 and is usable at
-      390×844, but **nobody has opened this app in a real browser on any device** — know
-      what it looks like before a judge does.
+      390×844. The **desktop** production build has been driven end to end in a real
+      browser; no phone has — know what it looks like before a judge does.
+- [ ] **The production build, not `vite dev`.** PR #20 fixed a chunk cycle that blanked the
+      deployed page with "Cannot access 'x' before initialization" while the dev server
+      looked fine, because `vite dev` does not split chunks. The dev server is not the
+      artefact you present.
 
 ---
 

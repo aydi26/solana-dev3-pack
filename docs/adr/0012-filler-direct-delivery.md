@@ -71,10 +71,16 @@ Direct run: A's transaction
 filler, exactly as before after SETTLE; the window where it sat behind an orchestrator-held
 fresh-wallet key is gone.
 
-**Privacy is unchanged against an on-chain observer.** No transaction names both A and
-the filler, and nothing on Solana names the destination — the same claim as ADR-0011 with
-"the filler" in place of "the fresh wallet". Amounts and timing correlate exactly as much
-as before: they did not depend on F.
+**Privacy is unchanged against an on-chain observer.** **No transaction the flow creates**
+names both A and the filler, and nothing on Solana names the destination — the same claim
+as ADR-0011 with "the filler" in place of "the fresh wallet", and the same scope: it is
+about the flow's transactions, not the accounts' histories
+([privacy model §3.6](../02-privacy-model.md)). Amounts and timing correlate exactly as
+much as before: they did not depend on F.
+
+**And the anonymity set of a direct flow is 1 by construction.** One flow runs at a time,
+so during a demo there is nothing else in the window to be confused with. That is a cost
+of this ADR, not a pre-existing condition, and it belongs in the narration.
 
 **What it gives up.** Concurrency, as above. And the request that builds the transfer now
 names A and the filler, which is a known Lethe address; it named A and F before, and F was

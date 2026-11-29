@@ -9,25 +9,38 @@ guidance is kept at the bottom, demoted deliberately, not deleted.
 
 ## Before you plan a run at all
 
-| Gate                               | State                                                       | Consequence                                                          |
-| ---------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------- |
-| Step 5 burn (**OQ-2**)             | ⏳ built and simulated clean on devnet; **never submitted** | A live run reaches BRIDGE and submits for the first time on stage.   |
-| Step 7 `usdSend` (**OQ-5**)        | ⏳ written, signature server-confirmed; **never accepted**  | The first real FORWARD would happen with a user's USDC in the relay. |
-| Private round trip (**OQ-1**)      | ❓ never run on `devnet-private`                            | Steps 1, 3 and 4 are unproven. This is most of the product.          |
-| Orchestrator service               | ✅ exists, drives 2 and 4–7, resumes on restart             | Wired, not live-verified. Nothing here has moved money.              |
-| Testnet `CctpForwarder` (**OQ-3**) | ❓ UNVERIFIED — a live check could not reach the RPC        | **Do not run any testnet bridge until it is ✅.**                    |
-| Escape hatch (**OQ-6**)            | ❓ open (durable resume done; redeploy case not)            | Blocks mainnet, full stop.                                           |
+**Demo the filler route.** It is the one that has completed real flows. Everything in this
+table is about choosing it deliberately rather than falling back to it on stage.
 
-**The shape of the risk changed and the size of it did not.** A week ago the blockers were
-missing functions; now they are missing runs. That is better — code can be reviewed,
-whereas an unrun path cannot — but it means the first execution of `submitBridge` and of
-`usdSend` happens whenever someone presses the button, and **nobody should let that be
-during the presentation.**
+| Gate                                             | State                                                       | Consequence                                                                         |
+| ------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **Clean wallet A** ([§3.6](02-privacy-model.md)) | ⬜ **not done — the rehearsal wallet is dirty**             | **9 transactions name both A and the filler.** A judge on an explorer sees the edge |
+| Filler route end to end                          | ✅ complete flows, devnet → HL testnet, 6.5 s direct        | This is the demo. Rehearse it once more on the day                                  |
+| Step 7 `usdSend` (**OQ-5**)                      | ✅ accepted repeatedly; destination credited                | Proven. Two traps: perp balance, and the destination must exist                     |
+| Private round trip (**OQ-1**)                    | ⏳ DEPOSIT lands; **`ephemeral → ephemeral` fails** (`0x1`) | The CCTP route cannot run. The filler route does not use that hop                   |
+| Step 5 burn (**OQ-2**)                           | ⏳ built and simulated clean on devnet; **never submitted** | Do not demo CCTP. A live run would submit for the first time on stage               |
+| Testnet `CctpForwarder` (**OQ-3**)               | ❓ UNVERIFIED — a live check could not reach the RPC        | **Do not run any testnet bridge.** Moot on the filler route, which never burns      |
+| Filler inventory + destination activated         | ⬜ check on the day                                         | INVENTORY reads zero and the flow stops at step 6 with the USDC at the filler       |
+| Escape hatch (**OQ-6**)                          | ❓ open (durable resume done; redeploy case not)            | Blocks mainnet, full stop. Applies to the filler too — it is custodial              |
+| Hardware attestation                             | ⬜ `isHardwareBacked` false                                 | **Do not say "hardware-protected".** Whoever runs the process reads the mapping     |
 
-So the honest plan for the 29th is unchanged: **rehearse a real devnet run the day before,
-record it, and demonstrate what actually worked.** Do not script a narration that implies
-a complete live run until one has actually happened. See
-[privacy model §7](02-privacy-model.md), third list.
+**The first row is the one to act on, and it is ten minutes.** The flow's transactions are
+clean — re-verified on chain on 2026-11-29, every run, zero lookup tables. The _accounts_
+are not: recycling scarce devnet USDC wrote 8 `filler → A` transfers of 5 USDC each, plus
+one dust transfer. Nothing in the pipeline did that, and an observer cannot tell the
+difference. **Rehearse and present from a wallet A the filler has never paid**, and never
+recycle into it.
+
+**What changed since this file was first written.** The blockers used to be missing
+functions, then missing runs; now they are a missing _rehearsal_ on clean accounts. The
+first execution of `usdSend` has already happened, off stage, which was the point. The
+first execution of `submitBridge` still has not — so it must not happen during the
+presentation, which is an argument for demoing the filler route rather than a caveat
+about it.
+
+**Script the narration to the route you are running.** "It works end to end" is true of
+the filler route and false of CCTP; see [privacy model §7](02-privacy-model.md), which
+holds the exact sentences.
 
 ---
 
