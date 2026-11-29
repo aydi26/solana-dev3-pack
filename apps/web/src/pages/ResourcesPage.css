@@ -249,7 +249,7 @@
   padding: 10px 16px;
   border-radius: 10px;
   border: none;
-  background: #FC007B;
+  background: #fc007b;
   color: #000;
   font-size: 14px;
   font-weight: 600;
@@ -377,7 +377,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   min-width: 140px;
-  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-family: "SF Mono", "Fira Code", monospace;
 }
 
 .docs-table-value {

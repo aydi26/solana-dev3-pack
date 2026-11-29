@@ -397,8 +397,3 @@ export class MagicBlockClient {
     }
   }
 }
-
-/** Convenience factory mirroring the shape of `loadConfig`. */
-export function createMagicBlockClient(options: MagicBlockClientOptions): MagicBlockClient {
-  return new MagicBlockClient(options);
-}

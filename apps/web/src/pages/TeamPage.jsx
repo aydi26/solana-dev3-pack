@@ -1,4 +1,4 @@
-import ProfileCard from "./ProfileCard";
+import ProfileCard from "../components/ProfileCard";
 import "./TeamPage.css";
 
 // 400 x 400 WebP, 16 kB. It was a 736 x 736 fully-opaque RGBA PNG at 695 kB —

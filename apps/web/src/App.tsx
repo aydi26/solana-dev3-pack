@@ -13,7 +13,7 @@ import WalletProviders from "./wallet/WalletProviders.js";
 import ClusterBadge from "./components/ClusterBadge.js";
 import ConnectButton from "./components/ConnectButton.js";
 import FaucetButton from "./components/FaucetButton.js";
-import DepositPage from "./components/DepositPage.js";
+import DepositPage from "./pages/DepositPage.js";
 import letheMark from "./assets/lethe-mark.svg";
 import "./App.css";
 
@@ -26,8 +26,8 @@ import "./App.css";
  * page and its avatar into the chunk that gates first paint. On a conference
  * hotspot that is the difference between a demo and a spinner.
  */
-const ResourcesPage = lazy(() => import("./components/ResourcesPage.jsx"));
-const TeamPage = lazy(() => import("./components/TeamPage.jsx"));
+const ResourcesPage = lazy(() => import("./pages/ResourcesPage.jsx"));
+const TeamPage = lazy(() => import("./pages/TeamPage.jsx"));
 
 /**
  * The background too.

@@ -139,31 +139,35 @@ src/
   main.tsx                    entry; installs the Buffer shim web3.js needs
   lib/
     network.ts                network, active cluster, RPC, orchestrator URL, caps
+    settlement.ts             cctp or filler route, direct delivery, filler fee
     fees.ts                   the fee stack, assembled from the packages
-    orchestrator.ts           typed orchestrator client: faucet, startFlow, status
-    pipeline.ts               the seven steps, the diff rows, and stepStatuses
+    http.ts                   fetch with a timeout
+    orchestrator.ts           typed orchestrator client: faucet, startFlow, status,
+                              signing, and the wallet-error wording
+    pipeline.ts               the steps per route, the diff rows, and stepStatuses
   hooks/
     usePreflight.ts           PREFLIGHT as a hook
     useFeeQuote.ts            live Circle quote
-    useFlowRun.ts             one transfer as state: steps 1–3, then polling
+    useFlowRun.ts             one transfer as state: intent, signature, then polling
   wallet/
     WalletProviders.tsx       connection + wallet adapter
+    chainSigner.ts            signs with `chain: "solana:devnet"` named
+  pages/
+    DepositPage.tsx           the deposit screen: widget + observer view
+    ResourcesPage.jsx         /resources, the docs layout
+    TeamPage.jsx              /team, MEET THE TEAM
   components/
     BridgeWidget.tsx          the deposit form          (rewritten for Solana)
     ObserverView.tsx          the two-column diff       (new)
     ConnectButton.tsx         header wallet control     (ported look, useWallet)
     FaucetButton.tsx          devnet faucet             (ported look, our endpoint)
     ClusterBadge.tsx          which cluster is active   (new)
-    DepositPage.tsx           the one screen            (new)
     Logos.tsx                 USDC, Solana, Hyperliquid marks
     Plasma.jsx                WebGL background         ╮
-    DarkVeil.jsx              alternative background   │
     StaggeredMenu.jsx         nav drawer               ├ ported verbatim,
     ElasticSlider.jsx         amount slider            │ plain JSX on purpose
-    ProfileCard.jsx           team card                │
-    TeamPage.jsx              MEET THE TEAM            │
-    ResourcesPage.jsx         docs layout              ╯
-  assets/   css/   fonts/     Satoshi, the marks, the avatar
+    ProfileCard.jsx           team card                ╯
+  assets/   fonts/            Satoshi, the marks, the avatars
 ```
 
 The animation-heavy components stay `.jsx` rather than being converted to

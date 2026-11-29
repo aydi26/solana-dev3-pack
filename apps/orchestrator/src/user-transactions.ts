@@ -820,11 +820,13 @@ function wasRefusedOutright(cause: unknown): boolean {
 }
 
 /**
- * Lamports the depositor must hold to pay its own transaction. Measured on
- * devnet on 2026-11-28: 0.00454 SOL — the signature fee plus the rent of the
- * accounts MagicBlock's transfer creates. Rounded up for a priority fee.
+ * Lamports the depositor must hold to pay its own transaction: the fee plus
+ * the rent of the accounts MagicBlock's transfer creates. Measured on devnet:
+ * 0.00454 SOL for a wallet that has deposited before (5 accounts, 2026-11-28),
+ * 0.00955 SOL for a wallet's first deposit through Phantom (8 accounts and a
+ * 0.00063 SOL priority fee, 2026-11-29). Sized for the first one, with margin.
  */
-const MIN_DEPOSITOR_LAMPORTS = 6_000_000;
+const MIN_DEPOSITOR_LAMPORTS = 12_000_000;
 
 /**
  * Refuse to build a transfer the depositor cannot pay for.
@@ -876,7 +878,10 @@ async function assertDepositorCanPay(
       `${depositor} holds ${funds.lamports / 1e9} SOL, not enough to pay its own transaction ` +
         "fee. Nothing has been signed.",
       "redistribute",
-      { recoverable: true, hint: "Add 0.01 SOL to the wallet; the transfer costs about 0.0045." },
+      {
+        recoverable: true,
+        hint: "Add 0.02 SOL to the wallet; a first transfer costs about 0.0095 SOL.",
+      },
     );
   }
 }

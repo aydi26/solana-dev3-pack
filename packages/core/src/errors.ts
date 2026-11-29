@@ -30,13 +30,6 @@ export type Step =
   /** 7 · orchestrator `usdSend`s from the relay to the user's destination. */
   | "forward";
 
-/**
- * @deprecated The four-leg vocabulary was replaced by the seven-step pipeline in
- * ADR-0008. Kept as an alias so older call sites keep compiling; do not use it in
- * new code.
- */
-export type Leg = Step;
-
 export class LetheError extends Error {
   override readonly name: string = "LetheError";
   constructor(
@@ -81,9 +74,6 @@ export class PreflightError extends LetheError {
 export class StepError extends LetheError {
   override readonly name = "StepError";
 }
-
-/** @deprecated Renamed to `StepError` in ADR-0008. */
-export const LegError = StepError;
 
 /**
  * Where the USDC is sitting when a flow stops partway.

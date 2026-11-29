@@ -15,8 +15,8 @@
  */
 
 import { useState } from "react";
-import BridgeWidget from "./BridgeWidget.js";
-import ObserverView from "./ObserverView.js";
+import BridgeWidget from "../components/BridgeWidget.js";
+import ObserverView from "../components/ObserverView.js";
 import type { FeeBreakdown } from "../lib/fees.js";
 import type { LiveFlow } from "../lib/pipeline.js";
 

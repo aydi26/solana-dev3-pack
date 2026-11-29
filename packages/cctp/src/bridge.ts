@@ -646,14 +646,3 @@ export function buildDepositForBurnWithHookInstruction(
     data,
   });
 }
-
-/** Default destination domain for this flow. Exported for readability at call sites. */
-export const BRIDGE_DESTINATION_DOMAIN = CCTP_DOMAIN.HYPEREVM;
-
-/** Default finality threshold for this flow. */
-export const BRIDGE_FINALITY = CCTP_FINALITY.FAST;
-
-/** USDC mint on Solana for a given network. */
-export function burnTokenFor(network: Network): string {
-  return USDC_MINT[network];
-}
