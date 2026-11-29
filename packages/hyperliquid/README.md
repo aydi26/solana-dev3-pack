@@ -4,20 +4,30 @@
 burn, the wait that tells you the deposit actually landed, and the transfer that gets the
 USDC out of the relay.
 
-| Concern          | Implemented?                                                                       |
-| ---------------- | ---------------------------------------------------------------------------------- |
-| PREFLIGHT        | ✅ `preflightRecipient`, `tryPreflightRecipient`                                   |
-| Step 6 · POLL    | ✅ `waitForCredit`, `getAccountValue`                                              |
-| Step 7 · FORWARD | ✅ `usdSend` — signature server-confirmed, **no transfer accepted yet** (**OQ-5**) |
+| Concern          | Implemented?                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| PREFLIGHT        | ✅ `preflightRecipient`, `tryPreflightRecipient`                                       |
+| Step 6 · POLL    | ✅ `waitForCredit`, `getAccountValue`                                                  |
+| Step 7 · FORWARD | ✅ `usdSend` — **accepted on Hyperliquid testnet; destination credited** (**OQ-5** ✅) |
 
-Step 7 is the relay's EIP-712 `usdSend` to the user's destination. It lives in
+Step 7 is the EIP-712 `usdSend` to the user's destination. It lives in
 [`src/usdsend.ts`](src/usdsend.ts), is called by the orchestrator through a **static
-import**, and its digest is pinned against Hyperliquid's published test vector and
-confirmed by the server recovering our signer. What it has never done is move money: no
-`usdSend` has been accepted, so the fee, the latency and the credited amount are all
-unmeasured. Run [`spikes/05-hypercore-usdsend.ts`](../../spikes/README.md) **before** the
-first live FORWARD, because otherwise the first one happens with a user's USDC in the
-relay — the worst place for it to be.
+import**, and its digest is pinned against Hyperliquid's published test vector. **It has
+moved money**: accepted repeatedly on testnet via the filler route, which uses this same
+code and the same key slot, with the destination's `withdrawable` rising each time.
+
+**Two prerequisites that look like bugs when you hit them**, both found the hard way:
+
+- **`usdSend` spends the perp balance** (`withdrawable`), not spot. USDC that arrived in
+  spot needs a `usdClassTransfer` with `toPerp: true` first, or the balance reads zero and
+  the sender appears unfunded.
+- **The destination must already exist** on the network you are sending on. Hyperliquid
+  refuses an account it has never seen, and keeps 1 USDC of the first inbound transfer as
+  the activation fee.
+
+Still unmeasured: the **mainnet** EIP-712 domain. `chainId` 421614 and
+`signatureChainId: "0x66eee"` are the **testnet** values. `usdSend` refuses mainnet by
+design until a run is recorded, so this stays unknown on purpose rather than by accident.
 
 ## Why this package exists
 

@@ -312,6 +312,40 @@ wrapped in our client — a genuine privacy upgrade and the highest-value stretc
 Not mitigated: the shared network origin. A user wanting protection from the API
 operator needs separate network paths for the two calls, which we do not provide.
 
+### 3.6 Out-of-band transfers — **measured, and the one that bit us**
+
+Every claim in this document is about **the transactions the flow creates**. An observer
+does not read flows; they read **account histories**. Anything else that ever moves USDC
+between two accounts in the flow writes the edge the flow was careful not to write, and it
+is indistinguishable from the real thing.
+
+**Status: observed on devnet, 2026-11-28/29.** A sweep of wallet A's and the filler's
+devnet histories found **9 transactions that name both** — 8 of them `filler → A` for
+exactly 5 USDC, paid by the sponsor, each landing 2–3 minutes after a flow; plus one dust
+transfer `A → filler` signed by A. None of them came from the pipeline. They came from
+**recycling test funds**, because devnet USDC arrives at 20 USDC per two hours
+([funding](09-funding.md)) and reusing it is the only way to rehearse more than four times.
+
+The flow's own transactions were clean in every one of those runs. The ledger was not. An
+observer needs no amount or timing correlation here — there is a direct transfer.
+
+**Mitigations, and the first one is not optional for a demo:**
+
+- **Demo from a wallet A that has never received anything from the filler**, and never
+  recycle into it. This is a ten-minute operational change and it restores the property
+  on the ledger as well as in the flow.
+- If funds must be recycled, route them through an account unrelated to A. `filler → X → A`
+  is only better than `filler → A` if X is never a depositor.
+- On mainnet this stops being a rehearsal convenience and becomes the rule: a refund path
+  that pays A back **re-links A and the destination**, which is why the timeout-refund
+  candidate in [OQ-6](03-open-questions.md) is listed as privacy-destroying rather than
+  merely imperfect.
+
+The general lesson, worth stating because it generalises past this instance: **a privacy
+property that holds per-flow does not compose.** Every operational convenience that
+touches two accounts in the flow has to be checked against it, including sweeps, refunds,
+top-ups and faucet claims.
+
 ## 4. The silent-downgrade failure mode
 
 MagicBlock exposes four clusters. Only `mainnet-private` and `devnet-private` execute in
@@ -403,15 +437,23 @@ against it.
 | "The mapping is hardware-protected; we cannot read it."               | The orchestrator running in `dstack` mode on real TDX                                                                                                              |
 | "Nobody on the path can read the destination — not the host, not us." | The same, plus ECIES intents in the live flow                                                                                                                      |
 | "You can verify the measurement on Solana."                           | Attestation Mode A, shipped and devnet-verified                                                                                                                    |
-| "It works end to end."                                                | One completed devnet flow. **OQ-1**, **OQ-2** and **OQ-5** all now turn on the same missing thing — a run. Written code does not unlock this row.                  |
-| "Deposits are unlinkable in practice."                                | **OQ-1**'s anonymity-set measurement                                                                                                                               |
+| "It works end to end." — **of the CCTP route**                        | One completed CCTP flow. Still blocked: **OQ-1**'s `ephemeral → ephemeral` failure and **OQ-2**'s missing burn. **Unlocked for the filler route only** — see §8.   |
+| "Deposits are unlinkable in practice."                                | **OQ-1**'s anonymity-set measurement. Unchanged by the filler route, and the direct variant's set is **1**.                                                        |
+| "No transaction on Solana names both your wallet and the recipient."  | A swept account history. True of every flow's transactions; **false of the rehearsal accounts** (§3.6). Scope the sentence or check the accounts.                  |
 
-**The first row changed character on 2026-11-27 and stays forbidden.** It used to be
-false in the code; it is now true in the code and unobserved on chain. That is exactly the
-distinction this list exists to hold: a claim about what an observer sees is settled by a
-transaction, never by a diff. The sentence that is allowed instead — "the burn is built to
-name a relay, and we have not landed one yet" — is longer, true, and survives a judge
-opening an explorer.
+**Two rows moved on 2026-11-28/29, and the movement is the point of this table.**
+
+"It works end to end" is now **true of the filler route and still false of CCTP** — so the
+sentence is only sayable with the route named. A completed filler flow says nothing about a
+burn that has never landed.
+
+**The first row stays forbidden.** It used to be false in the code; it is now true in the
+code and unobserved on chain, because no burn exists. A claim about what an observer sees
+is settled by a transaction, never by a diff. The sentence allowed instead — "the burn is
+built to name a relay, and we have not landed one yet" — is longer, true, and survives a
+judge opening an explorer. Note that on the **filler route** the destination genuinely
+never reaches Solana, because that route has no `hookData` and no burn at all; §8 states
+that one as measured.
 
 ### One carve-out: the product name and tagline
 
@@ -463,18 +505,25 @@ Solana:       A ──▶ MagicBlock vault            A's transaction: names A a
 HyperCore:    filler ──usdSend──▶ destination   3.9 s later
 ```
 
-Measured once, 2026-11-28: 6.5 s from signature to credit, three transactions. **No
-Solana transaction names both A and the filler.** F bought no unlinkability on its own —
-it paid the filler the same amount two seconds after it was paid — so removing it
-changes nothing an observer can learn; what changes is that direct flows run one at a
-time (ADR-0012).
+Measured once, 2026-11-28: 6.5 s from signature to credit, three transactions. F bought
+no unlinkability on its own — it paid the filler the same amount two seconds after it was
+paid — so removing it changes nothing an observer can learn; what changes is that direct
+flows run one at a time (ADR-0012).
 
-**No Solana transaction names both A and F**, and nothing on Solana names the
-destination. That is what the route buys. It is checked twice: once on chain (above),
-and once in code, before every signature — the orchestrator refuses a transaction from
-MagicBlock that names F or F's token account, address lookup tables included, or that
-asks for any signer but A. A change on MagicBlock's side becomes a refusal, not a silent
-leak.
+**No transaction the flow creates names both A and F** (direct: A and the filler), and
+nothing on Solana names the destination. That is what the route buys. It is checked twice:
+once on chain (above), and once in code, before every signature — the orchestrator refuses
+a transaction from MagicBlock that names F or F's token account, address lookup tables
+included, or that asks for any signer but A. A change on MagicBlock's side becomes a
+refusal, not a silent leak. Re-verified against devnet on 2026-11-29 across every run on
+record: zero address-lookup tables, so nothing is hidden in a table either.
+
+> **Read the scope of that sentence precisely: it is about the transactions the flow
+> creates, not about the accounts' histories.** On the devnet accounts used for the
+> 2026-11-28 rehearsals the property is **false of the ledger** — out-of-band recycling
+> wrote 9 transactions naming both A and the filler. See **§3.6**, which is the side
+> channel this route is most likely to be broken by in practice, and the reason a demo
+> must use a wallet A that has never been refunded.
 
 ### What it does not hide
 
@@ -508,14 +557,21 @@ leak.
 
 On top of §7, which still binds every sentence:
 
-- Fine: "On the filler route, no Solana transaction names both your wallet and the fresh
-  wallet." — measured.
-- Fine: "The fresh wallet never holds SOL; our sponsor pays its only transaction."
+- Fine: "On the filler route, **no transaction in the flow** names both your wallet and
+  the fresh wallet." — measured. The qualifier is load-bearing; see the next entry.
+- **Not fine without checking the accounts first:** "No transaction on Solana names both."
+  ✗ That is a claim about the ledger, and §3.6 recorded it being false on the rehearsal
+  accounts. It is only sayable from accounts you have swept and found clean.
+- Fine: "The fresh wallet never holds SOL; our sponsor pays its only transaction." —
+  measured, fee payer verified on chain.
 - Fine: "The filler holds your USDC between the settlement and the payout." — say it
   before anyone asks.
 - Not fine: "The amount is hidden", or any sentence implying the hops cannot be matched
   by amount and timing. ✗
 - Fine: "It works end to end on devnet and Hyperliquid testnet, in under ten seconds,
   with one signature." — measured 2026-11-28, both variants.
-- Fine, direct delivery: "No Solana transaction names both your wallet and the filler."
+- Fine, direct delivery: "**No transaction in the flow** names both your wallet and the
+  filler."
+- Not fine: "The pool hides you." ✗ The anonymity set is unmeasured (§3.4), and on the
+  direct variant only one flow runs at a time, so during a demo it is **1**.
 - Not fine: "It works on mainnet." The route is refused there. ✗

@@ -10,8 +10,25 @@ narrative and this is the invoice.
 
 **Short version.** Nothing in this project deploys a contract, so nothing needs a
 deployment faucet. What needs funding is **three Solana keypairs and one HyperCore
-account.** Of those, exactly one item costs real money: activating the relay. Everything
-else on devnet is free and rate-limited instead of priced.
+account.** Everything on devnet is free and rate-limited instead of priced.
+
+**Updated 2026-11-29 — the real-money item is no longer required for a demo.** This page
+was written for the CCTP route, whose relay must exist on Hyperliquid **mainnet** before
+Circle will deposit to it. The **filler route** ([ADR-0011](adr/0011-filler-settlement-route-for-devnet.md))
+needs nothing on mainnet: a filler funded on Hyperliquid **testnet** and a destination that
+exists there. Since that is the route that actually runs, read items 1–3 below as
+**required for CCTP, optional for the demo.** The testnet funding has its own trap worth
+repeating: the testnet faucet only serves addresses that have deposited on mainnet, so in
+practice a teammate sends testnet USDC with `usdSend` — and `usdSend` spends the **perp**
+balance, so USDC that lands in spot needs a `usdClassTransfer` first or INVENTORY reads
+zero.
+
+**And one non-monetary prerequisite that is now the most important line on this page:**
+rehearse from a **wallet A the filler has never paid**. The scarcity documented below is
+exactly what caused the team to recycle USDC back to wallet A, which wrote 9 transactions
+linking the two accounts and contradicts the product's central claim on the ledger. See
+[privacy model §3.6](02-privacy-model.md). Budgeting a fresh funded wallet A per rehearsal
+is the cost of keeping that claim true.
 
 ---
 
@@ -213,6 +230,14 @@ before presenting — on the presenting machine, on the venue network.
    keypair is already on disk. Dry run by default, devnet only, and that guard is a product
    requirement: a sweep writes a public transaction linking each test wallet to the
    treasury, which on mainnet is the exact edge this product removes.
+
+   **It also contaminates devnet accounts, which is not a lesser problem — it is the same
+   problem on the accounts you are about to demo from.** A sweep or a refund that pays
+   wallet A writes an `A ↔ filler` edge that an observer cannot distinguish from the
+   product failing. Sweep **into the treasury, never into a wallet that will depose
+   again**, and keep the presentation's wallet A out of every recycling path.
+   [Privacy model §3.6](02-privacy-model.md), and [CONTEXT.md rule 7](../CONTEXT.md).
+
 2. **The web faucet**, 20 USDC every 2 hours, by hand.
 3. **The top-up bot** — item 11 below.
 

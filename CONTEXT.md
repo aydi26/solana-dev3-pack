@@ -103,6 +103,21 @@ design choice.
    ✅ on the basis of documentation alone — only a successful run of the matching spike
    does that, and the spike output goes in the doc.
 
+7. **A per-flow privacy property is not a ledger property.** Every privacy claim in this
+   repo is about the transactions a flow creates. An observer reads **account histories**,
+   so anything else that moves USDC between two accounts in a flow — a refund, a sweep, a
+   faucet top-up, recycling test funds — writes the edge the flow was careful not to
+   write, and is indistinguishable from it. Before claiming what is on chain, **sweep the
+   accounts**; before writing an operational convenience that touches two accounts in a
+   flow, check it against this rule. This is not hypothetical: it happened, on 2026-11-28,
+   and it is recorded as [privacy model §3.6](docs/02-privacy-model.md). Keep the scope in
+   the sentence — "no transaction **in the flow** names both" — or verify the stronger one.
+
+8. **Name the route.** There are two settlement routes and they are not equally real. The
+   **filler** route (`LETHE_SETTLEMENT=filler`, devnet) has completed flows end to end; the
+   **CCTP** route has never completed one. "It works end to end" is true of the first and
+   false of the second, so an unqualified version is an overclaim.
+
 ## Architecture in one paragraph
 
 TypeScript pnpm monorepo. `packages/config` holds verified constants and env parsing and

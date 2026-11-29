@@ -42,8 +42,30 @@ rather than guesses. **The user signs only steps 1 and 3, in one approval.** It 
 the trust weak point and holds custody between steps 3 and 7.
 [ADR-0009](adr/0009-run-the-orchestrator-in-a-tee.md) puts it in an Intel TDX enclave and
 is accepted — **but not yet shipped**, so today it is a plainly trusted server, which is
-weaker than the earlier implementation this derives from. `apps/orchestrator` exists and
-is wired; no flow has run through it against a live network.
+weaker than the earlier implementation this derives from. `apps/orchestrator` exists, is
+wired, and **has driven complete flows on the filler route**; `isHardwareBacked` is false
+everywhere it runs, so the mapping is readable by whoever operates it.
+
+**Filler** — A market maker that holds USDC on HyperCore, pays the user's destination from
+its own inventory, and is repaid on Solana. The devnet settlement route
+(`LETHE_SETTLEMENT=filler`), added because CCTP needs a hook recipient that exists on
+Hyperliquid **mainnet** even when bridging on testnet. It sees both ends of the flow and
+holds the user's USDC between settlement and payout, so **OQ-6** applies to it unchanged.
+[ADR-0011](adr/0011-filler-settlement-route-for-devnet.md).
+
+**Direct delivery** — The filler route without the fresh wallet: MagicBlock delivers
+straight to the filler, so there is no SETTLE and no sponsor. Three transactions instead of
+four, 6.5 s instead of 8.9 s. Costs concurrency — **one direct flow runs at a time**, so
+the anonymity set during a demo is 1. `LETHE_FILLER_DIRECT=true`,
+[ADR-0012](adr/0012-filler-direct-delivery.md).
+
+**SETTLE** — Step 5 on the filler route, replacing BRIDGE: the fresh wallet pays the
+filler on Solana, with the sponsor as fee payer so the fresh wallet still never holds SOL.
+Absent under direct delivery.
+
+**INVENTORY** — Step 6 on the filler route, replacing POLL: a read of the filler's
+`withdrawable` balance, minus what other in-flight flows have reserved, confirming it can
+pay. `withdrawable` rather than account value, because that is what a `usdSend` can move.
 
 **Fresh wallet** — A Solana keypair derived per flow by the orchestrator at
 `lethe/orchestrator/fresh-wallet/<flowId>`, which holds its key. Receives the
@@ -282,8 +304,14 @@ ADR-0009 ships) Phala are all inside the trust boundary.
 **"Self-custodial"** — Retired with the four-leg flow. The orchestrator holds the funds
 between steps 3 and 7; see [ADR-0008](adr/0008-adopt-the-orchestrated-seven-step-pipeline.md).
 
-**"Works end to end"** — It has not been shown to. Every step is wired; no flow has run
-against a live network, no CCTP burn has landed, and no `usdSend` has been accepted. Say
-"wired, not live-verified" and name what would verify it.
+**"Works end to end"** — **Only sayable with the route named.** True of the **filler**
+route on devnet → Hyperliquid testnet, measured repeatedly. False of the **CCTP** route:
+its `ephemeral → ephemeral` REDISTRIBUTE fails on devnet and no burn has landed. An
+unqualified version invites a question about the burn, and there is no burn.
+
+**"No transaction names both"** — True of **the transactions a flow creates**, verified on
+chain. **Not** true of the rehearsal accounts' histories, where out-of-band recycling
+wrote the edge directly ([privacy model §3.6](02-privacy-model.md)). Keep the scope in the
+sentence, or sweep the accounts first.
 
 See [privacy model §7](02-privacy-model.md) for what we are allowed to claim.

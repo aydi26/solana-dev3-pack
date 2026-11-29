@@ -3,10 +3,20 @@
 **Steps 2 and 4–7 of the pipeline**, and the builder of steps 1 and 3 for the browser.
 The component that makes this a product rather than a sequence of manual transactions.
 
-**Built and wired; never run against a live network.** Every endpoint below exists, the
-engine drives steps 4–7 end to end, and no flow has moved USDC. Where this file says a
-step works, read "wired, not live-verified" — the evidence that is missing, and what would
-supply it, is in [`docs/03-open-questions.md`](../../docs/03-open-questions.md).
+**It has moved USDC — on one of its two routes.** With `LETHE_SETTLEMENT=filler` the engine
+has driven complete flows on devnet, paying a destination on Hyperliquid testnet from a
+single user signature ([ADR-0011](../../docs/adr/0011-filler-settlement-route-for-devnet.md),
+[ADR-0012](../../docs/adr/0012-filler-direct-delivery.md)). With the default
+`LETHE_SETTLEMENT=cctp` **no flow has ever completed**: step 3 fails on devnet (**OQ-1**)
+and no burn has landed (**OQ-2**).
+
+So where this file describes the CCTP path, read "wired, not live-verified". The evidence
+that exists, and what is still missing, is in
+[`docs/03-open-questions.md`](../../docs/03-open-questions.md).
+
+**`isHardwareBacked` is false everywhere this runs today**, which means whoever operates
+this process can read the depositor→destination mapping. Do not describe a `mock`-mode run
+as protected by hardware.
 
 ## What it is
 

@@ -90,8 +90,15 @@ delivery, measured above. The filler route has three Solana transactions (A's, t
 delivery, the settlement) and one HyperCore action.
 
 **What an observer sees.** A paid MagicBlock's vault. The vault paid a new wallet. That
-wallet paid the filler. The filler paid an account on HyperCore. No transaction names both
-A and F, and nothing on Solana names the destination.
+wallet paid the filler. The filler paid an account on HyperCore. **No transaction the flow
+creates** names both A and F, and nothing on Solana names the destination.
+
+> **Scope correction, 2026-11-29.** The sentence above originally read "No transaction
+> names both A and F", which is a claim about the **ledger** and is stronger than what was
+> measured. A sweep of the rehearsal accounts found 9 transactions naming both — all from
+> out-of-band recycling of scarce devnet USDC, none from the pipeline. The per-flow
+> property holds and was re-verified on chain; the ledger property requires swept
+> accounts. See [privacy model §3.6](../02-privacy-model.md).
 
 **What it costs in trust.** The filler sees both ends and holds the user's USDC between
 SETTLE and FORWARD — the same custody window the relay has between POLL and FORWARD
