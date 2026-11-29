@@ -561,3 +561,80 @@ describe("startFlow delivery-mode guard", () => {
     expect(calls.some((url) => url.endsWith("/v1/intent"))).toBe(false);
   });
 });
+
+describe("signing one transaction (the filler route)", () => {
+  const oneTransaction = {
+    transactions: [
+      {
+        status: 200,
+        body: {
+          flowId: "f_test",
+          freshWallet: FRESH,
+          depositor: USER.publicKey.toBase58(),
+          transactions: [userTransaction("redistribute")],
+        },
+      },
+    ],
+  };
+
+  /** Phantom, as measured: approves, then fails the batch call. */
+  function phantomLike(log: string[], failSingle = false): FlowSigner {
+    return {
+      publicKey: USER.publicKey,
+      signTransaction: async <T extends AnyTransaction>(transaction: T) => {
+        log.push("single");
+        if (failSingle)
+          throw Object.assign(new Error("Unexpected error"), { error: { code: -32603 } });
+        (transaction as Transaction).partialSign(USER);
+        return transaction;
+      },
+      signAllTransactions: async <T extends AnyTransaction>(transactions: T[]) => {
+        log.push("batch");
+        if (!failSingle) throw new Error("Unexpected error");
+        for (const transaction of transactions) (transaction as Transaction).partialSign(USER);
+        return transactions;
+      },
+    };
+  }
+
+  it("uses signTransaction, not the batch call, for a single transaction", async () => {
+    const log: string[] = [];
+    const { result } = run(oneTransaction, phantomLike(log));
+    await expect(result).resolves.toMatchObject({ kind: "ok", signedSeparately: false });
+    expect(log).toEqual(["single"]);
+  });
+
+  it("falls back to the batch call when signTransaction fails for the wallet's own reasons", async () => {
+    const log: string[] = [];
+    const { result } = run(oneTransaction, phantomLike(log, true));
+    await expect(result).resolves.toMatchObject({ kind: "ok" });
+    expect(log).toEqual(["single", "batch"]);
+  });
+
+  it("does not ask again after a refusal", async () => {
+    const log: string[] = [];
+    const wallet: FlowSigner = {
+      publicKey: USER.publicKey,
+      signTransaction: async () => {
+        log.push("single");
+        throw new Error("User rejected the request.");
+      },
+      signAllTransactions: async () => {
+        log.push("batch");
+        throw new Error("should not be called");
+      },
+    };
+    const { result } = run(oneTransaction, wallet);
+    await expect(result).resolves.toMatchObject({ kind: "error", stage: "sign" });
+    expect(log).toEqual(["single"]);
+  });
+
+  it("surfaces the wallet's inner error, not only the adapter's wrapper", () => {
+    const wrapped = Object.assign(new Error("Unexpected error"), {
+      error: { message: "Transaction too large", code: -32603 },
+    });
+    expect(describeWalletError(wrapped)).toBe(
+      "The wallet could not sign: Unexpected error (Transaction too large, code -32603)",
+    );
+  });
+});

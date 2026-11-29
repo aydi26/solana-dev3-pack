@@ -720,10 +720,34 @@ async function signTransactions(
 ): Promise<{ signed: Map<UserTransaction["step"], string>; separately: boolean }> {
   const deserialised = transactions.map((transaction) => deserialise(transaction));
 
+  // One transaction (the filler route): `signTransaction` is the plain,
+  // universally supported call. Phantom has answered `signAllTransactions` on
+  // a single devnet v0 transaction with "Unexpected error" after the user
+  // approved — measured 2026-11-29 — so the batch call is kept for batches.
+  const [only] = deserialised;
+  if (only && deserialised.length === 1 && wallet.signTransaction) {
+    onEvent?.({ type: "one-popup", count: 1 });
+    try {
+      return {
+        signed: collect(transactions, [await wallet.signTransaction(only)]),
+        separately: false,
+      };
+    } catch (cause) {
+      if (isRefusal(cause) || !wallet.signAllTransactions) throw cause;
+      // Fall through to the batch call: one more popup beats a dead end.
+    }
+  }
+
   if (wallet.signAllTransactions) {
     onEvent?.({ type: "one-popup", count: deserialised.length });
-    const signed = await wallet.signAllTransactions(deserialised);
-    return { signed: collect(transactions, signed), separately: false };
+    try {
+      const signed = await wallet.signAllTransactions(deserialised);
+      return { signed: collect(transactions, signed), separately: false };
+    } catch (cause) {
+      // A wallet that fails the batch for its own reasons may still sign one
+      // at a time. A refusal is a decision, and is not asked again.
+      if (isRefusal(cause) || !wallet.signTransaction || deserialised.length === 1) throw cause;
+    }
   }
 
   if (!wallet.signTransaction) {
@@ -952,9 +976,29 @@ async function withTimeout(
  * reported as one.
  */
 export function describeWalletError(cause: unknown): string {
-  const detail = cause instanceof Error ? cause.message : String(cause);
-  if (/reject|denied|cancell?ed|user closed/i.test(detail)) {
+  if (isRefusal(cause)) {
     return "You declined the signature, so nothing was submitted and no funds moved.";
   }
-  return `The wallet could not sign: ${detail}`;
+  return `The wallet could not sign: ${walletErrorDetail(cause)}`;
+}
+
+function isRefusal(cause: unknown): boolean {
+  return /reject|denied|cancell?ed|user closed/i.test(walletErrorDetail(cause));
+}
+
+/**
+ * The adapter wraps the wallet's own error (`WalletSignTransactionError`
+ * keeps it on `.error`), and its message alone is often "Unexpected error".
+ * The inner message and code are what tell one failure from another.
+ */
+function walletErrorDetail(cause: unknown): string {
+  const outer = cause instanceof Error ? cause.message : String(cause);
+  const inner = (cause as { error?: unknown } | null)?.error;
+  if (!inner || typeof inner !== "object") return outer;
+  const { message, code } = inner as { message?: unknown; code?: unknown };
+  const parts = [
+    typeof message === "string" && message !== outer ? message : null,
+    code !== undefined ? `code ${String(code)}` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? `${outer} (${parts.join(", ")})` : outer;
 }
