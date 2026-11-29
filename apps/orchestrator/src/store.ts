@@ -395,6 +395,30 @@ export class FlowStore {
     this.writes = next.catch(() => undefined);
     return next;
   }
+
+  /**
+   * Resolve once every write queued so far has landed on disk.
+   *
+   * Most writes are driven by background work: `FlowEngine.start` is
+   * deliberately fire-and-forget, so a step can record its outcome and return
+   * while `writeFileAtomic` is still renaming its temp file into place. A
+   * caller that is about to remove this directory — or exit the process —
+   * has to wait, or the rename lands in a directory that no longer exists
+   * (`ENOENT`) and the removal trips over a temp file that appeared halfway
+   * through it (`ENOTEMPTY`).
+   *
+   * A queued write can queue another, so this settles the chain rather than
+   * awaiting it once. The bound is a safety net, not an expectation: the
+   * queue is one deep per step in practice.
+   */
+  async drain(): Promise<void> {
+    for (let settled = 0; settled < 20; settled += 1) {
+      const pending = this.writes;
+      await pending;
+      if (this.writes === pending) return;
+    }
+    await this.writes;
+  }
 }
 
 function key(flowId: string, step: Step): string {
