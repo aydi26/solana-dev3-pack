@@ -41,6 +41,14 @@
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
+  /* backdrop-filter makes the header a stacking context, which traps the
+     wallet picker and the menu (z-index 999/1000) inside it. Without a
+     z-index of its own the header sits at the same level as <main>, which
+     comes later in the DOM — so the deposit card (also a stacking context,
+     via its own backdrop-filter) painted over the open picker and took its
+     clicks. Lifting the header puts everything it opens above the page. */
+  position: relative;
+  z-index: 10;
 }
 
 .app-logo {
