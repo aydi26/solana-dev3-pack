@@ -637,14 +637,14 @@ describe("signing one transaction (the filler route)", () => {
     expect(text).toMatch(
       /^The wallet could not sign: Unexpected error \(Transaction too large, code -32603\)/,
     );
-    expect(text).toMatch(/Solana devnet/);
+    expect(text).toMatch(/recovery phrase/);
   });
 });
 
 describe("describeWalletError, raw Wallet Standard rejections", () => {
   it("reads a plain { code, message } object", () => {
     expect(describeWalletError({ code: -32603, message: "Unexpected error" })).toMatch(
-      /Unexpected error \(code -32603\).*Solana devnet/,
+      /Unexpected error \(code -32603\).*Google, Apple or email login/,
     );
   });
 

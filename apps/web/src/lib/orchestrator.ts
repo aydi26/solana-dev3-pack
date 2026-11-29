@@ -980,10 +980,17 @@ export function describeWalletError(cause: unknown): string {
     return "You declined the signature, so nothing was submitted and no funds moved.";
   }
   const detail = walletErrorDetail(cause);
+  // Phantom answers -32603 "Unexpected error" to any v0 transaction with an
+  // address lookup table when the account is a seedless one (Google, Apple or
+  // email login): its KMS signer is not sent the resolved table accounts.
+  // Open upstream as phantom/docs#540, reproduced here on 2026-11-29. A
+  // recovery-phrase or imported-key account in the same extension signs the
+  // same transaction, and so does Solflare.
   const hint = /-32603|unexpected error/i.test(detail)
-    ? " Check that the wallet is on Solana devnet (Phantom: Settings → Developer Settings → " +
-      "Testnet Mode on, network Solana Devnet). This transfer reads a devnet-only lookup " +
-      "table, which a wallet on another network cannot."
+    ? " If this Phantom account was created with Google, Apple or email login, that is a " +
+      "known Phantom bug with this kind of transaction: switch to an account with a recovery " +
+      "phrase or an imported private key, or use Solflare. Otherwise, check the wallet is on " +
+      "Solana devnet."
     : "";
   return `The wallet could not sign: ${detail}${hint}`;
 }
