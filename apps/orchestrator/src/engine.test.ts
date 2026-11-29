@@ -27,11 +27,31 @@ import { FlowStore, type FlowRecord } from "./store.js";
 
 let dir: string;
 
+/**
+ * Every store this file opens, so the teardown can wait for their writes.
+ *
+ * `FlowEngine.start` is fire-and-forget by design, so a step can record its
+ * outcome and return while the store is still renaming a temp file into `dir`.
+ * Removing `dir` underneath that failed the write with `ENOENT` and the
+ * removal with `ENOTEMPTY`, which showed up as whichever test happened to be
+ * running — a flake, not a defect in the code under test. Open stores through
+ * this helper rather than calling `FlowStore.open` directly.
+ */
+let stores: FlowStore[];
+
+async function openStore(path: string): Promise<FlowStore> {
+  const store = await FlowStore.open(path);
+  stores.push(store);
+  return store;
+}
+
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "lethe-engine-"));
+  stores = [];
 });
 
 afterEach(async () => {
+  for (const store of stores) await store.drain();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -95,7 +115,7 @@ function record(flowId: string, overrides: Partial<FlowRecord> = {}): FlowRecord
 }
 
 async function setup(records: FlowRecord[]): Promise<{ engine: TestEngine; store: FlowStore }> {
-  const store = await FlowStore.open(dir);
+  const store = await openStore(dir);
   for (const entry of records) await store.create(entry);
   const deps: EngineDeps = { config, keys, store };
   return { engine: new TestEngine(deps), store };
@@ -166,12 +186,12 @@ describe("FlowEngine.start", () => {
   });
 
   it("refuses a flow whose money step is in doubt after a restart", async () => {
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(record("f_a"));
     await store.claimStep("f_a", "bridge");
 
     // A different process: the in-flight marker is in memory, not on disk.
-    const reopened = await FlowStore.open(dir);
+    const reopened = await openStore(dir);
     const engine = new TestEngine({ config, keys, store: reopened });
 
     expect(() => engine.start("f_a")).toThrow(/never recorded an outcome/);
@@ -217,11 +237,11 @@ describe("FlowEngine.resumeAll", () => {
   });
 
   it("marks an unresumable flow failed instead of silently dropping it", async () => {
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(record("f_a"));
     await store.claimStep("f_a", "bridge");
 
-    const reopened = await FlowStore.open(dir);
+    const reopened = await openStore(dir);
     const engine = new TestEngine({ config, keys, store: reopened });
     await engine.resumeAll();
 
@@ -302,7 +322,7 @@ class BridgeHarness extends FlowEngine {
 }
 
 async function harness(rpc: EngineRpc): Promise<{ engine: BridgeHarness; store: FlowStore }> {
-  const store = await FlowStore.open(dir);
+  const store = await openStore(dir);
   return { engine: new BridgeHarness({ config, keys, store, rpc }), store };
 }
 
@@ -680,7 +700,7 @@ describe("FlowEngine filler route", () => {
     rpc: EngineRpc,
     seed: FlowRecord[] = [],
   ): Promise<{ store: FlowStore; engine: FlowEngine }> {
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     for (const other of seed) await store.create(other);
     await store.create(fillerRecord(flowId));
     const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
@@ -805,7 +825,7 @@ describe("FlowEngine filler route", () => {
   it("resumes a late delivery after the intent expired, because the user already signed", async () => {
     const { rpc, sent } = baseLayer("5000000");
     hyperliquid({ value: "50.0" });
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(
       fillerRecord("f_late", {
         step: "unshield",
@@ -825,7 +845,7 @@ describe("FlowEngine filler route", () => {
 
   it("refuses a resume it cannot drive without leaving the flow running", async () => {
     const { rpc } = baseLayer("5000000");
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(
       fillerRecord("f_other_route", { settlement: "cctp", step: "poll", status: "failed" }),
     );
@@ -838,7 +858,7 @@ describe("FlowEngine filler route", () => {
   it("picks up on boot a filler flow whose transfer was recorded before a crash", async () => {
     const { rpc } = baseLayer("5000000");
     hyperliquid({ value: "50.0" });
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(fillerRecord("f_crashed_submit", { step: "intent" }));
     const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
 
@@ -851,7 +871,7 @@ describe("FlowEngine filler route", () => {
   it("refuses to resume a failure at a step that submits something", async () => {
     const { rpc } = baseLayer("5000000");
     hyperliquid({ value: "50.0" });
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(
       fillerRecord("f_settle_failed", {
         step: "bridge",
@@ -866,7 +886,7 @@ describe("FlowEngine filler route", () => {
   it("resumes a delivery wait interrupted by a restart instead of calling it in doubt", async () => {
     const { rpc } = baseLayer("5000000");
     hyperliquid({ value: "50.0" });
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(
       fillerRecord("f_restart", {
         step: "unshield",
@@ -916,7 +936,7 @@ describe("FlowEngine filler route", () => {
   it("direct delivery: waits for the filler's balance to rise, and sends no settlement", async () => {
     const { rpc, sent } = baseLayer("15000000");
     const { exchanged } = hyperliquid({ value: "50.0" });
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(
       fillerRecord("f_direct", { fillerDelivery: "direct", fillerBaseline: "10000000" }),
     );
@@ -941,7 +961,7 @@ describe("FlowEngine filler route", () => {
     // 12 USDC on the filler, baseline 10: only 2 arrived, the transfer was 5.
     const { rpc, sent } = baseLayer("12000000");
     const { exchanged } = hyperliquid({ value: "50.0" });
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(
       fillerRecord("f_direct_short", { fillerDelivery: "direct", fillerBaseline: "10000000" }),
     );
@@ -966,7 +986,7 @@ describe("FlowEngine filler route", () => {
   it("direct delivery: refuses to guess without a recorded baseline", async () => {
     const { rpc } = baseLayer("15000000");
     hyperliquid({ value: "50.0" });
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(fillerRecord("f_direct_nobase", { fillerDelivery: "direct" }));
     const engine = new FastEngine({
       config: { ...fillerConfig, fillerDirect: true } as OrchestratorConfig,
@@ -984,7 +1004,7 @@ describe("FlowEngine filler route", () => {
 
   it("refuses to drive a flow down a route it was not created on", async () => {
     const { rpc, sent } = baseLayer("5000000");
-    const store = await FlowStore.open(dir);
+    const store = await openStore(dir);
     await store.create(fillerRecord("f_cctp_flow", { settlement: "cctp" }));
     const engine = new FastEngine({ config: fillerConfig, keys: fillerKeys, store, rpc });
     expect(() => engine.start("f_cctp_flow")).toThrow(/created on the cctp route/);
