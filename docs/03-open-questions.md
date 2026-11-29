@@ -36,8 +36,12 @@ and the third was not expected:
    is MagicBlock's validator, SETTLE's fee payer is the sponsor with F merely co-signing,
    and the direct run is 3 s / 9 slots exactly as ADR-0012 states.
 2. **The per-flow privacy property holds on chain, on every run** — not just the two that
-   were published. Zero address-lookup tables anywhere, so nothing was hidden in a table.
-   There were **more runs than the docs claim** (at least 8), all clean.
+   were published. There were **more runs than the docs claim** (at least 8), all clean.
+   The check included the addresses behind MagicBlock's **address lookup table**, which
+   the transfer does use: roughly half the accounts a transfer touches are not in its
+   static key list, so reading only those keys would miss a leak. See
+   [privacy model §8](02-privacy-model.md), which also records the measurement mistake
+   that first reported the table as absent.
 3. **The ledger carries an edge the flow does not.** 9 transactions name both wallet A and
    the filler — 8 of them `filler → A`, 5 USDC, sponsor-paid, from recycling devnet USDC
    between rehearsals. **Not a pipeline defect; an operational one**, now recorded as

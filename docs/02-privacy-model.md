@@ -516,7 +516,24 @@ once on chain (above), and once in code, before every signature — the orchestr
 a transaction from MagicBlock that names F or F's token account, address lookup tables
 included, or that asks for any signer but A. A change on MagicBlock's side becomes a
 refusal, not a silent leak. Re-verified against devnet on 2026-11-29 across every run on
-record: zero address-lookup tables, so nothing is hidden in a table either.
+record.
+
+**The lookup table is the part worth being precise about**, because it is where a leak
+would be easiest to miss. MagicBlock's transfer is a **v0 transaction that does use an
+address lookup table** (`E26JGdRsdKkGe6oRU4Un24agZjBF2Bg9z1ctfZByETRo` on devnet: 11
+writable, 5 readonly). So about half the accounts the transaction touches do not appear in
+its static key list, and a check that read only those keys would pass while the table
+named the recipient. The 2026-11-29 sweep resolved the table and checked the loaded
+addresses as well — the recipient was absent from all of them. `accountsNamed` in
+[`filler.ts`](../apps/orchestrator/src/filler.ts) does the same resolution before every
+signature, and throws rather than passing if a table entry cannot be read.
+
+An earlier version of this paragraph said the transactions used **no** lookup tables. That
+was wrong, and it was an artefact of how it was measured: the RPC's `jsonParsed` encoding
+inlines the loaded addresses into `accountKeys` and leaves `meta.loadedAddresses` empty,
+so a table that is in use reads as absent. The privacy conclusion was unaffected — the
+inlined set was the set that got checked — but the stated reason for it was not true.
+Measure with `encoding: "json"` if you want to see `addressTableLookups` directly.
 
 > **Read the scope of that sentence precisely: it is about the transactions the flow
 > creates, not about the accounts' histories.** On the devnet accounts used for the
