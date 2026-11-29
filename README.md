@@ -71,10 +71,11 @@ that counts, and it is now non-empty:
 
 - **No transaction in the flow names both your wallet and the recipient.** Your
   transaction names you and MagicBlock's vault; the delivery is paid by MagicBlock's own
-  validator and does not name you; zero address-lookup tables, so nothing is hidden in a
-  table. Verified on chain across every run, and enforced in code — the orchestrator
-  **refuses** a transaction from MagicBlock that names the recipient, lookup tables
-  included.
+  validator and does not name you. Verified on chain across every run — **including the
+  addresses behind the address lookup table**, which the transfer does use, so the check
+  covers the accounts that are not visible in the static key list. Enforced in code too:
+  the orchestrator **refuses** a transaction from MagicBlock that names the recipient,
+  resolving its lookup table to do so.
 - **Nothing on Solana names the destination.** On this route there is no `hookData` and no
   burn, so the destination exists only in the intent and in the HyperCore `usdSend`.
 

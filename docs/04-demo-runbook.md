@@ -25,7 +25,8 @@ table is about choosing it deliberately rather than falling back to it on stage.
 | Hardware attestation                             | ⬜ `isHardwareBacked` false                                 | **Do not say "hardware-protected".** Whoever runs the process reads the mapping     |
 
 **The first row is the one to act on, and it is ten minutes.** The flow's transactions are
-clean — re-verified on chain on 2026-11-29, every run, zero lookup tables. The _accounts_
+clean — re-verified on chain on 2026-11-29, every run, lookup-table addresses resolved and
+checked along with the static keys. The _accounts_
 are not: recycling scarce devnet USDC wrote 8 `filler → A` transfers of 5 USDC each, plus
 one dust transfer. Nothing in the pipeline did that, and an observer cannot tell the
 difference. **Rehearse and present from a wallet A the filler has never paid**, and never
