@@ -259,6 +259,7 @@ CCTP route still has not.
 | ✅ `usdSend` for step 7, called statically, contract pinned by the compiler  | ✅ **accepted on HL testnet; destination credited** (**OQ-5**)            |
 | ✅ MagicBlock private `base → base` transfer                                 | ✅ delivered by MagicBlock's validator, recipient absent from A's tx      |
 | ✅ Demo UI — one-popup deposit, live pipeline view, devnet faucet            | ✅ production build driven end to end in a real browser                   |
+| ✅ Phantom signs the deposit (direct filler route)                           | ✅ **live, by hand, 2026-11-29**: 3 transactions, ~7 s, destination +5    |
 | ✅ MagicBlock `devnet-private` DEPOSIT                                       | ✅ lands, devnet USDC accepted                                            |
 | ✅ `cctp-forward` hook encoder, asserted offset-by-offset against the spec   | —                                                                         |
 | ✅ Preflight gate, typed so the burn path cannot compile without it          | —                                                                         |
@@ -272,6 +273,11 @@ CCTP route still has not.
 Anything ❓ or ⏳ is **not** a known quantity. It does not go in a pitch until the matching
 spike has run and [docs/03-open-questions.md](docs/03-open-questions.md) records the raw
 output. A merged pull request is not a result.
+
+**Wallets.** A Phantom account created with Google, Apple or email login cannot sign the
+deposit: Phantom's seedless signer rejects any v0 transaction with an address lookup
+table, which MagicBlock's transfer uses (phantom/docs#540, open). Use a recovery-phrase or
+imported-key Phantom account, or Solflare. The page says so if it happens.
 
 **What the first end-to-end run did not unlock.** Mainnet is still out of scope: **OQ-6**
 (no escape hatch if the orchestrator dies mid-flow) blocks it, `usdSend` refuses mainnet by

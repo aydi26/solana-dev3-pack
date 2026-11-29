@@ -28,3 +28,6 @@ scratch/
 tmp/
 spikes/out/
 .lethe/
+
+# Local code-graph index (gitnexus), not part of the repo
+.gitnexus/

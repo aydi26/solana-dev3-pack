@@ -246,8 +246,8 @@ The user signs once; the destination is paid on Hyperliquid **testnet** by the f
    direct flow runs at a time, so do not start a second tab mid-flow. Optional:
    `LETHE_PRIVATE_MAX_DELAY_SECONDS` for a random delivery delay, `LETHE_FILLER_FEE_USDC`
    (mirror it in `VITE_LETHE_FILLER_FEE_USDC`).
-   **The user's wallet** needs the amount plus MagicBlock's 0.1% fee in USDC, and 0.006
-   SOL; the orchestrator refuses to build the transfer otherwise, before any popup.
+   **The user's wallet** needs the amount plus MagicBlock's 0.1% fee in USDC, and 0.012
+   SOL (a first deposit costs about 0.0095, later ones 0.0045); the orchestrator refuses to build the transfer otherwise, before any popup.
 6. **Before step 2 is done,** `LETHE_FILLER_ALLOW_UNREADY=true` lets you run the Solana half:
    the flow stops at step 6 with the USDC at the filler on Solana (`filler-solana`). Once
    the filler is funded and the destination active, `POST /v1/flows/:flowId/resume`
@@ -276,7 +276,16 @@ Measured 2026-11-28, 5 USDC, one signature:
 | filler → destination `usdSend`                   | +2.4 s              | +3.9 s         |
 | Signature → done, as the orchestrator records it | 8.9 s               | 6.5 s          |
 
-The user pays 0.0045 SOL for their transaction either way. Block times are whole seconds,
+The user pays 0.0045 SOL for their transaction either way (0.0095 on a wallet's first
+deposit, which creates three more MagicBlock accounts).
+
+**First live run by hand, 2026-11-29.** Phantom (imported-key account), 5 USDC, from the
+production build: the user's transaction
+`3nt68Btzm54zu4YXTYaxBnpa7Gn9drzKUy5JPUQd8iNga36o2BDntES7VHW2AyEnUUyiVbSFCxCh5C7MjFnDCtD6`
+(slot 527414112, does not name the filler); MagicBlock's delivery
+`4qX2VeKxvrexTaG6hFak8m14U4Hp4Ti8D4GAFEFspu8yp7P58FFcQ8unxSY1y5REXqsc7TPTSA7y917MXW41Z8Dw`
+1 s later (fee payer MagicBlock's validator, does not name the user); the filler's
+`usdSend` 5.9 s after delivery. Destination 21 → 26 USDC. Block times are whole seconds,
 so the per-transaction figures are ±1 s.
 
 ## Rehearsal checklist — the day before
@@ -311,6 +320,10 @@ so the per-transaction figures are ±1 s.
 3. **Cut to the recording.** Do not debug on stage. You have ninety seconds, not ten
    minutes.
 4. **Do not retry with a larger amount.** Ever.
+5. **`Unexpected error (code -32603)` right after approving in Phantom** means a seedless
+   Phantom account (Google, Apple or email login). Nothing moved. Switch to the
+   imported-key demo account; Phantom cannot sign a lookup-table transaction from a
+   seedless account (phantom/docs#540).
 
 ## Hard rules
 

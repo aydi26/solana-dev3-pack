@@ -477,7 +477,7 @@ const fillerOverrides = {
         title: "Prerequisites",
         items: [
           "A Solana wallet — Phantom or Solflare. Devnet only; there is no mainnet switcher in this build.",
-          "Devnet USDC: the amount plus MagicBlock's 0.1% fee. And about 0.006 SOL — your transaction costs 0.0045 SOL, mostly rent for the token accounts MagicBlock's transfer creates. The Faucet button in the header serves both.",
+          "Devnet USDC: the amount plus MagicBlock's 0.1% fee. And about 0.012 SOL — your first transaction costs about 0.0095 SOL (0.0045 after that), mostly rent for the accounts MagicBlock's transfer creates. The Faucet button in the header serves both.",
           "A Hyperliquid testnet account you trade from, that already exists there. Hyperliquid refuses a transfer to an account it has never seen, so the screen refuses it first.",
           "At least 5 USDC.",
         ],
@@ -664,7 +664,8 @@ const fillerOverrides = {
       },
       {
         label: "Solana gas",
-        value: "0.0045 SOL for your one transaction, measured. Nobody else's gas is yours.",
+        value:
+          "About 0.0095 SOL for your first transaction, 0.0045 after that, measured. Nobody else's gas is yours.",
       },
     ],
   },

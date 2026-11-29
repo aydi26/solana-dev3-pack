@@ -17,9 +17,9 @@ labels: task
 - [ ]
 - [ ]
 
-## Leg
+## Step
 
-<!-- shield / hop / unshield / bridge / preflight / tooling / docs -->
+<!-- intent / deposit / redistribute / unshield / poll / burn / forward / filler / web / tooling / docs -->
 
 ## Blocked by
 

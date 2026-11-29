@@ -132,13 +132,6 @@ export function usePreflight() {
   return { state, check, reset, cancel };
 }
 
-/** `true` only when the burn is allowed to proceed. */
-export function preflightPassed(
-  state: PreflightState,
-): state is { status: "passed"; address: string; proof: PreflightProof } {
-  return state.status === "passed";
-}
-
 /**
  * The CCTP refusal text talks about a silent burn, which cannot happen on the
  * filler route: nothing is signed until this passes, and usdSend refuses an

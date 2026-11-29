@@ -43,7 +43,6 @@ import {
   PublicKey,
   Transaction,
   VersionedTransaction,
-  type Keypair,
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { USDC_DECIMALS, USDC_MINT, baseUnitsToUsdc, type Network } from "@lethe/config";
@@ -382,11 +381,6 @@ export function buildSettlementTransaction(args: {
   const transaction = new Transaction({ feePayer: sponsor, recentBlockhash });
   transaction.add(...instructions);
   return transaction;
-}
-
-export function signSettlement(transaction: Transaction, sponsor: Keypair, fresh: Keypair): Buffer {
-  transaction.sign(sponsor, fresh);
-  return transaction.serialize();
 }
 
 // ---------------------------------------------------------------------------

@@ -43,9 +43,6 @@ through this package (and therefore through `apps/cli`) encodes the destination 
 orchestrator passes `record.relay` instead. Neither has landed a burn, so nothing here may
 describe the destination as hidden — [privacy model §7](../../docs/02-privacy-model.md).
 
-`Leg` and `LegError` remain as deprecated aliases of `Step` and `StepError` so older call
-sites keep compiling. Do not use them in new code.
-
 ## Why PREFLIGHT runs first
 
 It is cheap, needs no funds, and is the only check that prevents an unrecoverable
