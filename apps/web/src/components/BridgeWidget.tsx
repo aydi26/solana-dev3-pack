@@ -44,6 +44,7 @@ import { usePreflight } from "../hooks/usePreflight.js";
 import { buildFeeBreakdown, buildFillerBreakdown, type FeeBreakdown } from "../lib/fees.js";
 import { validateAmount } from "../lib/fees.js";
 import { MAX_AMOUNT, NETWORK } from "../lib/network.js";
+import { chainPinnedSigner } from "../wallet/chainSigner.js";
 import type { FlowSigner } from "../lib/orchestrator.js";
 import { stepsFor, type LiveFlow } from "../lib/pipeline.js";
 import { FILLER_DIRECT, FILLER_FEE, SETTLEMENT } from "../lib/settlement.js";
@@ -92,7 +93,7 @@ export default function BridgeWidget({
   /** Lifted so the same panel can light up the step the transfer is really on. */
   onFlowChange?: (live: LiveFlow | null) => void;
 }) {
-  const { connected, publicKey, signTransaction, signAllTransactions } = useWallet();
+  const { connected, publicKey, signTransaction, signAllTransactions, wallet } = useWallet();
   const { state: quoteState, refresh: refreshQuote } = useFeeQuote();
   const {
     state: preflight,
@@ -226,12 +227,16 @@ export default function BridgeWidget({
    */
   const signer = useMemo((): FlowSigner | null => {
     if (!publicKey) return null;
+    // Name the chain to the wallet: see wallet/chainSigner.ts for the failure
+    // this prevents (Phantom, -32603, after the user approved).
+    const pinned = chainPinnedSigner(wallet?.adapter, publicKey, NETWORK);
+    const sign = pinned ?? signTransaction;
     return {
       publicKey,
-      ...(signTransaction ? { signTransaction } : {}),
+      ...(sign ? { signTransaction: sign } : {}),
       ...(signAllTransactions ? { signAllTransactions } : {}),
     };
-  }, [publicKey, signTransaction, signAllTransactions]);
+  }, [publicKey, signTransaction, signAllTransactions, wallet]);
 
   const handleDeposit = useCallback(() => {
     if (!signer || !breakdown || preflight.status !== "passed") return;
