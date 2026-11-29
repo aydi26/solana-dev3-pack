@@ -633,8 +633,24 @@ describe("signing one transaction (the filler route)", () => {
     const wrapped = Object.assign(new Error("Unexpected error"), {
       error: { message: "Transaction too large", code: -32603 },
     });
-    expect(describeWalletError(wrapped)).toBe(
-      "The wallet could not sign: Unexpected error (Transaction too large, code -32603)",
+    const text = describeWalletError(wrapped);
+    expect(text).toMatch(
+      /^The wallet could not sign: Unexpected error \(Transaction too large, code -32603\)/,
+    );
+    expect(text).toMatch(/Solana devnet/);
+  });
+});
+
+describe("describeWalletError, raw Wallet Standard rejections", () => {
+  it("reads a plain { code, message } object", () => {
+    expect(describeWalletError({ code: -32603, message: "Unexpected error" })).toMatch(
+      /Unexpected error \(code -32603\).*Solana devnet/,
+    );
+  });
+
+  it("adds no network hint to an unrelated failure", () => {
+    expect(describeWalletError(new Error("Wallet locked"))).toBe(
+      "The wallet could not sign: Wallet locked",
     );
   });
 });

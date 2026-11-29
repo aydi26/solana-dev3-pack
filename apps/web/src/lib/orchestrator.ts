@@ -979,7 +979,13 @@ export function describeWalletError(cause: unknown): string {
   if (isRefusal(cause)) {
     return "You declined the signature, so nothing was submitted and no funds moved.";
   }
-  return `The wallet could not sign: ${walletErrorDetail(cause)}`;
+  const detail = walletErrorDetail(cause);
+  const hint = /-32603|unexpected error/i.test(detail)
+    ? " Check that the wallet is on Solana devnet (Phantom: Settings → Developer Settings → " +
+      "Testnet Mode on, network Solana Devnet). This transfer reads a devnet-only lookup " +
+      "table, which a wallet on another network cannot."
+    : "";
+  return `The wallet could not sign: ${detail}${hint}`;
 }
 
 function isRefusal(cause: unknown): boolean {
@@ -992,6 +998,14 @@ function isRefusal(cause: unknown): boolean {
  * The inner message and code are what tell one failure from another.
  */
 function walletErrorDetail(cause: unknown): string {
+  // A Wallet Standard feature called directly rejects with the wallet's own
+  // `{ code, message }`, which is not an Error and stringifies to nothing useful.
+  if (!(cause instanceof Error) && cause && typeof cause === "object") {
+    const { message, code } = cause as { message?: unknown; code?: unknown };
+    if (typeof message === "string") {
+      return code !== undefined ? `${message} (code ${String(code)})` : message;
+    }
+  }
   const outer = cause instanceof Error ? cause.message : String(cause);
   const inner = (cause as { error?: unknown } | null)?.error;
   if (!inner || typeof inner !== "object") return outer;
